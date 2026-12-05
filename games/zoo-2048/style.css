@@ -214,6 +214,14 @@ h2 {
   line-height: 1;
   color: #6d4a2a;
 }
+.tile.mythic .face {
+  box-shadow:
+    0 3px #c084fc,
+    0 0 0 2px #fde047 inset;
+}
+.tile.wide-num .face b {
+  font-size: clamp(9px, 2.3vw, 14px);
+}
 .tile.pop .face {
   animation: pop 0.22s ease-out;
 }

@@ -1,51 +1,158 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>小小电路工坊 · 科学实验</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>小小电路工坊 - 自由面包板电学实验台</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <a class="back-link" href="/" target="_top" aria-label="返回游戏大厅">
-      <span>←</span> 大厅
-    </a>
-    <h1>小小电路工坊</h1>
-    <button id="btn-levels">关卡 📋</button>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+    <h1 class="game-title">小小电路工坊 ⚡🔬</h1>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge">⭐ 0 / 36</span>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
   </header>
 
-  <div class="status-bar">
-    <span id="level-info" style="font-weight:700">第 1 关</span>
-    <span class="short-warning" id="short-warn" style="display:none">⚠️ 危险短路！请检查电路！</span>
-    <button id="btn-restart" style="padding:4px 12px; font-size:0.85rem">🔄 重置</button>
-  </div>
+  <main class="container">
+    <!-- 3 大篇章 + 自由面包板实验台导航 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章与实验台导航"></nav>
+    <!-- 当前篇章 4 关直选 / 沙盒预设 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡与预设直选"></nav>
 
-  <div class="circuit-board" id="circuit-board">
-    <!-- 6x6 grid cells -->
-    <div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div>
-    <div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div>
-    <div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div>
-    <div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div>
-    <div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div>
-    <div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div><div class="board-cell"></div>
-  </div>
+    <section class="workspace">
+      <!-- 左侧面包板实验舞台 -->
+      <div class="stage-card">
+        <div class="question-bar">
+          <div id="question-text" class="question-text">正在准备自由面包板电学实验台...</div>
+          <div class="question-meta">
+            <button id="speak-btn" class="pill-btn" type="button" aria-label="语音读题">🔊 读题</button>
+            <span id="level-tag" class="level-tag">第 1 / 12 关</span>
+          </div>
+        </div>
 
-  <div class="tip-banner" id="tip-text">提示：点击导线旋转方向，连接成封闭回路！</div>
+        <div class="canvas-frame">
+          <canvas
+            id="breadboard-canvas"
+            width="640"
+            height="400"
+            tabindex="0"
+            role="application"
+            aria-label="自由面包板交互电学实验台画布"
+          ></canvas>
+        </div>
 
-  <!-- Win Dialog -->
-  <dialog id="win-dialog">
-    <h2 style="color:#38bdf8">💡 电路闭合接通！</h2>
-    <p style="margin:14px 0; font-size:1.05rem; color:#cbd5e1">恭喜你成功掌握了电路连接原理！⭐⭐⭐</p>
-    <button id="btn-next" style="background:#0284c7; color:#fff; border:none; padding:10px 24px; font-weight:800">下一关 ➔</button>
-  </dialog>
+        <div class="stage-tools">
+          <div class="stage-actions">
+            <button id="flow-toggle-btn" class="pill-btn active" type="button" aria-pressed="true">⚡ 电流读数：开</button>
+            <button id="fuse-reset-btn" class="fuse-btn" type="button" hidden>⚡ 复位保险丝</button>
+          </div>
+          <div class="status-pills">
+            <span id="circuit-badge" class="status-pill state-idle">⏳ 等待闭合回路</span>
+            <span id="volt-badge" class="status-pill volt-pill">🔋 1.5 V</span>
+            <span id="amp-badge" class="status-pill amp-pill">⚡ 0.00 A</span>
+          </div>
+        </div>
+      </div>
 
-  <!-- Level Select Dialog -->
-  <dialog id="levels-dialog">
-    <h3>选择电路实验</h3>
-    <div class="level-grid" id="level-grid"></div>
-    <button id="btn-close-levels">关闭</button>
-  </dialog>
+      <!-- 右侧实验控制台 -->
+      <aside class="control-card">
+        <div class="controls-header">
+          <h2 class="panel-title">🧰 实验工作台</h2>
+          <span class="shortcut-tip">方向键移动 · Space 放置 · Enter 验证</span>
+        </div>
+
+        <div class="controls-stack">
+          <!-- 元件工具箱 -->
+          <div id="ctrl-tools" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🔧 电路元件工具箱</span>
+              <span id="active-tool-val" class="ctrl-val">导线</span>
+            </div>
+            <div id="tool-grid" class="tool-grid" role="group" aria-label="电路元件工具箱"></div>
+            <div id="tool-hint-line" class="mini-telemetry-line">点击相邻接线柱或拖动铺设导线；直接点击开关即可通断。</div>
+          </div>
+
+          <!-- 导体与绝缘体材料托盘 -->
+          <div id="ctrl-specimens" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🧲 导体/绝缘体检测材料托盘</span>
+              <button id="clear-slot-btn" class="mini-inline-btn" type="button">取下材料</button>
+            </div>
+            <div id="slot-selector" class="slot-selector" hidden></div>
+            <div id="specimen-grid" class="specimen-grid" role="group" aria-label="材料检测托盘"></div>
+          </div>
+
+          <!-- 侦探材料分类表（第 7 关） -->
+          <div id="ctrl-classifier" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">📋 侦探鉴定清单（点击名称可立即测试）</span>
+              <span id="classify-count-val" class="ctrl-val">0 / 6</span>
+            </div>
+            <div id="classifier-list" class="classifier-list"></div>
+          </div>
+
+          <!-- 科学结论选择题 -->
+          <div id="ctrl-choice" class="control-group choice-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🔎 选出正确的科学结论</span>
+            </div>
+            <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学结论选项"></div>
+          </div>
+
+          <!-- 自由实验台实时物理仪表盘 -->
+          <div id="sandbox-telemetry" class="sandbox-telemetry" hidden>
+            <div class="tele-grid">
+              <div class="tele-item">
+                <span class="tele-k">🔗 电路结构</span>
+                <strong id="tele-topo" class="tele-v teal">等待通电</strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">💡 灯泡状态</span>
+                <strong id="tele-bulbs" class="tele-v amber">0 盏发光</strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">⚡ 电源电流</span>
+                <strong id="tele-current" class="tele-v blue">0.00 A</strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">🛡️ 保险丝</span>
+                <strong id="tele-fuse" class="tele-v green">正常通电</strong>
+              </div>
+            </div>
+            <div class="sandbox-quick-row">
+              <button id="sandbox-clear-btn" class="mini-ghost-btn" type="button">🧹 清空面包板</button>
+            </div>
+          </div>
+        </div>
+
+        <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
+
+        <div class="helper-row" id="helper-row">
+          <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
+          <button id="reset-btn" class="reset-btn" type="button">↺ 重置电路</button>
+        </div>
+
+        <div id="feedback-box" class="feedback-box" aria-live="polite">
+          在面包板上动手连接导线、拨动开关或夹入材料，观察实时电流粒子和灯泡亮度变化吧！
+        </div>
+
+        <!-- 过关后展示的科学原理卡 -->
+        <section id="science-card" class="science-card" hidden aria-live="polite">
+          <div class="science-card-head">
+            <span class="science-badge">📘 科学原理卡</span>
+            <strong id="science-title" class="science-title"></strong>
+          </div>
+          <p id="science-body" class="science-body"></p>
+          <div id="science-formula" class="science-formula"></div>
+          <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+        </section>
+      </aside>
+    </section>
+  </main>
 
   <script type="module" src="game.js"></script>
 </body>

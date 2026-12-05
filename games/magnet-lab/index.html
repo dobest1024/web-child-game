@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>磁铁与电磁铁实验室 - 磁场与电磁探究</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+    <h1 class="game-title">磁铁与电磁铁实验室 🧲⚡</h1>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge">⭐ 0 / 36</span>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 3 大篇章 + 自由实验台导航 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章与沙盒导航"></nav>
+    <!-- 当前篇章 4 关直选 / 沙盒实验预设 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
+
+    <section class="workspace">
+      <!-- 左侧 Canvas 实验台 -->
+      <div class="stage-card">
+        <div class="question-bar">
+          <div id="question-text" class="question-text">正在准备电磁实验台...</div>
+          <div class="question-meta">
+            <button id="speak-btn" class="pill-btn" type="button" aria-label="语音读题">🔊 读题</button>
+            <span id="level-tag" class="level-tag">第 1 / 12 关</span>
+          </div>
+        </div>
+
+        <div class="canvas-frame">
+          <canvas
+            id="stage-canvas"
+            width="640"
+            height="380"
+            tabindex="0"
+            role="img"
+            aria-label="磁铁、2D磁场线与自制电磁铁交互实验画布"
+          ></canvas>
+        </div>
+        <div id="canvas-hint-chip" class="canvas-hint-chip">拖动磁铁或点击实验器材开始探索</div>
+
+        <div class="stage-tools">
+          <div class="toggle-group">
+            <button id="field-toggle-btn" class="pill-btn" type="button" aria-pressed="false">🧭 小磁针阵：关</button>
+            <button id="lines-toggle-btn" class="pill-btn" type="button" aria-pressed="true">✨ 磁感线：开</button>
+          </div>
+          <div class="status-pills">
+            <span id="status-primary" class="status-pill primary-pill">🧲 准备就绪</span>
+            <span id="status-secondary" class="status-pill muted-pill">观察实验现象</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右侧实验控制台 -->
+      <aside class="control-card">
+        <div class="controls-header">
+          <h2 id="panel-title" class="panel-title">🎛️ 实验控制台</h2>
+          <span class="shortcut-tip">方向键移动 · R翻转 · 空格开关 · Enter验证</span>
+        </div>
+
+        <div class="controls-stack">
+          <!-- L1: 材质测试与分类 -->
+          <div id="ctrl-material-sort" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🧪 物品测试与分类托盘</span>
+              <span id="sort-progress" class="ctrl-val">已测 0 / 6</span>
+            </div>
+            <p class="ctrl-subtip">在左侧拖动磁铁靠近每件物品测试，或点“测”自动测试，再归入对应托盘：</p>
+            <div id="material-sort-list" class="sort-list"></div>
+          </div>
+
+          <!-- L2: 条形磁铁各区磁力测试 -->
+          <div id="ctrl-bar-zones" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">📎 分区测试条形磁铁磁力</span>
+              <span id="zone-progress" class="ctrl-val">已测 0 / 3</span>
+            </div>
+            <div class="seg-group three">
+              <button class="seg-btn zone-btn" type="button" data-zone="left">测左端 (A)</button>
+              <button class="seg-btn zone-btn" type="button" data-zone="middle">测中间 (B)</button>
+              <button class="seg-btn zone-btn" type="button" data-zone="right">测右端 (C)</button>
+            </div>
+            <div id="zone-readout" class="mini-readout">点击按钮或直接点击画布上的 A / B / C 区域沾取回形针！</div>
+          </div>
+
+          <!-- L3: 隔空推车手控磁铁 -->
+          <div id="ctrl-hand-magnet" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🧲 手控条形磁铁</span>
+              <span id="hand-pole-val" class="ctrl-val pole-s">右侧朝向：S 极</span>
+            </div>
+            <button id="flip-hand-btn" class="action-btn flip-btn" type="button">🔄 翻转手中磁铁（N/S 对调）</button>
+            <div class="slider-row">
+              <button id="hand-left-btn" class="step-btn" type="button" aria-label="向左移动磁铁">⬅️ 退后</button>
+              <input id="hand-x-slider" class="lab-slider" type="range" min="85" max="420" step="5" value="110" aria-label="手控磁铁位置">
+              <button id="hand-right-btn" class="step-btn" type="button" aria-label="向右移动靠近小车">靠近 ➡️</button>
+            </div>
+          </div>
+
+          <!-- L4: 隔物吸回形针 -->
+          <div id="ctrl-barrier-pass" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🧱 切换透明/非磁性隔板</span>
+              <span id="pass-progress" class="ctrl-val">已测 0 / 3</span>
+            </div>
+            <div id="pass-barrier-btns" class="seg-group three">
+              <button class="seg-btn" type="button" data-barrier="paper">📄 白纸板</button>
+              <button class="seg-btn" type="button" data-barrier="glass">🪟 透明玻璃</button>
+              <button class="seg-btn" type="button" data-barrier="water">💧 清水水槽</button>
+            </div>
+            <button id="test-pass-btn" class="action-btn" type="button">🧲 拖动/靠近磁铁测试穿透</button>
+          </div>
+
+          <!-- L5 / L7 / Sandbox: 磁铁姿态控制 -->
+          <div id="ctrl-magnet-transform" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🧲 条形磁铁姿态调节</span>
+              <span id="mag-angle-val" class="ctrl-val">0°</span>
+            </div>
+            <div class="seg-group three">
+              <button id="mag-rot-left" class="seg-btn" type="button">↺ 逆转 30°</button>
+              <button id="mag-flip-btn" class="seg-btn" type="button">🔄 翻转 N/S</button>
+              <button id="mag-rot-right" class="seg-btn" type="button">↻ 顺转 30°</button>
+            </div>
+            <div id="sandbox-mag2-row" class="sandbox-extra-row" hidden>
+              <button id="toggle-mag2-btn" class="action-btn secondary" type="button">🧲 第二块磁铁：开</button>
+              <button id="flip-mag2-btn" class="action-btn secondary" type="button">🔄 翻转 2 号磁铁</button>
+            </div>
+          </div>
+
+          <!-- L6: 神秘无字磁铁判断 -->
+          <div id="ctrl-mystery-guess" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🕵️ 标出神秘磁铁的真实磁极</span>
+              <span id="mystery-inspect-badge" class="ctrl-val">请先拖动观察</span>
+            </div>
+            <div class="seg-group two">
+              <button id="probe-left-btn" class="seg-btn" type="button">🔍 移近左侧看 ①</button>
+              <button id="probe-right-btn" class="seg-btn" type="button">🔍 移近右侧看 ②</button>
+            </div>
+            <div class="guess-row">
+              <span class="guess-label">① 号左端是：</span>
+              <div class="seg-group two">
+                <button class="seg-btn pole-choice n-choice" type="button" data-end="left" data-pole="N">红 N 极</button>
+                <button class="seg-btn pole-choice s-choice" type="button" data-end="left" data-pole="S">蓝 S 极</button>
+              </div>
+            </div>
+            <div class="guess-row">
+              <span class="guess-label">② 号右端是：</span>
+              <div class="seg-group two">
+                <button class="seg-btn pole-choice n-choice" type="button" data-end="right" data-pole="N">红 N 极</button>
+                <button class="seg-btn pole-choice s-choice" type="button" data-end="right" data-pole="S">蓝 S 极</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- L8 / Sandbox: 磁屏蔽隔板与厚度 -->
+          <div id="ctrl-shield-selector" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🛡️ 选择中间隔板材质</span>
+              <span id="shield-trans-val" class="ctrl-val">透射 97%</span>
+            </div>
+            <div id="shield-barrier-btns" class="seg-group">
+              <button class="seg-btn" type="button" data-shield="plastic">塑料板</button>
+              <button class="seg-btn" type="button" data-shield="glass">玻璃板</button>
+              <button class="seg-btn" type="button" data-shield="aluminum">铝板</button>
+              <button class="seg-btn" type="button" data-shield="iron">铁板</button>
+            </div>
+            <div class="ctrl-label-row">
+              <label for="thickness-slider" class="ctrl-label">📏 隔板厚度</label>
+              <span id="thickness-val" class="ctrl-val">2 mm</span>
+            </div>
+            <div class="slider-row">
+              <button id="thick-dec" class="step-btn" type="button" aria-label="减薄 1 毫米">-1mm</button>
+              <input id="thickness-slider" class="lab-slider" type="range" min="1" max="8" step="1" value="2">
+              <button id="thick-inc" class="step-btn" type="button" aria-label="加厚 1 毫米">+1mm</button>
+            </div>
+          </div>
+
+          <!-- 沙盒材质抽屉 -->
+          <div id="ctrl-sandbox-materials" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🧰 切换测试样本材质（全部 9 种）</span>
+              <span id="sandbox-mat-val" class="ctrl-val">铁钉</span>
+            </div>
+            <div id="sandbox-mat-grid" class="mat-grid"></div>
+          </div>
+
+          <!-- L9–L12 & Sandbox: 电磁铁工程控制台 -->
+          <div id="ctrl-electromagnet" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">⚡ 自制电磁铁装置</span>
+              <span id="em-clips-val" class="ctrl-val em-val">吸起 0 枚</span>
+            </div>
+
+            <div id="em-switch-wrap" class="em-row">
+              <button id="em-switch-btn" class="action-btn switch-btn" type="button">🔌 电源开关：已断开（点击闭合通电）</button>
+            </div>
+
+            <div id="em-core-wrap" class="em-row">
+              <button id="em-core-btn" class="action-btn core-btn" type="button">🔩 线圈中心：空心（点击插入铁芯）</button>
+            </div>
+
+            <div id="em-turns-wrap" class="em-subblock">
+              <div class="ctrl-label-row">
+                <label for="em-turns-slider" class="ctrl-label">🌀 铜线圈匝数</label>
+                <span id="em-turns-val" class="ctrl-val">20 匝</span>
+              </div>
+              <div class="slider-row">
+                <button id="turns-dec" class="step-btn" type="button" aria-label="减少 5 匝">-5匝</button>
+                <input id="em-turns-slider" class="lab-slider copper-slider" type="range" min="10" max="60" step="5" value="20">
+                <button id="turns-inc" class="step-btn" type="button" aria-label="增加 5 匝">+5匝</button>
+              </div>
+            </div>
+
+            <div id="em-batteries-wrap" class="em-subblock">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🔋 串联电池节数</span>
+                <span id="em-bats-val" class="ctrl-val">1 节</span>
+              </div>
+              <div id="em-bat-btns" class="seg-group three" role="group" aria-label="选择串联电池节数">
+                <button class="seg-btn" type="button" data-bats="1">🔋 1 节</button>
+                <button class="seg-btn" type="button" data-bats="2">🔋🔋 2 节</button>
+                <button class="seg-btn" type="button" data-bats="3">🔋🔋🔋 3 节</button>
+              </div>
+            </div>
+
+            <div id="em-polarity-wrap" class="em-row">
+              <button id="em-polarity-btn" class="action-btn flip-btn" type="button">🔄 调换电池正负极（当前：左负右正）</button>
+            </div>
+
+            <div id="em-crane-wrap" class="em-subblock">
+              <div class="ctrl-label-row">
+                <label for="crane-slider" class="ctrl-label">🏗️ 电磁起重机行车位置</label>
+                <span id="crane-pos-val" class="ctrl-val">左侧货场</span>
+              </div>
+              <div class="slider-row">
+                <button id="crane-left-btn" class="step-btn" type="button" aria-label="向左移动起重机">⬅️ 货场</button>
+                <input id="crane-slider" class="lab-slider" type="range" min="145" max="500" step="5" value="165">
+                <button id="crane-right-btn" class="step-btn" type="button" aria-label="向右移动起重机">卡车 ➡️</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 科学结论选择题（L2, L4, L5, L7） -->
+          <div id="ctrl-choice" class="control-group choice-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🔎 根据实验现象，选出正确科学结论</span>
+            </div>
+            <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学结论选项"></div>
+          </div>
+        </div>
+
+        <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
+
+        <div id="helper-row" class="helper-row">
+          <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
+          <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
+        </div>
+
+        <div id="feedback-box" class="feedback-box" aria-live="polite">
+          拖动实验台上的磁铁或点击控制按钮，开始探索神奇的电磁世界吧！
+        </div>
+
+        <!-- 过关后展示的科学原理卡 -->
+        <section id="science-card" class="science-card" hidden aria-live="polite">
+          <div class="science-card-head">
+            <span class="science-badge">📘 科学原理卡</span>
+            <strong id="science-title" class="science-title"></strong>
+          </div>
+          <p id="science-body" class="science-body"></p>
+          <div id="science-formula" class="science-formula"></div>
+          <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+        </section>
+      </aside>
+    </section>
+  </main>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

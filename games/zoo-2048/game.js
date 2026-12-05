@@ -72,7 +72,9 @@ function place(tile, at) {
 function createTileEl(value, at, mood = '') {
   const animal = animalByValue(value);
   const tile = document.createElement('div');
-  tile.className = `tile${mood ? ` ${mood}` : ''}`;
+  const mythicClass = value > WIN_VALUE ? ' mythic' : '';
+  const wideClass = value >= 10000 ? ' wide-num' : '';
+  tile.className = `tile${mood ? ` ${mood}` : ''}${mythicClass}${wideClass}`;
   place(tile, at);
   const face = document.createElement('div');
   face.className = 'face';
@@ -138,17 +140,24 @@ function nextGoalMarkup(highest) {
   if (!highest)
     return '<p class="note">先滑动几次，孵出第一只小动物吧。</p>';
   const current = animalByValue(highest);
-  if (highest >= WIN_VALUE)
-    return `<div class="evo"><span class="evo-chip" style="background:${current.background}">${current.svg}<b>${current.name}</b><small>${current.value} 分</small></span></div><p class="note">神秘独角兽已经住进你的动物园啦！继续挑战更高分吧。</p>`;
-  const target = ANIMALS[current.level];
+  if (highest >= WIN_VALUE) {
+    const nextValue = highest * 2;
+    const nextAnimal = animalByValue(nextValue);
+    return `<div class="evo"><span class="evo-chip" style="background:${current.background}">${current.svg}<b>${current.name}</b><small>${highest} 分</small></span><span class="evo-arrow">➜</span><span class="evo-chip" style="background:${nextAnimal.background}">${nextAnimal.svg}<b>${nextAnimal.name}</b><small>${nextValue} 分</small></span></div><p class="note">传说动物「${current.name}」已经住进你的动物园啦！两只碰面还能冲刺「${nextAnimal.name}」哦。</p>`;
+  }
+  const target = ANIMALS[current.level] || animalByValue(highest * 2);
   return `<div class="evo"><span class="evo-chip" style="background:${current.background}">${current.svg}<b>${current.name}</b><small>${current.value} 分</small></span><span class="evo-arrow">➜</span><span class="evo-chip" style="background:${target.background}">${target.svg}<b>${target.name}</b><small>${target.value} 分</small></span></div><p class="note">两只「${current.name}」碰在一起，就会变成「${target.name}」！</p>`;
 }
 
 function renderPanel() {
   const highest = Math.max(...game.board);
+  const baseFound = progress.album.filter((v) => v <= WIN_VALUE).length;
+  const mythicFound = progress.album.filter((v) => v > WIN_VALUE).length;
   $('#score').textContent = game.score;
   $('#best').textContent = Math.max(progress.best, game.score);
-  $('#albumCount').textContent = `${progress.album.length} / ${ANIMALS.length}`;
+  $('#albumCount').textContent = mythicFound
+    ? `${baseFound} / ${ANIMALS.length} +${mythicFound}✨`
+    : `${baseFound} / ${ANIMALS.length}`;
   $('#undoCount').textContent = game.undos;
   $('#undo').disabled = !canUndo(game);
   $('#nextGoal').innerHTML = nextGoalMarkup(highest);
@@ -173,7 +182,7 @@ function step(direction) {
   game = result.state;
   if (result.merges.length) {
     const mergedValue = Math.max(...result.merges.map((at) => game.board[at]));
-    audio.play('merge', Math.log2(mergedValue) - 1);
+    audio.play('merge', Math.min(16, Math.log2(mergedValue) - 1));
     say(
       `进化成功！「${animalByValue(mergedValue).name}」加入了动物园，+${result.gained} 分！`,
     );
@@ -182,8 +191,8 @@ function step(direction) {
     say(calmWords[game.history.length % calmWords.length]);
   }
   const record = game.score > previousBest;
-  renderPanel();
   saveProgress();
+  renderPanel();
   if (result.wonNow) celebrate();
   else if (isGameOver(game.board)) finish(record);
 }
@@ -301,11 +310,15 @@ $('#win-new').addEventListener('click', () => {
 });
 
 function openAlbum() {
-  $('#album-grid').innerHTML = ANIMALS.map((animal) =>
+  const baseCards = ANIMALS.map((animal) =>
     progress.album.includes(animal.value)
       ? albumCard(animal.value)
       : `<div class="album-card locked"><div class="album-svg album-mystery">?</div><b>？？？</b><small>${animal.value} 分</small></div>`,
-  ).join('');
+  );
+  const mythicCards = progress.album
+    .filter((value) => value > WIN_VALUE)
+    .map(albumCard);
+  $('#album-grid').innerHTML = [...baseCards, ...mythicCards].join('');
   $('#album-dialog').showModal();
 }
 $('#album').addEventListener('click', () => {

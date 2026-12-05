@@ -64,5 +64,52 @@ export const ANIMALS = designs.map(([name, background, svg], index) => ({
   svg,
 }));
 export const MAX_LEVEL = ANIMALS.length;
-export const animalByValue = (value) =>
-  ANIMALS[Math.log2(value) - 1] || null;
+
+const mythicDesigns = [
+  [
+    4096,
+    '彩虹神龙',
+    'linear-gradient(135deg, #ffe0f5 0%, #dcf4ff 52%, #fff3c4 100%)',
+    '<svg viewBox="0 0 100 100" aria-hidden="true"><ellipse cx="50" cy="90" rx="26" ry="5" fill="#00000014"/><path d="M22 46q-12-10-4-22q12 2 14 14" fill="#ff9ac4" stroke="#e06f9e" stroke-width="2.4" stroke-linejoin="round"/><path d="M78 46q12-10 4-22q-12 2-14 14" fill="#7fd3ff" stroke="#4ba9dc" stroke-width="2.4" stroke-linejoin="round"/><path d="M37 26L30 9L45 20Z" fill="#ffd45e" stroke="#e2a92f" stroke-width="2.2" stroke-linejoin="round"/><path d="M63 26L70 9L55 20Z" fill="#ffd45e" stroke="#e2a92f" stroke-width="2.2" stroke-linejoin="round"/><path d="M40 24q10-12 20 0" fill="none" stroke="#c084fc" stroke-width="6" stroke-linecap="round"/><circle cx="50" cy="56" r="28" fill="#fef7ff" stroke="#d8b4fe" stroke-width="3"/><ellipse cx="50" cy="66" rx="16" ry="11" fill="#fff7d6"/><circle cx="40" cy="50" r="3.4" fill="#4c3563"/><circle cx="60" cy="50" r="3.4" fill="#4c3563"/><ellipse cx="32" cy="58" rx="4.4" ry="2.8" fill="#f9b4d0"/><ellipse cx="68" cy="58" rx="4.4" ry="2.8" fill="#f9b4d0"/><circle cx="45" cy="63" r="2" fill="#d97706"/><circle cx="55" cy="63" r="2" fill="#d97706"/><path d="M44 70q6 5 12 0" fill="none" stroke="#8b5cf6" stroke-width="2.4" stroke-linecap="round"/><path d="M16 18l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#fbbf24"/><path d="M84 70l1.8 4 4 1.8-4 1.8-1.8 4-1.8-4-4-1.8 4-1.8z" fill="#38bdf8"/></svg>',
+  ],
+  [
+    8192,
+    '星辰凤凰',
+    'linear-gradient(135deg, #ffe1e8 0%, #e7deff 52%, #fff1be 100%)',
+    '<svg viewBox="0 0 100 100" aria-hidden="true"><ellipse cx="50" cy="90" rx="26" ry="5" fill="#00000014"/><path d="M18 66q-12-16 6-30q4 14 14 18" fill="#fda4af" stroke="#e11d48" stroke-width="2.2" stroke-linejoin="round"/><path d="M82 66q12-16-6-30q-4 14-14 18" fill="#fda4af" stroke="#e11d48" stroke-width="2.2" stroke-linejoin="round"/><path d="M44 26q6-18 6-18q0 0 6 18" fill="#fde047" stroke="#eab308" stroke-width="2.2" stroke-linejoin="round"/><path d="M36 28q2-13 10-8M64 28q-2-13-10-8" fill="none" stroke="#f97316" stroke-width="3.2" stroke-linecap="round"/><circle cx="50" cy="56" r="27" fill="#fff6eb" stroke="#f59e0b" stroke-width="3"/><circle cx="40" cy="51" r="3.4" fill="#5b3248"/><circle cx="60" cy="51" r="3.4" fill="#5b3248"/><ellipse cx="32" cy="59" rx="4.4" ry="2.8" fill="#fda4af"/><ellipse cx="68" cy="59" rx="4.4" ry="2.8" fill="#fda4af"/><path d="M44 57l6 7 6-7z" fill="#f59e0b" stroke="#d97706" stroke-width="1.6" stroke-linejoin="round"/><path d="M18 22l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#fde047"/><path d="M82 22l1.8 4.2 4.2 1.8-4.2 1.8-1.8 4.2-1.8-4.2-4.2-1.8 4.2-1.8z" fill="#a855f7"/><circle cx="50" cy="36" r="2.6" fill="#f43f5e"/></svg>',
+  ],
+];
+
+const COSMIC_FALLBACK_SVG =
+  '<svg viewBox="0 0 100 100" aria-hidden="true"><ellipse cx="50" cy="90" rx="26" ry="5" fill="#00000014"/><path d="M34 26l6-14 10 8 10-8 6 14z" fill="#fde047" stroke="#eab308" stroke-width="2.4" stroke-linejoin="round"/><circle cx="50" cy="56" r="28" fill="#f5f3ff" stroke="#8b5cf6" stroke-width="3"/><circle cx="40" cy="52" r="3.4" fill="#3b0764"/><circle cx="60" cy="52" r="3.4" fill="#3b0764"/><ellipse cx="32" cy="60" rx="4.4" ry="2.8" fill="#f0abfc"/><ellipse cx="68" cy="60" rx="4.4" ry="2.8" fill="#f0abfc"/><path d="M44 63q6 5 12 0" fill="none" stroke="#7c3aed" stroke-width="2.5" stroke-linecap="round"/><path d="M16 24l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#38bdf8"/><path d="M84 26l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#fbbf24"/></svg>';
+
+export const MYTHIC_ANIMALS = mythicDesigns.map(([value, name, background, svg]) => ({
+  level: Math.round(Math.log2(value)),
+  value,
+  name,
+  background,
+  svg,
+  mythic: true,
+}));
+
+const MYTHIC_BY_VALUE = new Map(MYTHIC_ANIMALS.map((animal) => [animal.value, animal]));
+
+export const animalByValue = (value) => {
+  const num = Number(value);
+  if (!Number.isSafeInteger(num) || num < 2) return null;
+  const level = Math.round(Math.log2(num));
+  if (2 ** level !== num) return null;
+  if (level >= 1 && level <= ANIMALS.length) {
+    return ANIMALS[level - 1];
+  }
+  const mythic = MYTHIC_BY_VALUE.get(num);
+  if (mythic) return mythic;
+  return {
+    level,
+    value: num,
+    name: '宇宙神兽',
+    background: 'linear-gradient(135deg, #d7f1ff 0%, #f1ddff 50%, #ffe6c7 100%)',
+    svg: COSMIC_FALLBACK_SVG,
+    mythic: true,
+  };
+};

@@ -1,53 +1,172 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>彩虹镜子屋 · 光学反射</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>彩虹光学实验室 - 反射、折射、色散与三原色探究</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1230'/%3E%3Cpolygon points='32,12 52,48 12,48' fill='none' stroke='%237dd3fc' stroke-width='4'/%3E%3Cline x1='4' y1='32' x2='24' y2='32' stroke='%23ffffff' stroke-width='4'/%3E%3Cline x1='40' y1='32' x2='60' y2='24' stroke='%23ff3b30' stroke-width='3'/%3E%3Cline x1='40' y1='34' x2='60' y2='36' stroke='%2322c55e' stroke-width='3'/%3E%3Cline x1='40' y1='36' x2='60' y2='48' stroke='%23a855f7' stroke-width='3'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <a class="back-link" href="/" target="_top" aria-label="返回游戏大厅">
-      <span>←</span> 大厅
-    </a>
-    <h1>彩虹镜子屋</h1>
-    <button id="btn-levels">关卡 📋</button>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+    <h1 class="game-title">彩虹光学实验室 🌈🔬</h1>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge">⭐ 0 / 36</span>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
   </header>
 
-  <div class="level-banner">
-    <span id="level-info" style="font-weight:700">第 1 关</span>
-    <button id="btn-restart" style="padding:4px 12px; font-size:0.85rem">🔄 重置</button>
-  </div>
+  <main class="container">
+    <!-- 3 大篇章 + 自由光学实验台 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章与沙盒导航"></nav>
+    <!-- 4 关直选 / 沙盒预设 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
 
-  <div class="lab-board" id="lab-board">
-    <!-- 7x7 grid cells -->
-    <div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div>
-    <div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div>
-    <div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div>
-    <div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div>
-    <div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div>
-    <div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div>
-    <div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div><div class="lab-cell"></div>
+    <section class="workspace">
+      <!-- 左侧深靛蓝光学实验台 -->
+      <div class="stage-card">
+        <div class="question-bar">
+          <div id="question-text" class="question-text">正在校准彩虹光学实验台...</div>
+          <div class="question-meta">
+            <button id="speak-btn" class="pill-btn" type="button" aria-label="语音读题">🔊 读题</button>
+            <span id="level-tag" class="level-tag">第 1 / 12 关</span>
+          </div>
+        </div>
 
-    <svg class="laser-overlay" id="laser-svg"></svg>
-  </div>
+        <div class="canvas-frame">
+          <canvas
+            id="stage-canvas"
+            width="640"
+            height="380"
+            tabindex="0"
+            role="img"
+            aria-label="彩虹光学实时光线追踪实验台画布，可拖动或使用键盘调整平面镜、透镜、三棱镜和滤色片"
+          ></canvas>
+        </div>
 
-  <div class="tip-box" id="tip-text">提示：点击镜子旋转朝向，让光束折射照亮水晶！</div>
+        <div class="stage-tools">
+          <button id="protractor-btn" class="pill-btn active" type="button" aria-pressed="true">📐 显示法线与角度</button>
+          <div class="status-pills">
+            <span id="phenomenon-badge" class="status-pill phen-pill">✨ 光学检测中</span>
+            <span id="target-badge" class="status-pill target-pill">🎯 目标 0 / 1</span>
+          </div>
+        </div>
+      </div>
 
-  <!-- Win Modal -->
-  <dialog id="win-dialog">
-    <h2 style="color:#38bdf8">✨ 水晶充能完成！</h2>
-    <p style="margin:14px 0; font-size:1.05rem; color:#cbd5e1">你成功掌握了光的反射定律！⭐⭐⭐</p>
-    <button id="btn-next" class="primary" style="padding:10px 24px; font-weight:800">下一关 ➔</button>
-  </dialog>
+      <!-- 右侧实验操控台 -->
+      <aside class="control-card">
+        <div class="controls-header">
+          <h2 class="panel-title">🎛️ 光学操控台</h2>
+          <span class="shortcut-tip">←/→ 旋转 · WASD 移动 · Tab 切换 · Enter 验证</span>
+        </div>
 
-  <!-- Level Select Modal -->
-  <dialog id="levels-dialog">
-    <h3>选择光学实验室</h3>
-    <div class="level-grid" id="level-grid"></div>
-    <button id="btn-close-levels">关闭</button>
-  </dialog>
+        <div class="controls-stack">
+          <!-- 可操作光学元件选择条 -->
+          <div id="ctrl-pieces" class="control-group">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🔧 选择光学元件（画布可直接拖动）</span>
+              <span id="selected-piece-tag" class="ctrl-val">未选中</span>
+            </div>
+            <div id="piece-list" class="piece-list" role="group" aria-label="可操控光学元件列表"></div>
+          </div>
+
+          <!-- 选中元件角度与微调控制 -->
+          <div id="ctrl-transform" class="control-group">
+            <div id="angle-control-block" class="sub-block">
+              <div class="ctrl-label-row">
+                <label for="angle-slider" class="ctrl-label">🔄 角度精细调节</label>
+                <span id="angle-val" class="ctrl-val angle-val">45°</span>
+              </div>
+              <div class="slider-row">
+                <button id="rot-dec-15" class="step-btn" type="button" aria-label="逆时针旋转15度">-15°</button>
+                <button id="rot-dec-5" class="step-btn" type="button" aria-label="逆时针旋转5度">-5°</button>
+                <input id="angle-slider" class="lab-slider" type="range" min="0" max="359" step="1" value="45">
+                <button id="rot-inc-5" class="step-btn" type="button" aria-label="顺时针旋转5度">+5°</button>
+                <button id="rot-inc-15" class="step-btn" type="button" aria-label="顺时针旋转15度">+15°</button>
+              </div>
+            </div>
+
+            <div class="nudge-row">
+              <span class="ctrl-label">📍 位置微调</span>
+              <div class="dpad-inline" role="group" aria-label="微调光学元件位置">
+                <button id="move-left" class="step-btn" type="button" aria-label="左移">←</button>
+                <button id="move-up" class="step-btn" type="button" aria-label="上移">↑</button>
+                <button id="move-down" class="step-btn" type="button" aria-label="下移">↓</button>
+                <button id="move-right" class="step-btn" type="button" aria-label="右移">→</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 实时目标与 RGB 混光监测面板 -->
+          <div id="ctrl-target-preview" class="control-group">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🎯 目标与实时混光监测</span>
+              <span id="mix-formula-val" class="ctrl-val mix-val">等待光线</span>
+            </div>
+            <div id="target-cards" class="target-cards"></div>
+          </div>
+
+          <!-- 自由实验台专属工具箱 -->
+          <div id="ctrl-sandbox" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🧪 自由实验台器材箱</span>
+              <button id="sb-delete-btn" class="mini-danger-btn" type="button">🗑 删除选中</button>
+            </div>
+            <div class="sandbox-add-grid">
+              <button class="sb-add-btn" type="button" data-add-type="mirror">+ 🪞 平面镜</button>
+              <button class="sb-add-btn" type="button" data-add-type="convexLens">+ 🔍 凸透镜</button>
+              <button class="sb-add-btn" type="button" data-add-type="concaveLens">+ 👓 凹透镜</button>
+              <button class="sb-add-btn" type="button" data-add-type="prism">+ 🔺 三棱镜</button>
+              <button class="sb-add-btn" type="button" data-add-type="filter-red">+ 🔴 红滤片</button>
+              <button class="sb-add-btn" type="button" data-add-type="filter-green">+ 🟢 绿滤片</button>
+              <button class="sb-add-btn" type="button" data-add-type="filter-blue">+ 🔵 蓝滤片</button>
+              <button id="sb-beam-toggle" class="sb-add-btn accent" type="button">⚡ 切平行光</button>
+            </div>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">💡 主光源颜色</span>
+            </div>
+            <div id="sb-color-strip" class="seg-group four" role="group" aria-label="切换主光源颜色">
+              <button class="seg-btn active" type="button" data-src-color="white">⚪ 白光</button>
+              <button class="seg-btn" type="button" data-src-color="red">🔴 红光</button>
+              <button class="seg-btn" type="button" data-src-color="green">🟢 绿光</button>
+              <button class="seg-btn" type="button" data-src-color="blue">🔵 蓝光</button>
+            </div>
+          </div>
+
+          <!-- 科学结论选择题（篇章终关） -->
+          <div id="ctrl-choice" class="control-group choice-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🔎 选出正确的光学科学结论</span>
+            </div>
+            <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学结论选项"></div>
+          </div>
+        </div>
+
+        <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
+
+        <div class="helper-row">
+          <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
+          <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
+        </div>
+
+        <div id="feedback-box" class="feedback-box" aria-live="polite">
+          在左侧深蓝光学实验台拖动元件位置或旋转角度，观察实时光路变化吧！
+        </div>
+
+        <!-- 过关科学原理卡 -->
+        <section id="science-card" class="science-card" hidden aria-live="polite">
+          <div class="science-card-head">
+            <span class="science-badge">📘 科学原理卡</span>
+            <strong id="science-title" class="science-title"></strong>
+          </div>
+          <p id="science-body" class="science-body"></p>
+          <div id="science-formula" class="science-formula"></div>
+          <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+        </section>
+      </aside>
+    </section>
+  </main>
 
   <script type="module" src="game.js"></script>
 </body>

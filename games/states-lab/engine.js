@@ -87,6 +87,62 @@ export const TRANSITION_TABLE = {
   },
 };
 
+export const ALL_TRANSITIONS = [
+  {
+    ...TRANSITION_TABLE['solid->liquid'],
+    formula: '🧊 冰 —(吸热升温)→ 💧 水',
+    discoverTip: '把冰块（≤0℃）加热到 0℃ 以上即可触发融化',
+  },
+  {
+    ...TRANSITION_TABLE['liquid->solid'],
+    formula: '💧 水 —(放热降温)→ 🧊 冰',
+    discoverTip: '把液态水降温到 0℃ 及以下即可触发凝固',
+  },
+  {
+    ...TRANSITION_TABLE['liquid->gas'],
+    formula: '💧 水 —(吸热沸腾/快蒸)→ 💨 水蒸气',
+    discoverTip: '把水加热到 100℃ 沸腾，或用高温+强风+大表面积极速蒸发',
+  },
+  {
+    ...TRANSITION_TABLE['gas->liquid'],
+    formula: '💨 水蒸气 —(遇冷放热)→ 💧 小水珠',
+    discoverTip: '把蒸汽降温到 1℃~99℃，或让暖湿水汽遇上 1℃~10℃ 冷云/冷盖',
+  },
+  {
+    ...TRANSITION_TABLE['solid->gas'],
+    formula: '🧊 冰 —(直接吸热)→ 💨 水蒸气',
+    discoverTip: '在结冰状态（≤0℃）加大风力（≥2级）并完全展开，或极速升温跨越液态',
+  },
+  {
+    ...TRANSITION_TABLE['gas->solid'],
+    formula: '💨 水蒸气 —(极冷放热)→ ❄️ 冰晶雪花',
+    discoverTip: '保持烧杯温暖（≥20℃）同时把高空冷面降到 -5℃ 及以下，或沸腾直降结冰',
+  },
+];
+
+export const SANDBOX_CONFIG = {
+  tempRange: [-30, 130],
+  skyTempRange: [-25, 45],
+  windRange: [0, 3],
+  areaRange: [1, 3],
+  initialSim: {
+    tempC: 22,
+    skyTempC: 20,
+    wind: 1,
+    surfaceArea: 2,
+    discoveredTransitions: [],
+    lastTransition: null,
+  },
+};
+
+export function createSandboxState() {
+  return {
+    ...SANDBOX_CONFIG.initialSim,
+    discoveredTransitions: [],
+    lastTransition: null,
+  };
+}
+
 const AREA_ALIASES = {
   folded: 1,
   small: 1,
@@ -143,12 +199,12 @@ export function normalizeSurfaceArea(surfaceArea) {
  * 返回保留 3 位小数的正数，在各参数上严格单调递增。
  */
 export function computeEvaporationRate({ tempC = 20, wind = 0, surfaceArea = 1 } = {}) {
-  const t = Math.max(-20, Math.min(120, Number.isFinite(Number(tempC)) ? Number(tempC) : 20));
+  const t = Math.max(-30, Math.min(130, Number.isFinite(Number(tempC)) ? Number(tempC) : 20));
   const w = Math.max(0, Math.min(10, Number.isFinite(Number(wind)) ? Number(wind) : 0));
   const area = normalizeSurfaceArea(surfaceArea);
 
   const tempFactor = t <= 0
-    ? 0.08 + ((t + 20) / 20) * 0.17
+    ? 0.04 + ((t + 30) / 30) * 0.21
     : 0.25 + (t / 100) * 1.75 + (t > 100 ? ((t - 100) / 20) * 0.5 : 0);
   const windFactor = 1 + w * 0.5;
   const areaFactor = 0.5 + area * 0.5;
@@ -476,4 +532,119 @@ export function sanitizeProgress(raw, totalLevels = 12) {
     }
   }
   return clean;
+}
+
+function clampNum(val, min, max, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function getTransitionMeta(id) {
+  const found = ALL_TRANSITIONS.find((item) => item.id === id);
+  return found ? { ...found } : null;
+}
+
+/**
+ * 自由实验台单步物理演化：支持 -30℃~130℃、高空冷面、风力与展开面积，
+ * 实时检测全部 6 种物态变化（融化、凝固、汽化、液化、升华、凝华）并返回科普提示。
+ */
+export function evaluateSandboxStep(prevSim = createSandboxState(), patch = {}) {
+  const prev = {
+    tempC: clampNum(prevSim?.tempC, -30, 130, 22),
+    skyTempC: clampNum(prevSim?.skyTempC, -25, 45, 20),
+    wind: clampNum(prevSim?.wind, 0, 3, 1),
+    surfaceArea: clampNum(prevSim?.surfaceArea, 1, 3, 2),
+    discoveredTransitions: Array.isArray(prevSim?.discoveredTransitions)
+      ? [...prevSim.discoveredTransitions]
+      : [],
+    lastTransition: prevSim?.lastTransition || null,
+  };
+
+  const next = {
+    tempC: patch.tempC !== undefined ? clampNum(patch.tempC, -30, 130, prev.tempC) : prev.tempC,
+    skyTempC: patch.skyTempC !== undefined ? clampNum(patch.skyTempC, -25, 45, prev.skyTempC) : prev.skyTempC,
+    wind: patch.wind !== undefined ? clampNum(patch.wind, 0, 3, prev.wind) : prev.wind,
+    surfaceArea: patch.surfaceArea !== undefined ? clampNum(patch.surfaceArea, 1, 3, prev.surfaceArea) : prev.surfaceArea,
+  };
+
+  const prevState = getWaterState(prev.tempC);
+  const nextState = getWaterState(next.tempC);
+  const prevEvap = computeEvaporationRate(prev);
+  const nextEvap = computeEvaporationRate(next);
+  const weather = getWeatherPhenomenon({ tempC: next.tempC, skyTempC: next.skyTempC, wind: next.wind });
+
+  const prevDepositing = prev.tempC >= 20 && prev.skyTempC <= -5;
+  const nextDepositing = next.tempC >= 20 && next.skyTempC <= -5;
+
+  const prevCondensing = prev.tempC >= 25 && prev.skyTempC > -5 && prev.skyTempC <= 10;
+  const nextCondensing = next.tempC >= 25 && next.skyTempC > -5 && next.skyTempC <= 10;
+
+  const prevSublimating = prev.tempC <= 0 && prev.wind >= 2 && prev.surfaceArea >= 3;
+  const nextSublimating = next.tempC <= 0 && next.wind >= 2 && next.surfaceArea >= 3;
+
+  const prevRapidEvap = prev.tempC > 0 && prev.tempC < 100 && prevEvap >= 3.0;
+  const nextRapidEvap = next.tempC > 0 && next.tempC < 100 && nextEvap >= 3.0;
+
+  let triggered = null;
+
+  if (prevState !== nextState) {
+    const direct = getTransitionProcess(prevState, nextState);
+    if (direct) {
+      const meta = getTransitionMeta(direct.id);
+      triggered = {
+        ...meta,
+        callout: `✨ 触发【${meta.name}】（${meta.heatFlow}）！${meta.summary}`,
+      };
+    }
+  } else if (nextDepositing && !prevDepositing) {
+    const meta = getTransitionMeta('deposition');
+    triggered = {
+      ...meta,
+      callout: `❄️ 触发【${meta.name}】（${meta.heatFlow}）！地面水汽升入 ${next.skyTempC}℃ 极冷高空，跳过液态直接凝华成六角雪花冰晶！`,
+    };
+  } else if (nextCondensing && !prevCondensing) {
+    const meta = getTransitionMeta('condensation');
+    triggered = {
+      ...meta,
+      callout: `🌧️ 触发【${meta.name}】（${meta.heatFlow}）！上升的温暖水蒸气碰到 ${next.skyTempC}℃ 冷云/冷盖，放热液化凝结成亮晶晶的小水珠！`,
+    };
+  } else if (nextSublimating && !prevSublimating) {
+    const meta = getTransitionMeta('sublimation');
+    triggered = {
+      ...meta,
+      callout: `🌬️ 触发【${meta.name}】（${meta.heatFlow}）！在 ${next.tempC}℃ 冰点以下，强风加上完全展开让固态冰直接升华成水蒸气！`,
+    };
+  } else if (nextRapidEvap && !prevRapidEvap) {
+    const meta = getTransitionMeta('vaporization');
+    triggered = {
+      ...meta,
+      callout: `💨 触发【${meta.name}】（${meta.heatFlow}）！高温、强风与大表面积共同作用，液态水正在极速蒸发（速率 ${nextEvap.toFixed(2)}）！`,
+    };
+  }
+
+  const discoveredSet = new Set(prev.discoveredTransitions);
+  if (triggered) {
+    discoveredSet.add(triggered.id);
+  }
+  const discoveredTransitions = Array.from(discoveredSet);
+
+  return {
+    sim: {
+      ...next,
+      discoveredTransitions,
+      lastTransition: triggered ? triggered.id : prev.lastTransition,
+    },
+    state: nextState,
+    evapRate: nextEvap,
+    evapLevel: getEvaporationLevel(nextEvap),
+    weather,
+    sublimating: nextSublimating,
+    condensing: nextCondensing,
+    depositing: nextDepositing,
+    transition: triggered,
+    discoveredTransitions,
+    discoveredCount: discoveredTransitions.length,
+    totalTransitions: ALL_TRANSITIONS.length,
+  };
 }

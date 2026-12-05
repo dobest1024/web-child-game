@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   STATE_INFO,
+  ALL_TRANSITIONS,
+  SANDBOX_CONFIG,
+  createSandboxState,
+  evaluateSandboxStep,
   getWaterState,
   getTransitionProcess,
   normalizeSurfaceArea,
@@ -62,11 +66,12 @@ test('States Lab Physics & Mission Engine', async (t) => {
   });
 
   await t.test('computeEvaporationRate is strictly monotonic in temperature, wind, and surfaceArea', () => {
-    // 1. 温度越高，蒸发越快
-    const temps = [-15, -5, 0, 10, 25, 45, 80, 100, 110];
+    // 1. 温度越高，蒸发越快（覆盖自由实验台 -30℃~130℃ 全范围）
+    const temps = [-30, -20, -15, -5, 0, 10, 25, 45, 80, 100, 110, 130];
     for (let i = 1; i < temps.length; i++) {
       const prev = computeEvaporationRate({ tempC: temps[i - 1], wind: 1, surfaceArea: 2 });
       const curr = computeEvaporationRate({ tempC: temps[i], wind: 1, surfaceArea: 2 });
+      assert.ok(prev > 0, `Expected positive rate at ${temps[i - 1]}℃, got ${prev}`);
       assert.ok(curr > prev, `Expected rate at ${temps[i]}℃ (${curr}) > ${temps[i - 1]}℃ (${prev})`);
     }
 
@@ -163,6 +168,85 @@ test('States Lab Physics & Mission Engine', async (t) => {
       assert.equal(wrongRes.passed, false, `Level ${level.id} should reject wrong explanation choice`);
       assert.equal(wrongRes.reason, 'choiceWrong');
     }
+  });
+
+  await t.test('all 12 level prompts contain zero numeric parameter spoilers and Chapter 3 distractors are plausible', () => {
+    const spoilerPattern = /(\d|℃|≥|≤|~|级)/;
+    for (const level of LEVELS) {
+      assert.equal(
+        spoilerPattern.test(level.question),
+        false,
+        `Level ${level.id} question leaks numeric parameter spoiler: ${level.question}`,
+      );
+      assert.equal(
+        spoilerPattern.test(level.title),
+        false,
+        `Level ${level.id} title leaks numeric parameter spoiler: ${level.title}`,
+      );
+      assert.ok(level.hint && level.hint.length > 10, `Level ${level.id} should keep a helpful hint`);
+    }
+
+    const chapter3 = LEVELS.filter((lv) => lv.chapter === 3);
+    assert.equal(chapter3.length, 4);
+    for (const level of chapter3) {
+      assert.equal(level.choices.length, 3);
+      for (const ch of level.choices) {
+        assert.doesNotMatch(ch.text, /着火|金属.*融化|推进玻璃/);
+      }
+    }
+  });
+
+  await t.test('sandbox mode supports -30C..130C and triggers all 6 phase transitions with callouts', () => {
+    assert.deepEqual(SANDBOX_CONFIG.tempRange, [-30, 130]);
+    assert.equal(ALL_TRANSITIONS.length, 6);
+
+    let sim = createSandboxState();
+    assert.equal(sim.tempC, 22);
+
+    // Clamping check (-30..130)
+    let step = evaluateSandboxStep(sim, { tempC: -60 });
+    assert.equal(step.sim.tempC, -30);
+    assert.equal(step.state, 'solid');
+    assert.equal(step.transition.id, 'freezing');
+    assert.match(step.transition.callout, /凝固/);
+    sim = step.sim;
+
+    // Sublimation in cold wind + full spread (solid -> gas)
+    step = evaluateSandboxStep(sim, { wind: 3, surfaceArea: 3 });
+    assert.equal(step.sublimating, true);
+    assert.equal(step.transition.id, 'sublimation');
+    assert.match(step.transition.callout, /升华/);
+    sim = step.sim;
+
+    // Melting (-30 -> 30)
+    step = evaluateSandboxStep(sim, { tempC: 30, wind: 0, surfaceArea: 2 });
+    assert.equal(step.state, 'liquid');
+    assert.equal(step.transition.id, 'melting');
+    assert.match(step.transition.callout, /融化/);
+    sim = step.sim;
+
+    // Condensation on cold cloud/lid (temp 30 + skyTemp 4)
+    step = evaluateSandboxStep(sim, { skyTempC: 4 });
+    assert.equal(step.condensing, true);
+    assert.equal(step.transition.id, 'condensation');
+    assert.match(step.transition.callout, /液化/);
+    sim = step.sim;
+
+    // Deposition in freezing sky (temp 30 + skyTemp -12)
+    step = evaluateSandboxStep(sim, { skyTempC: -12 });
+    assert.equal(step.depositing, true);
+    assert.equal(step.transition.id, 'deposition');
+    assert.match(step.transition.callout, /凝华/);
+    sim = step.sim;
+
+    // Vaporization via boiling up to 130C (clamped from 160)
+    step = evaluateSandboxStep(sim, { tempC: 160, skyTempC: 20 });
+    assert.equal(step.sim.tempC, 130);
+    assert.equal(step.state, 'gas');
+    assert.equal(step.transition.id, 'vaporization');
+    assert.match(step.transition.callout, /汽化/);
+    assert.equal(step.discoveredCount, 6);
+    assert.equal(step.totalTransitions, 6);
   });
 
   await t.test('voice-map exports VOICE_MAP object and >= 10 VOICE_SCRIPTS entries', () => {

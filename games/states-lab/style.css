@@ -27,6 +27,11 @@
   display: none !important;
 }
 
+html,
+body {
+  overscroll-behavior: none;
+}
+
 body {
   font-family: var(--font);
   background: linear-gradient(175deg, var(--bg-top) 0%, var(--bg-bottom) 100%);
@@ -34,6 +39,7 @@ body {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  overflow-x: hidden;
 }
 
 button,
@@ -202,6 +208,132 @@ input:focus-visible {
 .lv-pill .lv-stars {
   font-size: 11px;
   color: #f59e0b;
+}
+
+/* 自由实验台：六大物态变化发现条 */
+.sandbox-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1.5px solid #a7f3d0;
+  border-radius: 14px;
+  padding: 8px 12px;
+}
+
+.sandbox-progress-tag {
+  font-size: 12px;
+  font-weight: 900;
+  color: #047857;
+  background: #d1fae5;
+  border: 1px solid #6ee7b7;
+  border-radius: 99px;
+  padding: 4px 10px;
+}
+
+.tr-chip {
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+  border-radius: 99px;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.12s, background 0.15s, border-color 0.15s;
+}
+
+.tr-chip:hover {
+  border-color: #10b981;
+  background: #ecfdf5;
+  transform: translateY(-1px);
+}
+
+.tr-chip.discovered {
+  background: #d1fae5;
+  border-color: #10b981;
+  color: #065f46;
+}
+
+.tr-chip.latest {
+  background: #059669;
+  border-color: #047857;
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(5, 150, 105, 0.28);
+}
+
+.chap-btn.sandbox-tab {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.chap-btn.sandbox-tab.active {
+  background: #059669;
+  border-color: #047857;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(5, 150, 105, 0.28);
+}
+
+/* 自由实验台实时科学播报卡片 */
+.sandbox-callout {
+  background: linear-gradient(155deg, #ecfdf5 0%, #eff6ff 100%);
+  border: 2px solid #6ee7b7;
+  border-radius: 14px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sandbox-callout.triggered {
+  background: linear-gradient(155deg, #fefce8 0%, #ecfdf5 100%);
+  border-color: #10b981;
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.16);
+}
+
+.sandbox-callout-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.sandbox-callout-badge {
+  background: #059669;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 900;
+  padding: 3px 8px;
+  border-radius: 99px;
+}
+
+.sandbox-callout-title {
+  font-size: 13.5px;
+  color: #064e3b;
+}
+
+.sandbox-callout-body {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #1e293b;
+}
+
+.sandbox-callout-formula {
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px dashed #34d399;
+  border-radius: 9px;
+  padding: 5px 9px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #047857;
+  text-align: center;
+}
+
+.helper-row.sandbox-only {
+  grid-template-columns: 1fr;
 }
 
 /* 主实验区 */
@@ -754,6 +886,19 @@ input:focus-visible {
 
   .seg-group {
     grid-template-columns: repeat(2, 1fr);
+  }
+
+  .preset-row {
+    grid-template-columns: 1fr;
+  }
+
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stage-card,
+  .control-card {
+    padding: 10px;
   }
 }
 

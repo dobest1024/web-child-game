@@ -6,12 +6,16 @@ import {
   applyMove,
   canUndo,
   isGameOver,
+  isValidTileValue,
   moveBoard,
   newGame,
+  sanitizeProgress,
+  sanitizeState,
   slideLine,
   spawnTile,
   undoMove,
 } from '../engine.js';
+import { animalByValue } from '../levels.js';
 
 const rows = (...lines) => lines.flat();
 const cell = (value, at) => {
@@ -208,4 +212,95 @@ test('撤销不会丢掉已经见过的动物', () => {
   const undone = undoMove(first);
   assert.equal(undone.ok, true);
   assert.deepEqual(undone.state.seen, first.seen);
+});
+
+test('2048 继续挑战模式：支持 4096 / 8192 / 16384+ 合并、图鉴查询与存档清洗', () => {
+  // 合并出 4096
+  const state2048 = {
+    board: rows([2048, 2048, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]),
+    score: 20000,
+    undos: 3,
+    won: true,
+    seen: [2, 2048],
+    history: [],
+  };
+  const merge4096 = applyMove(state2048, 'left', () => 0);
+  assert.equal(merge4096.moved, true);
+  assert.equal(merge4096.wonNow, false);
+  assert.equal(merge4096.gained, 4096);
+  assert.ok(merge4096.state.board.includes(4096));
+  assert.ok(merge4096.state.seen.includes(4096));
+
+  // 合并出 8192
+  const state4096 = {
+    board: rows([4096, 4096, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]),
+    score: 50000,
+    undos: 3,
+    won: true,
+    seen: [2, 2048, 4096],
+    history: [],
+  };
+  const merge8192 = applyMove(state4096, 'left', () => 0);
+  assert.equal(merge8192.moved, true);
+  assert.equal(merge8192.gained, 8192);
+  assert.ok(merge8192.state.board.includes(8192));
+  assert.ok(merge8192.state.seen.includes(8192));
+
+  // 合法的 2 的幂（含 4096/8192/16384+）返回完整神话属性，非法值返回 null
+  const dragon = animalByValue(4096);
+  assert.ok(dragon);
+  assert.equal(dragon.name, '彩虹神龙');
+  assert.equal(dragon.value, 4096);
+  assert.ok(dragon.background && dragon.svg.includes('<svg'));
+
+  const phoenix = animalByValue(8192);
+  assert.ok(phoenix);
+  assert.equal(phoenix.name, '星辰凤凰');
+  assert.equal(phoenix.value, 8192);
+  assert.ok(phoenix.background && phoenix.svg.includes('<svg'));
+
+  for (const val of [16384, 32768, 65536]) {
+    const cosmic = animalByValue(val);
+    assert.ok(cosmic, `animalByValue(${val}) should never return null`);
+    assert.equal(cosmic.value, val);
+    assert.ok(cosmic.name && cosmic.background && cosmic.svg.includes('<svg'));
+  }
+  assert.equal(animalByValue(0), null);
+  assert.equal(animalByValue(3), null);
+  assert.equal(animalByValue(NaN), null);
+
+  // 存档清洗保留 4096/8192/16384，过滤非法数值
+  assert.equal(isValidTileValue(4096), true);
+  assert.equal(isValidTileValue(8192), true);
+  assert.equal(isValidTileValue(16384), true);
+  assert.equal(isValidTileValue(3000), false);
+  const cleanedProgress = sanitizeProgress({
+    best: 90000,
+    bestAnimal: 8192,
+    album: [2, 2048, 4096, 8192, 3000],
+    game: {
+      board: rows([8192, 4096, 3000, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]),
+      score: 88000,
+      undos: 2,
+      won: true,
+      seen: [2048, 4096, 8192],
+      history: [],
+    },
+  });
+  assert.deepEqual(cleanedProgress.album, [2, 2048, 4096, 8192]);
+  assert.equal(cleanedProgress.bestAnimal, 8192);
+  assert.equal(cleanedProgress.game.board[0], 8192);
+  assert.equal(cleanedProgress.game.board[1], 4096);
+  assert.equal(cleanedProgress.game.board[2], 0);
+
+  const cleanedState = sanitizeState({
+    board: rows([16384, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]),
+    score: 100000,
+    undos: 1,
+    won: true,
+    seen: [16384],
+    history: [],
+  });
+  assert.ok(cleanedState);
+  assert.equal(cleanedState.board[0], 16384);
 });

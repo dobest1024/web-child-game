@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>声音与振动示波台 - 小学声学与实时示波器实验室</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+    <h1 class="game-title">声音与振动示波台 🎵📈</h1>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge">⭐ 0 / 36</span>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 3 大篇章 + 自由实验台导航 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章与自由实验台导航"></nav>
+    <!-- 当前篇章 4 关直选 / 沙盒预设 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
+
+    <section class="workspace">
+      <!-- 左侧：上下分屏实验舞台（上方实物装置 + 下方实时示波器） -->
+      <div class="stage-card">
+        <div class="question-bar">
+          <div id="question-text" class="question-text">正在启动声音与振动示波台...</div>
+          <div class="question-meta">
+            <button id="speak-btn" class="pill-btn" type="button" aria-label="语音读题">🔊 读题</button>
+            <span id="level-tag" class="level-tag">第 1 / 12 关</span>
+          </div>
+        </div>
+
+        <div class="canvas-frame">
+          <canvas id="stage-canvas" width="640" height="420" role="img" aria-label="声学实验装置与底部实时示波器画布"></canvas>
+        </div>
+
+        <div class="stage-tools">
+          <button id="wave-freeze-btn" class="pill-btn" type="button" aria-pressed="false">⏸️ 定格波形</button>
+          <div class="status-pills">
+            <span id="freq-badge" class="status-pill freq-pill">〰️ 频率 140 Hz</span>
+            <span id="db-badge" class="status-pill db-pill">🔊 响度 0 dB</span>
+            <span id="state-badge" class="status-pill state-pill">⏳ 等待发声</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右侧：实验操作台 -->
+      <aside class="control-card">
+        <div class="controls-header">
+          <h2 class="panel-title">🎛️ 实验操作台</h2>
+          <span class="shortcut-tip">Space 发声 · ←/→ 调节 · Enter 验证</span>
+        </div>
+
+        <div class="controls-stack">
+          <!-- 自由实验台：四大声学装置切换 -->
+          <div id="ctrl-sandbox-apparatus" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🧪 选择声学装置</span>
+              <span id="sandbox-app-val" class="ctrl-val">水杯编钟</span>
+            </div>
+            <div class="seg-group four" role="group" aria-label="切换实验装置">
+              <button class="seg-btn" type="button" data-app="drum">🥁 跳米大鼓</button>
+              <button class="seg-btn" type="button" data-app="vacuum">🔔 真空传声</button>
+              <button class="seg-btn" type="button" data-app="string">🎸 橡皮吉他</button>
+              <button class="seg-btn active" type="button" data-app="cups">🎵 水杯编钟</button>
+            </div>
+          </div>
+
+          <!-- 跳米粒大鼓控制台 -->
+          <div id="ctrl-drum" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <label for="drum-force-slider" class="ctrl-label">🥁 敲击力度（控制振幅与响度）</label>
+              <span id="drum-force-val" class="ctrl-val warm-val">0 · 静止无声</span>
+            </div>
+            <div class="slider-row">
+              <button id="drum-force-dec" class="step-btn" type="button" aria-label="减小敲击力度">-10</button>
+              <input id="drum-force-slider" class="lab-slider drum-slider" type="range" min="10" max="100" step="5" value="55">
+              <button id="drum-force-inc" class="step-btn" type="button" aria-label="加大敲击力度">+10</button>
+            </div>
+            <div class="seg-group three" role="group" aria-label="快捷敲击力度">
+              <button id="drum-soft-btn" class="seg-btn" type="button">🪶 轻敲</button>
+              <button id="drum-mid-btn" class="seg-btn" type="button">🥁 中敲</button>
+              <button id="drum-hard-btn" class="seg-btn" type="button">💥 重敲</button>
+            </div>
+            <div class="action-pair">
+              <button id="drum-strike-btn" class="primary-action-btn orange" type="button">🥁 敲响鼓面</button>
+              <button id="drum-stop-btn" class="secondary-action-btn" type="button">✋ 按住止振</button>
+            </div>
+          </div>
+
+          <!-- 传声介质选择 -->
+          <div id="ctrl-medium" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🌐 选择传声介质</span>
+              <span id="medium-val" class="ctrl-val">空气 · 340 m/s</span>
+            </div>
+            <div id="medium-buttons" class="seg-group three" role="group" aria-label="传声介质选择"></div>
+          </div>
+
+          <!-- 真空罩抽气泵控制 -->
+          <div id="ctrl-vacuum-pump" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <label for="air-pressure-slider" class="ctrl-label">💨 真空罩抽气泵（罩内空气含量）</label>
+              <span id="air-pressure-val" class="ctrl-val cyan-val">100% 空气</span>
+            </div>
+            <div class="slider-row">
+              <button id="pump-out-btn" class="step-btn" type="button" aria-label="抽气减少空气">-20%</button>
+              <input id="air-pressure-slider" class="lab-slider cyan-slider" type="range" min="0" max="100" step="5" value="100">
+              <button id="pump-in-btn" class="step-btn" type="button" aria-label="放入空气">+20%</button>
+            </div>
+            <div class="action-pair">
+              <button id="pump-vacuum-btn" class="primary-action-btn indigo" type="button">💨 抽气（迈向真空）</button>
+              <button id="pump-refill-btn" class="secondary-action-btn" type="button">🌬️ 放回空气</button>
+            </div>
+          </div>
+
+          <!-- 闹钟试听按钮 -->
+          <div id="ctrl-bell-play" class="control-group compact" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🔔 闹钟声波试听</span>
+              <span id="bell-audibility-val" class="ctrl-val">可听度 65%</span>
+            </div>
+            <button id="bell-ring-btn" class="primary-action-btn blue" type="button">🔔 敲响小闹钟试听</button>
+          </div>
+
+          <!-- 橡皮筋吉他：弦长（琴码位置） -->
+          <div id="ctrl-string-length" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <label for="string-length-slider" class="ctrl-label">📏 滑动琴码（改变有效弦长）</label>
+              <span id="string-length-val" class="ctrl-val purple-val">40 cm</span>
+            </div>
+            <div class="slider-row">
+              <button id="length-dec" class="step-btn" type="button" aria-label="缩短琴弦">-2</button>
+              <input id="string-length-slider" class="lab-slider purple-slider" type="range" min="18" max="60" step="1" value="40">
+              <button id="length-inc" class="step-btn" type="button" aria-label="加长琴弦">+2</button>
+            </div>
+            <div class="scale-labels">
+              <span>◀ 更短（18 cm）</span>
+              <span>更长（60 cm） ▶</span>
+            </div>
+          </div>
+
+          <!-- 橡皮筋吉他：松紧度（张力） -->
+          <div id="ctrl-string-tension" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <label for="string-tension-slider" class="ctrl-label">🔧 调音弦钮（改变琴弦松紧度）</label>
+              <span id="string-tension-val" class="ctrl-val purple-val">张力 40</span>
+            </div>
+            <div class="slider-row">
+              <button id="tension-dec" class="step-btn" type="button" aria-label="放松琴弦">-5</button>
+              <input id="string-tension-slider" class="lab-slider purple-slider" type="range" min="10" max="100" step="1" value="40">
+              <button id="tension-inc" class="step-btn" type="button" aria-label="拉紧琴弦">+5</button>
+            </div>
+            <div class="scale-labels">
+              <span>◀ 放松（10）</span>
+              <span>拉紧（100） ▶</span>
+            </div>
+          </div>
+
+          <!-- 橡皮筋吉他：琴弦粗细 -->
+          <div id="ctrl-string-thickness" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🧵 更换琴弦粗细</span>
+              <span id="string-thick-val" class="ctrl-val purple-val">中弦</span>
+            </div>
+            <div id="thickness-buttons" class="seg-group three" role="group" aria-label="选择琴弦粗细">
+              <button class="seg-btn" type="button" data-thick="thin">✨ 细弦</button>
+              <button class="seg-btn active" type="button" data-thick="medium">🎵 中弦</button>
+              <button class="seg-btn" type="button" data-thick="thick">🎸 粗弦</button>
+            </div>
+          </div>
+
+          <!-- 橡皮筋吉他：拨弦试听 -->
+          <div id="ctrl-string-pluck" class="control-group compact" hidden>
+            <button id="string-pluck-btn" class="primary-action-btn purple" type="button">🎸 拨动琴弦试听音高</button>
+          </div>
+
+          <!-- 水杯编钟：敲击 vs 吹瓶口切换 -->
+          <div id="ctrl-cups-mode" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🎶 发声方式切换</span>
+              <span id="cups-mode-val" class="ctrl-val teal-val">🔨 敲击杯身</span>
+            </div>
+            <div class="seg-group two" role="group" aria-label="选择敲击或吹瓶口模式">
+              <button id="cup-mode-tap-btn" class="seg-btn active" type="button" data-cup-mode="tap">🔨 敲击杯身</button>
+              <button id="cup-mode-blow-btn" class="seg-btn" type="button" data-cup-mode="blow">💨 吹瓶口</button>
+            </div>
+          </div>
+
+          <!-- 水杯编钟：选杯与水量调节 -->
+          <div id="ctrl-cups-water" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🥃 选择水杯并调节水量（点击画布杯子也可敲响）</span>
+              <span id="active-cup-val" class="ctrl-val teal-val">1 号杯 · 水量 50%</span>
+            </div>
+            <div id="cup-selector-row" class="cup-selector-row" role="group" aria-label="选择要调节的玻璃杯"></div>
+            <div class="slider-row">
+              <button id="cup-water-dec" class="step-btn" type="button" aria-label="减少水量">-5%</button>
+              <input id="cup-water-slider" class="lab-slider teal-slider" type="range" min="0" max="100" step="1" value="50">
+              <button id="cup-water-inc" class="step-btn" type="button" aria-label="增加水量">+5%</button>
+            </div>
+            <div id="cup-scale-labels" class="scale-labels">
+              <span>◀ 少水（0%）</span>
+              <span>满水（100%） ▶</span>
+            </div>
+          </div>
+
+          <!-- 水杯编钟：演奏操作栏 -->
+          <div id="ctrl-cups-play" class="control-group compact" hidden>
+            <div class="action-pair">
+              <button id="cup-play-one-btn" class="primary-action-btn teal" type="button">🔨 敲响当前杯</button>
+              <button id="cup-play-all-btn" class="secondary-action-btn" type="button">▶ 依次试听全部</button>
+            </div>
+            <button id="cup-play-twinkle-btn" class="melody-btn" type="button" hidden>⭐ 一键演奏《小星星》</button>
+          </div>
+
+          <!-- 科学结论选择题 -->
+          <div id="ctrl-choice" class="control-group choice-group" hidden>
+            <div class="ctrl-label-row">
+              <span id="choice-title" class="ctrl-label">🔎 选出你的科学结论</span>
+            </div>
+            <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学结论选项"></div>
+          </div>
+
+          <!-- 自由实验台声学仪表盘 -->
+          <div id="sandbox-telemetry" class="sandbox-telemetry" hidden>
+            <div class="tele-grid">
+              <div class="tele-item">
+                <span class="tele-k">〰️ 实时频率</span>
+                <strong id="tele-freq" class="tele-v cyan">261.6 Hz</strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">🔊 实时响度</span>
+                <strong id="tele-db" class="tele-v orange">64 dB</strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">🎵 当前音名</span>
+                <strong id="tele-note" class="tele-v purple">Do (1)</strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">⚡ 声速/状态</span>
+                <strong id="tele-extra" class="tele-v teal">340 m/s</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
+
+        <div class="helper-row">
+          <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
+          <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
+        </div>
+
+        <div id="feedback-box" class="feedback-box" aria-live="polite">
+          动手敲鼓、抽气、拨弦或调水杯，一边听真实声音，一边观察实时示波器的奥秘吧！
+        </div>
+
+        <!-- 过关后展示的科学原理卡 -->
+        <section id="science-card" class="science-card" hidden aria-live="polite">
+          <div class="science-card-head">
+            <span class="science-badge">📘 科学原理卡</span>
+            <strong id="science-title" class="science-title"></strong>
+          </div>
+          <p id="science-body" class="science-body"></p>
+          <div id="science-formula" class="science-formula"></div>
+          <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+        </section>
+      </aside>
+    </section>
+  </main>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

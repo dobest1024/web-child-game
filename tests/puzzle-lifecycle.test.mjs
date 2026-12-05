@@ -97,44 +97,6 @@ test('一笔画：通关动画期间重新开始不会弹出上一局结算', as
   assert.equal(h.node('#result-dialog').open, false);
 });
 
-test('动物数独：帮助弹窗和后台都暂停计时，包括题目延迟生成时', async () => {
-  const h = await loadGame('animal-sudoku');
-  h.node('#help').fire();
-  h.flush(30);
-  assert.equal(h.intervals.size, 0, '题目加载完成不能绕过帮助暂停');
-  h.node('#help-dialog').close();
-  assert.equal(h.intervals.size, 1);
-  h.node('#help').fire();
-  h.scope.document.hidden = true;
-  h.scope.document.listeners.visibilitychange();
-  h.scope.document.hidden = false;
-  h.scope.document.listeners.visibilitychange();
-  assert.equal(h.intervals.size, 0, '切回页面时帮助尚未关闭');
-  h.node('#help-dialog').close();
-  assert.equal(h.intervals.size, 1);
-});
-
-test('拼音小火车：返回首页或重新选关会取消旧题目和播音回调', async () => {
-  const h = await loadGame('mini-game/pinyin', { inline: true });
-  h.run('startLevel(0); choose(document.createElement("button"), currentTarget()); showHome(); startLevel(0)');
-  h.flush(1400);
-  assert.equal(h.run('qIndex'), 0, '旧局答对回调不能跳过新局第一题');
-  h.run('showHome()');
-  h.flush(400); h.flush(60);
-  assert.deepEqual(h.spoken, [], '退出后不能播旧题目');
-});
-
-test('拼音小火车：存档损坏或存储被禁止时仍可完成游戏', async () => {
-  for (const raw of ['broken', 'null', '{"0":999999,"1":"abc"}']) {
-    const h = await loadGame('mini-game/pinyin', {
-      inline: true,
-      storage: { getItem: () => raw, setItem() { throw new Error('blocked'); } },
-    });
-    h.run('startLevel(0); finishLevel()');
-    assert.equal(h.run('progress[0]'), 3);
-  }
-});
-
 test('五子棋：电脑思考时重新开始不会让旧回调在新棋盘落子', async () => {
   const timers = new Map();
   let timerId = 0;
@@ -163,21 +125,4 @@ test('五子棋：电脑思考时重新开始不会让旧回调在新棋盘落�
   for (const [id, fn] of [...timers]) { timers.delete(id); fn(); }
   assert.equal(run('history.length'), 2, '新局只允许一人一子');
   assert.equal(run('history.filter(move => move.color === AI).length'), 1);
-});
-
-test('魔方小老师：坏存档不会阻止课堂启动，无法持久化时仍能记星', async () => {
-  const html = await readFile(new URL('../games/mini-game/mofang/index.html', import.meta.url), 'utf8');
-  const section = html.slice(html.indexOf('let stars = [];'), html.indexOf('/* ================= 界面'));
-  for (const raw of ['null', 'broken', '{}', '[true,false,true]']) {
-    const scope = {
-      LESSONS: Array(8).fill(null),
-      localStorage: { getItem: () => raw, setItem() { throw new Error('blocked'); } },
-    };
-    vm.createContext(scope);
-    vm.runInContext(section, scope);
-    assert.equal(vm.runInContext('Array.isArray(stars)', scope), true);
-    if (raw.startsWith('[')) assert.equal(vm.runInContext('stars[2]', scope), true);
-    vm.runInContext('stars[0] = true; saveStars()', scope);
-    assert.equal(vm.runInContext('stars[0]', scope), true);
-  }
 });

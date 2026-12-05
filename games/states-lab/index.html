@@ -17,10 +17,12 @@
   </header>
 
   <main class="container">
-    <!-- 3 大篇章导航 -->
-    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章导航"></nav>
+    <!-- 3 大篇章 + 自由实验台导航 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章与自由实验台导航"></nav>
     <!-- 当前篇章 4 关直选 -->
     <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
+    <!-- 自由实验台：六大物态变化实时图鉴 -->
+    <section id="sandbox-strip" class="sandbox-strip" hidden aria-label="六大物态变化探索图鉴"></section>
 
     <section class="workspace">
       <!-- 左侧实验舞台 -->
@@ -124,10 +126,21 @@
 
         <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
 
-        <div class="helper-row">
+        <div id="helper-row" class="helper-row">
           <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
           <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
         </div>
+
+        <section id="sandbox-callout" class="sandbox-callout" hidden aria-live="polite">
+          <div class="sandbox-callout-head">
+            <span id="sandbox-callout-badge" class="sandbox-callout-badge">🧪 自由实验实况</span>
+            <strong id="sandbox-callout-title" class="sandbox-callout-title">自由调节四项参数观察三态变化</strong>
+          </div>
+          <p id="sandbox-callout-body" class="sandbox-callout-body">
+            拖动温度（-30℃~130℃）、高空冷面、风力或展开面积，试试触发全部 6 种物态变化！
+          </p>
+          <div id="sandbox-callout-formula" class="sandbox-callout-formula">💧 当前：液态水 · 22℃</div>
+        </section>
 
         <div id="feedback-box" class="feedback-box" aria-live="polite">
           动手调节实验装置，观察宏观现象与右侧微观水分子放大镜的变化吧！

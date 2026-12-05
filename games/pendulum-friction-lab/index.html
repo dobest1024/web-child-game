@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>摆锤与斜面摩擦实验室 - 伽利略单摆与经典力学探究</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+    <h1 class="game-title">摆锤与斜面摩擦实验室 🕰️🛷</h1>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge">⭐ 0 / 36</span>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 3 大篇章 + 自由实验台导航 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章与沙盒导航"></nav>
+    <!-- 当前篇章 4 关直选 / 沙盒预设 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
+
+    <section class="workspace">
+      <!-- 左侧实验舞台 -->
+      <div class="stage-card">
+        <div class="question-bar">
+          <div id="question-text" class="question-text">正在准备伽利略单摆与斜面力学实验台...</div>
+          <div class="question-meta">
+            <button id="speak-btn" class="pill-btn" type="button" aria-label="语音读题">🔊 读题</button>
+            <span id="level-tag" class="level-tag">第 1 / 12 关</span>
+          </div>
+        </div>
+
+        <div class="canvas-frame">
+          <canvas id="stage-canvas" width="640" height="380" role="img" aria-label="摆锤与斜面摩擦实时物理实验画布"></canvas>
+        </div>
+
+        <div class="stage-tools">
+          <button id="overlay-toggle-btn" class="pill-btn active" type="button" aria-pressed="true">📐 矢量与轨迹：开</button>
+          <div class="status-pills">
+            <span id="pill-primary" class="status-pill pill-amber">摆长 60 cm</span>
+            <span id="pill-secondary" class="status-pill pill-blue">周期 1.56 s</span>
+            <span id="pill-tertiary" class="status-pill pill-teal">10 次 15.6 s</span>
+          </div>
+        </div>
+
+        <!-- 并排对比实验记录表（单摆计时 / 测力计拉测） -->
+        <section id="comparison-panel" class="comparison-panel" hidden aria-label="实验对比记录表">
+          <div class="comparison-head">
+            <span id="comparison-title" class="comparison-title">📋 实验对比记录表</span>
+            <button id="clear-log-btn" class="mini-ghost-btn" type="button">🧹 清空记录</button>
+          </div>
+          <div class="comparison-table-wrap">
+            <table class="comparison-table">
+              <thead id="comparison-thead"></thead>
+              <tbody id="comparison-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- 右侧实验控制台 -->
+      <aside class="control-card">
+        <div class="controls-header">
+          <h2 class="panel-title">🎛️ 实验操作台</h2>
+          <span class="shortcut-tip">←/→ 调节 · Space 测/放 · Enter 验证</span>
+        </div>
+
+        <div class="controls-stack">
+          <!-- 沙盒仪器切换 -->
+          <div id="ctrl-sandbox-apparatus" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🧪 实验装置切换</span>
+              <span id="sandbox-apparatus-val" class="ctrl-val amber">单摆实验台</span>
+            </div>
+            <div class="seg-group" role="group" aria-label="自由实验装置">
+              <button class="seg-btn active" type="button" data-apparatus="pendulum">🕰️ 单摆台</button>
+              <button class="seg-btn" type="button" data-apparatus="ramp">🛷 斜面跑道</button>
+              <button class="seg-btn" type="button" data-apparatus="dynamometer">⚖️ 测力计</button>
+            </div>
+            <div id="sandbox-pull-mode-row" class="seg-group two" hidden role="group" aria-label="测力计拉动方向">
+              <button class="seg-btn active" type="button" data-pull-mode="horizontal">↔️ 水平匀速拉</button>
+              <button class="seg-btn" type="button" data-pull-mode="incline">↗️ 沿斜面上拉</button>
+            </div>
+          </div>
+
+          <!-- 单摆：摆绳长度 -->
+          <div id="ctrl-length" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <label for="length-slider" class="ctrl-label">📏 摆绳长度 L</label>
+              <span id="length-value" class="ctrl-val amber">60 cm</span>
+            </div>
+            <div class="slider-row">
+              <button id="length-dec" class="step-btn" type="button" aria-label="缩短摆绳">-5</button>
+              <input id="length-slider" class="lab-slider amber-slider" type="range" min="15" max="120" step="1" value="60">
+              <button id="length-inc" class="step-btn" type="button" aria-label="加长摆绳">+5</button>
+            </div>
+            <div class="scale-labels">
+              <span>15 cm（短摆）</span>
+              <span>60 cm</span>
+              <span>120 cm（长摆）</span>
+            </div>
+          </div>
+
+          <!-- 单摆：摆锤轻重 -->
+          <div id="ctrl-mass" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🟡 黄铜摆锤轻重</span>
+              <span id="mass-value" class="ctrl-val amber">100 g</span>
+            </div>
+            <div id="mass-buttons" class="seg-group" role="group" aria-label="选择摆锤轻重">
+              <button class="seg-btn" type="button" data-mass="50">50g 轻球</button>
+              <button class="seg-btn active" type="button" data-mass="100">100g 中球</button>
+              <button class="seg-btn" type="button" data-mass="200">200g 重球</button>
+            </div>
+          </div>
+
+          <!-- 单摆：初始摆幅（沙盒开放） -->
+          <div id="ctrl-amplitude" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <label for="amplitude-slider" class="ctrl-label">📐 初始摆角</label>
+              <span id="amplitude-value" class="ctrl-val">10°</span>
+            </div>
+            <div class="slider-row">
+              <button id="amp-dec" class="step-btn" type="button" aria-label="减小摆角">-5°</button>
+              <input id="amplitude-slider" class="lab-slider" type="range" min="5" max="35" step="1" value="10">
+              <button id="amp-inc" class="step-btn" type="button" aria-label="增大摆角">+5°</button>
+            </div>
+          </div>
+
+          <!-- 单摆：秒表计时与记录 -->
+          <div id="ctrl-pendulum-log" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">⏱️ 秒表计时（测 10 次完整摆动）</span>
+              <span id="stopwatch-status" class="ctrl-val teal">就绪</span>
+            </div>
+            <div class="dual-action-row">
+              <button id="stopwatch-btn" class="action-primary-btn amber-btn" type="button">⏱️ 实时测 10 次</button>
+              <button id="quick-log-btn" class="action-secondary-btn" type="button">📌 速测并记录</button>
+            </div>
+          </div>
+
+          <!-- 斜面：倾角调节 -->
+          <div id="ctrl-angle" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <label for="angle-slider" class="ctrl-label">📐 斜面倾角 θ</label>
+              <span id="angle-value" class="ctrl-val">30°</span>
+            </div>
+            <div class="slider-row">
+              <button id="angle-dec" class="step-btn" type="button" aria-label="调缓斜坡">-2°</button>
+              <input id="angle-slider" class="lab-slider" type="range" min="10" max="45" step="1" value="30">
+              <button id="angle-inc" class="step-btn" type="button" aria-label="调陡斜坡">+2°</button>
+            </div>
+            <div class="scale-labels">
+              <span>10° 平缓坡</span>
+              <span>28° 中坡</span>
+              <span>45° 陡坡</span>
+            </div>
+          </div>
+
+          <!-- 跑道表面材料 -->
+          <div id="ctrl-surface" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🛣️ 跑道表面材质</span>
+              <span id="surface-value" class="ctrl-val">光滑木板</span>
+            </div>
+            <div id="surface-buttons" class="surface-grid" role="group" aria-label="选择跑道表面材质"></div>
+          </div>
+
+          <!-- 配重块选择 -->
+          <div id="ctrl-load" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🧱 叠加配重块（每块 +0.5 kg）</span>
+              <span id="load-value" class="ctrl-val teal">空车 0.5 kg</span>
+            </div>
+            <div id="load-buttons" class="seg-group four" role="group" aria-label="选择配重块数量">
+              <button class="seg-btn active" type="button" data-load="0">0 块<br><small>0.5 kg</small></button>
+              <button class="seg-btn" type="button" data-load="1">+1 块<br><small>1.0 kg</small></button>
+              <button class="seg-btn" type="button" data-load="2">+2 块<br><small>1.5 kg</small></button>
+              <button class="seg-btn" type="button" data-load="3">+3 块<br><small>2.0 kg</small></button>
+            </div>
+          </div>
+
+          <!-- 小轮子开关 -->
+          <div id="ctrl-wheels" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🛞 摩擦方式（滑动 ↔ 滚动）</span>
+              <span id="wheels-value" class="ctrl-val">无轮滑动</span>
+            </div>
+            <div class="seg-group two" role="group" aria-label="小轮子开关">
+              <button id="wheels-off-btn" class="seg-btn active" type="button" data-wheels="false">🪵 无轮滑动</button>
+              <button id="wheels-on-btn" class="seg-btn" type="button" data-wheels="true">🛞 装上小轮子</button>
+            </div>
+          </div>
+
+          <!-- 释放滑行按钮 -->
+          <div id="ctrl-launch" class="control-group action-group" hidden>
+            <button id="launch-ramp-btn" class="action-primary-btn blue-btn" type="button">🚀 释放滑行测试</button>
+          </div>
+
+          <!-- 弹簧测力计拉动按钮 -->
+          <div id="ctrl-pull" class="control-group action-group" hidden>
+            <button id="pull-test-btn" class="action-primary-btn teal-btn" type="button">🧲 弹簧测力计匀速拉测</button>
+          </div>
+
+          <!-- 第 12 关综合工程双方案配置面板 -->
+          <div id="ctrl-engineering" class="control-group eng-group" hidden>
+            <div class="eng-box brake-box">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🛑 方案 A：30° 陡坡防滑刹停</span>
+                <span id="eng-brake-val" class="ctrl-val danger">待测试</span>
+              </div>
+              <div id="eng-brake-surfaces" class="seg-group four" role="group" aria-label="防滑方案表面"></div>
+              <div class="seg-group two" role="group" aria-label="防滑方案轮子">
+                <button class="seg-btn" type="button" data-eng-brake-wheels="false">🪵 无轮制动</button>
+                <button class="seg-btn" type="button" data-eng-brake-wheels="true">🛞 装小轮子</button>
+              </div>
+            </div>
+
+            <div class="eng-box carry-box">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🛞 方案 B：平地省力搬运（≤ 1.5 N）</span>
+                <span id="eng-carry-val" class="ctrl-val teal">待测试</span>
+              </div>
+              <div id="eng-carry-surfaces" class="seg-group four" role="group" aria-label="搬运方案表面"></div>
+              <div class="seg-group two" role="group" aria-label="搬运方案轮子">
+                <button class="seg-btn" type="button" data-eng-carry-wheels="false">🪵 无轮拖行</button>
+                <button class="seg-btn" type="button" data-eng-carry-wheels="true">🛞 装小轮子</button>
+              </div>
+            </div>
+
+            <button id="eng-test-btn" class="action-primary-btn teal-btn" type="button">🧪 同时测试双方案</button>
+          </div>
+
+          <!-- 科学结论选择题 -->
+          <div id="ctrl-choice" class="control-group choice-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🔎 选出你的科学结论</span>
+            </div>
+            <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学结论选项"></div>
+          </div>
+
+          <!-- 自由实验台实时物理仪表盘 -->
+          <div id="sandbox-telemetry" class="sandbox-telemetry" hidden>
+            <div class="tele-grid">
+              <div class="tele-item">
+                <span id="tele-k1" class="tele-k">⏱️ 单次周期 T</span>
+                <strong id="tele-v1" class="tele-v amber">1.42 s</strong>
+              </div>
+              <div class="tele-item">
+                <span id="tele-k2" class="tele-k">🔟 10 次摆动用时</span>
+                <strong id="tele-v2" class="tele-v blue">14.22 s</strong>
+              </div>
+              <div class="tele-item">
+                <span id="tele-k3" class="tele-k">🔁 每分钟摆动</span>
+                <strong id="tele-v3" class="tele-v teal">42.2 次</strong>
+              </div>
+              <div class="tele-item">
+                <span id="tele-k4" class="tele-k">🟡 摆锤质量</span>
+                <strong id="tele-v4" class="tele-v">100 g</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
+
+        <div class="helper-row">
+          <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
+          <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
+        </div>
+
+        <div id="feedback-box" class="feedback-box" aria-live="polite">
+          动手调节摆长、材质、倾角或轮子，观察实时物理实验与仪器读数吧！
+        </div>
+
+        <!-- 过关后展示的科学原理卡 -->
+        <section id="science-card" class="science-card" hidden aria-live="polite">
+          <div class="science-card-head">
+            <span class="science-badge">📘 科学原理卡</span>
+            <strong id="science-title" class="science-title"></strong>
+          </div>
+          <p id="science-body" class="science-body"></p>
+          <div id="science-formula" class="science-formula"></div>
+          <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+        </section>
+      </aside>
+    </section>
+  </main>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

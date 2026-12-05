@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>溶解、分离与净水实验室 - 小学科学化学探究实验台</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+    <h1 class="game-title">溶解、分离与净水实验室 🧪💧</h1>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge">⭐ 0 / 36</span>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 3 大篇章 + 自由实验台导航 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章与沙盒导航"></nav>
+    <!-- 当前篇章 4 关直选 / 沙盒预设 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
+
+    <section class="workspace">
+      <!-- 左侧 60fps 实验舞台 -->
+      <div class="stage-card">
+        <div class="question-bar">
+          <div id="question-text" class="question-text">正在准备化学实验台...</div>
+          <div class="question-meta">
+            <button id="speak-btn" class="pill-btn" type="button" aria-label="语音读题">🔊 读题</button>
+            <span id="level-tag" class="level-tag">第 1 / 12 关</span>
+          </div>
+        </div>
+
+        <div class="canvas-frame">
+          <canvas id="stage-canvas" width="640" height="380" role="img" aria-label="溶解、分离与净水实时化学实验画布"></canvas>
+        </div>
+
+        <div class="stage-tools">
+          <button id="label-toggle-btn" class="pill-btn active" type="button" aria-pressed="true">🔍 科学标注：开</button>
+          <div class="status-pills">
+            <span id="badge-primary" class="status-pill state-info">⏳ 实验台就绪</span>
+            <span id="badge-secondary" class="status-pill state-teal">💧 100 mL</span>
+            <span id="badge-tertiary" class="status-pill state-violet">🌡️ 20°C</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右侧实验操作台 -->
+      <aside class="control-card">
+        <div class="controls-header">
+          <h2 class="panel-title">🎛️ 实验操作台</h2>
+          <span class="shortcut-tip">←/→ 调温 · S 搅拌 · C 碾碎 · Enter 验证</span>
+        </div>
+
+        <div class="controls-stack">
+          <!-- 自由实验台：三联实验台切换 -->
+          <div id="ctrl-sandbox-bench" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🧪 实验台切换</span>
+              <span id="sandbox-bench-val" class="ctrl-val">溶解烧杯台</span>
+            </div>
+            <div class="seg-group three" role="group" aria-label="自由实验台模式">
+              <button class="seg-btn active" type="button" data-bench="dissolve">🧪 溶解烧杯</button>
+              <button class="seg-btn" type="button" data-bench="separate">🧲 混合物分离</button>
+              <button class="seg-btn" type="button" data-bench="purifier">💧 多层净水瓶</button>
+            </div>
+          </div>
+
+          <!-- 篇章一：物质托盘 -->
+          <div id="ctrl-substances" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🧺 化学试剂托盘（点击投入烧杯）</span>
+              <button id="clear-beaker-btn" class="mini-inline-btn" type="button">🧹 换杯清水</button>
+            </div>
+            <div id="substance-grid" class="substance-grid" role="group" aria-label="化学试剂托盘"></div>
+          </div>
+
+          <!-- 篇章一：加勺与饱和进度条 -->
+          <div id="ctrl-spoons" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🥄 称量投放（每勺 5 g）</span>
+              <span id="spoon-value" class="ctrl-val teal-val">已加 0 勺 · 0 g</span>
+            </div>
+            <div class="action-pair">
+              <button id="spoon-add-btn" class="primary-action-btn teal" type="button">🥄 加一勺 (+5 g)</button>
+              <button id="spoon-reset-btn" class="secondary-action-btn" type="button">💧 倒空换清水</button>
+            </div>
+            <div class="sat-meter" aria-hidden="true">
+              <div class="sat-track">
+                <div id="sat-fill" class="sat-fill" style="width: 0%"></div>
+              </div>
+              <div class="sat-labels">
+                <span id="sat-left-label">未溶解 0 g</span>
+                <span id="sat-right-label">溶解度上限</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 篇章一：水温调节 -->
+          <div id="ctrl-temp" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <label for="temp-slider" class="ctrl-label">🌡️ 烧杯水温调节</label>
+              <span id="temp-value" class="ctrl-val warm-val">20°C（常温）</span>
+            </div>
+            <div class="slider-row">
+              <button id="temp-dec" class="step-btn" type="button" aria-label="降低水温">-10°</button>
+              <input id="temp-slider" class="lab-slider" type="range" min="10" max="90" step="5" value="20">
+              <button id="temp-inc" class="step-btn" type="button" aria-label="升高水温">+10°</button>
+            </div>
+            <div class="scale-labels">
+              <span>❄️ 冷水 10°C</span>
+              <span>🌤️ 温水 45°C</span>
+              <span>🔥 热水 90°C</span>
+            </div>
+          </div>
+
+          <!-- 篇章一：搅拌与碾碎加速法宝 -->
+          <div id="ctrl-accelerate" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">⚡ 加快溶解操作</span>
+              <span id="speed-value" class="ctrl-val violet-val">预计 20.0 秒</span>
+            </div>
+            <div class="toggle-pair">
+              <button id="stir-toggle-btn" class="toggle-card-btn" type="button" aria-pressed="false">
+                <span class="tc-icon">🌀</span>
+                <span class="tc-name">玻璃棒搅拌</span>
+                <span id="stir-state-tag" class="tc-tag">未搅拌</span>
+              </button>
+              <button id="crush-toggle-btn" class="toggle-card-btn" type="button" aria-pressed="false">
+                <span class="tc-icon">🥣</span>
+                <span class="tc-name">研钵碾碎</span>
+                <span id="crush-state-tag" class="tc-tag">整块</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 篇章二（沙盒）：自定义混合物配料 -->
+          <div id="ctrl-separate-mix" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🧫 配置混合物原料</span>
+              <button id="mix-preset-all-btn" class="mini-inline-btn" type="button">三合一全放</button>
+            </div>
+            <div class="seg-group three" role="group" aria-label="配置混合物">
+              <button id="mix-iron-btn" class="seg-btn active" type="button" data-mix-part="iron">🧲 含铁屑</button>
+              <button id="mix-sand-btn" class="seg-btn active" type="button" data-mix-part="sand">🏖️ 含细沙</button>
+              <button id="mix-salt-btn" class="seg-btn active" type="button" data-mix-part="salt">🧂 含食盐</button>
+            </div>
+          </div>
+
+          <!-- 篇章二：分步分离实验仪器 -->
+          <div id="ctrl-separate-tools" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🔬 选择分离实验步骤（按顺序点击）</span>
+              <button id="sep-reset-btn" class="mini-inline-btn" type="button">↺ 还原混合</button>
+            </div>
+            <div id="sep-tool-grid" class="sep-tool-grid" role="group" aria-label="混合物分离仪器"></div>
+            <div id="sep-steps-bar" class="sep-steps-bar">已执行步骤：尚未开始</div>
+          </div>
+
+          <!-- 篇章三：多层净水瓶滤材组装 -->
+          <div id="ctrl-purifier" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🧱 装入净水滤材（点击依次加入）</span>
+              <button id="purifier-clear-btn" class="mini-inline-btn" type="button">🧹 清空瓶子</button>
+            </div>
+            <div id="purifier-palette" class="purifier-palette" role="group" aria-label="可选净水滤材"></div>
+
+            <!-- 沙盒水质切换 -->
+            <div id="purifier-water-row" class="water-type-row" hidden>
+              <span class="mini-k">测试污水：</span>
+              <button id="water-muddy-btn" class="mini-seg-btn" type="button" data-water-type="muddy">🌊 泥沙浑水</button>
+              <button id="water-colored-btn" class="mini-seg-btn active" type="button" data-water-type="coloredMud">🧪 有色异味泥水</button>
+            </div>
+
+            <div class="stack-head">
+              <span class="mini-k">瓶内滤层顺序（由上入水口 → 下出水口）</span>
+              <span id="purifier-count-val" class="ctrl-val teal-val">已装 0 层</span>
+            </div>
+            <div id="purifier-stack" class="purifier-stack" aria-label="当前已装滤层列表"></div>
+
+            <button id="purify-pour-btn" class="primary-action-btn cyan" type="button">💧 倒入污水测试过滤效果</button>
+          </div>
+
+          <!-- 科学结论选择题 -->
+          <div id="ctrl-choice" class="control-group choice-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🔎 选出正确的科学结论</span>
+            </div>
+            <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学结论选项"></div>
+          </div>
+
+          <!-- 沙盒实时数据面板 -->
+          <div id="sandbox-telemetry" class="sandbox-telemetry" hidden>
+            <div class="tele-grid">
+              <div class="tele-item">
+                <span id="tele-k1" class="tele-k">溶解速率</span>
+                <strong id="tele-v1" class="tele-v cyan">--</strong>
+              </div>
+              <div class="tele-item">
+                <span id="tele-k2" class="tele-k">预计时间</span>
+                <strong id="tele-v2" class="tele-v violet">--</strong>
+              </div>
+              <div class="tele-item">
+                <span id="tele-k3" class="tele-k">溶解度上限</span>
+                <strong id="tele-v3" class="tele-v teal">--</strong>
+              </div>
+              <div class="tele-item">
+                <span id="tele-k4" class="tele-k">杯底晶体</span>
+                <strong id="tele-v4" class="tele-v warm">--</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
+
+        <div class="helper-row">
+          <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
+          <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
+        </div>
+
+        <div id="feedback-box" class="feedback-box" aria-live="polite">
+          动手操作化学仪器，仔细观察烧杯、滤纸与净水瓶里的神奇变化吧！
+        </div>
+
+        <!-- 过关后展示的科学原理卡 -->
+        <section id="science-card" class="science-card" hidden aria-live="polite">
+          <div class="science-card-head">
+            <span class="science-badge">📘 科学原理卡</span>
+            <strong id="science-title" class="science-title"></strong>
+          </div>
+          <p id="science-body" class="science-body"></p>
+          <div id="science-formula" class="science-formula"></div>
+          <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+        </section>
+      </aside>
+    </section>
+  </main>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

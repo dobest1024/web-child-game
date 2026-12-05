@@ -2,6 +2,10 @@
 import {
   STATE_INFO,
   TRANSITION_TABLE,
+  ALL_TRANSITIONS,
+  SANDBOX_CONFIG,
+  createSandboxState,
+  evaluateSandboxStep,
   getWaterState,
   getTransitionProcess,
   computeEvaporationRate,
@@ -44,6 +48,7 @@ function roundRectPath(ctx, x, y, w, h, r) {
 class StatesLabGame {
   constructor() {
     this.progress = this.loadProgress();
+    this.mode = 'levels'; // 'levels' | 'sandbox'
     this.levelIdx = 0;
     this.wrongAttempts = 0;
     this.hintsUsed = 0;
@@ -51,6 +56,8 @@ class StatesLabGame {
     this.showMicroscope = true;
     this.lastSfxTime = 0;
     this.lastTransitionId = null;
+    this.sandboxSim = createSandboxState();
+    this.sandboxLastCallout = null;
 
     this.reducedMotion = typeof window !== 'undefined'
       && window.matchMedia
@@ -128,6 +135,7 @@ class StatesLabGame {
     this.elMuteBtn = document.getElementById('mute-btn');
     this.elChapterStrip = document.getElementById('chapter-strip');
     this.elLevelStrip = document.getElementById('level-strip');
+    this.elSandboxStrip = document.getElementById('sandbox-strip');
     this.elQuestion = document.getElementById('question-text');
     this.elSpeakBtn = document.getElementById('speak-btn');
     this.elLevelTag = document.getElementById('level-tag');
@@ -170,8 +178,14 @@ class StatesLabGame {
     this.elChoiceList = document.getElementById('choice-list');
 
     this.elSubmitBtn = document.getElementById('submit-btn');
+    this.elHelperRow = document.getElementById('helper-row');
     this.elHintBtn = document.getElementById('hint-btn');
     this.elResetBtn = document.getElementById('reset-btn');
+    this.elSandboxCallout = document.getElementById('sandbox-callout');
+    this.elSandboxCalloutBadge = document.getElementById('sandbox-callout-badge');
+    this.elSandboxCalloutTitle = document.getElementById('sandbox-callout-title');
+    this.elSandboxCalloutBody = document.getElementById('sandbox-callout-body');
+    this.elSandboxCalloutFormula = document.getElementById('sandbox-callout-formula');
     this.elFeedback = document.getElementById('feedback-box');
 
     this.elScienceCard = document.getElementById('science-card');
@@ -194,6 +208,13 @@ class StatesLabGame {
 
     this.elSpeakBtn.addEventListener('click', () => {
       sound.playClick();
+      if (this.mode === 'sandbox') {
+        const text = this.sandboxLastCallout
+          ? this.sandboxLastCallout.callout
+          : this.elQuestion.textContent;
+        sound.speak(null, text);
+        return;
+      }
       const level = this.currentLevel();
       sound.speak(null, level.question);
     });
@@ -222,7 +243,7 @@ class StatesLabGame {
     });
     this.elPresetIce.addEventListener('click', () => {
       sound.playIceClink();
-      this.setTemp(-8);
+      this.setTemp(this.mode === 'sandbox' ? -20 : -8);
     });
     this.elPresetRoom.addEventListener('click', () => {
       sound.playClick();
@@ -230,7 +251,7 @@ class StatesLabGame {
     });
     this.elPresetFire.addEventListener('click', () => {
       sound.playBubbles();
-      this.setTemp(105);
+      this.setTemp(this.mode === 'sandbox' ? 115 : 105);
     });
 
     this.elSkySlider.addEventListener('input', () => {
@@ -269,7 +290,11 @@ class StatesLabGame {
     this.elHintBtn.addEventListener('click', () => this.showHint());
     this.elResetBtn.addEventListener('click', () => {
       sound.playClick();
-      this.loadLevel(this.levelIdx);
+      if (this.mode === 'sandbox') {
+        this.enterSandbox(true);
+      } else {
+        this.loadLevel(this.levelIdx);
+      }
     });
     this.elNextBtn.addEventListener('click', () => {
       sound.playClick();
@@ -281,12 +306,13 @@ class StatesLabGame {
   }
 
   handleKeydown(e) {
+    const isSandbox = this.mode === 'sandbox';
     const level = this.currentLevel();
     const tag = document.activeElement?.tagName;
     const isRangeFocused = tag === 'INPUT' && document.activeElement?.type === 'range';
 
     if (e.key === 'Enter') {
-      if (tag === 'BUTTON' || tag === 'A') return;
+      if (isSandbox || tag === 'BUTTON' || tag === 'A') return;
       e.preventDefault();
       if (this.solved) {
         this.loadLevel((this.levelIdx + 1) % LEVELS.length);
@@ -300,9 +326,9 @@ class StatesLabGame {
       return;
     }
 
-    const hasTemp = level.controls.includes('temp');
-    const hasSky = level.controls.includes('skyTemp');
-    const hasWind = level.controls.includes('wind');
+    const hasTemp = isSandbox || level.controls.includes('temp');
+    const hasSky = isSandbox || level.controls.includes('skyTemp');
+    const hasWind = isSandbox || level.controls.includes('wind');
 
     if (e.key === '+' || e.key === '=' || e.key === 'ArrowUp' || e.key === 'ArrowRight') {
       e.preventDefault();
@@ -340,7 +366,13 @@ class StatesLabGame {
       return;
     }
 
-    if (level.choices && ['1', '2', '3'].includes(e.key)) {
+    if (isSandbox && ['1', '2', '3'].includes(e.key)) {
+      sound.playClick();
+      this.setSurfaceArea(Number(e.key));
+      return;
+    }
+
+    if (!isSandbox && level.choices && ['1', '2', '3'].includes(e.key)) {
       const idx = Number(e.key) - 1;
       if (level.choices[idx]) {
         sound.playClick();
@@ -361,6 +393,7 @@ class StatesLabGame {
   }
 
   loadLevel(index) {
+    this.mode = 'levels';
     this.levelIdx = clamp(index, 0, LEVELS.length - 1);
     const level = this.currentLevel();
     this.wrongAttempts = 0;
@@ -378,6 +411,18 @@ class StatesLabGame {
       selectedChoice: level.initialSim.selectedChoice || '',
     };
 
+    this.elLevelStrip.hidden = false;
+    this.elSandboxStrip.hidden = true;
+    this.elSubmitBtn.hidden = false;
+    this.elHintBtn.hidden = false;
+    this.elHelperRow.classList.remove('sandbox-only');
+    this.elResetBtn.textContent = '↺ 重置实验';
+    this.elSandboxCallout.hidden = true;
+    this.elFeedback.hidden = false;
+    this.elPresetIce.textContent = '🧊 冰块降温';
+    this.elPresetRoom.textContent = '💧 常温 25℃';
+    this.elPresetFire.textContent = '🔥 酒精灯加热';
+
     this.renderNavigation();
     this.renderControlsForLevel(level);
     this.updateReadouts();
@@ -389,8 +434,151 @@ class StatesLabGame {
     this.renderCanvas();
   }
 
+  enterSandbox(reset = false) {
+    this.mode = 'sandbox';
+    if (reset || !this.sandboxSim) {
+      this.sandboxSim = createSandboxState();
+      this.sandboxLastCallout = null;
+      this.lastTransitionId = null;
+    }
+
+    this.sim = {
+      tempC: this.sandboxSim.tempC,
+      skyTempC: this.sandboxSim.skyTempC,
+      wind: this.sandboxSim.wind,
+      surfaceArea: this.sandboxSim.surfaceArea,
+      transitions: [...this.sandboxSim.discoveredTransitions],
+      cycleSteps: [],
+      selectedChoice: '',
+    };
+
+    this.elLevelStrip.hidden = true;
+    this.elSandboxStrip.hidden = false;
+    this.elSubmitBtn.hidden = true;
+    this.elHintBtn.hidden = true;
+    this.elHelperRow.classList.add('sandbox-only');
+    this.elResetBtn.textContent = '↺ 重置自由实验台';
+    this.elScienceCard.hidden = true;
+    this.elFeedback.hidden = true;
+    this.elSandboxCallout.hidden = false;
+
+    this.elCtrlTemp.hidden = false;
+    const [minT, maxT] = SANDBOX_CONFIG.tempRange;
+    this.elTempLabel.textContent = '🌡️ 烧杯 / 环境温度';
+    this.elTempSlider.min = String(minT);
+    this.elTempSlider.max = String(maxT);
+    this.elTempSlider.value = String(this.sim.tempC);
+    this.elTempPresets.hidden = false;
+    this.elPresetIce.textContent = '🧊 极寒 -20℃';
+    this.elPresetRoom.textContent = '💧 常温 25℃';
+    this.elPresetFire.textContent = '🔥 沸腾 115℃';
+
+    this.elCtrlSky.hidden = false;
+    const [minS, maxS] = SANDBOX_CONFIG.skyTempRange;
+    this.elSkyLabel.textContent = '❄️ 高空云层 / 冷盖温度';
+    this.elSkySlider.min = String(minS);
+    this.elSkySlider.max = String(maxS);
+    this.elSkySlider.value = String(this.sim.skyTempC);
+
+    this.elCtrlWind.hidden = false;
+    this.elCtrlArea.hidden = false;
+    this.elCtrlChoice.hidden = true;
+
+    this.elQuestion.textContent = '自由实验台：随意调节烧杯温度（-30℃~130℃）、高空冷面、风力与表面积，搭配微观水分子放大镜，试着亲手触发全部 6 种物态变化！';
+    this.elLevelTag.textContent = '自由探索';
+
+    this.renderNavigation();
+    this.renderSandboxStrip();
+    this.updateSandboxCallout(this.sandboxLastCallout);
+    this.updateReadouts();
+    this.renderCanvas();
+  }
+
+  renderSandboxStrip() {
+    const discovered = new Set(this.sandboxSim.discoveredTransitions);
+    const latest = this.sandboxSim.lastTransition;
+    this.elSandboxStrip.innerHTML = '';
+
+    const tag = document.createElement('span');
+    tag.className = 'sandbox-progress-tag';
+    tag.textContent = `🔬 六大物态变化：已触发 ${discovered.size} / ${ALL_TRANSITIONS.length}`;
+    this.elSandboxStrip.appendChild(tag);
+
+    for (const tr of ALL_TRANSITIONS) {
+      const done = discovered.has(tr.id);
+      const isLatest = latest === tr.id;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `tr-chip${done ? ' discovered' : ''}${isLatest ? ' latest' : ''}`;
+      btn.dataset.transition = tr.id;
+      btn.textContent = `${done ? '✓ ' : ''}${tr.shortName}（${tr.heatFlow}）`;
+      btn.title = tr.discoverTip;
+      btn.addEventListener('click', () => {
+        sound.playClick();
+        this.elSandboxCallout.classList.toggle('triggered', done);
+        this.elSandboxCalloutBadge.textContent = done ? `✅ 已解锁 · ${tr.heatFlow}` : `🔎 触发小攻略 · ${tr.heatFlow}`;
+        this.elSandboxCalloutTitle.textContent = `${tr.name}`;
+        this.elSandboxCalloutBody.textContent = done ? `${tr.summary}（提示：${tr.discoverTip}）` : tr.discoverTip;
+        this.elSandboxCalloutFormula.textContent = tr.formula;
+      });
+      this.elSandboxStrip.appendChild(btn);
+    }
+  }
+
+  updateSandboxCallout(transition) {
+    const st = STATE_INFO[getWaterState(this.sim.tempC)];
+    const rate = computeEvaporationRate(this.sim);
+    const evapLv = getEvaporationLevel(rate);
+    if (transition) {
+      this.elSandboxCallout.classList.add('triggered');
+      this.elSandboxCalloutBadge.textContent = `✨ 物态变化 · ${transition.heatFlow}`;
+      this.elSandboxCalloutTitle.textContent = transition.name;
+      this.elSandboxCalloutBody.textContent = transition.callout || transition.summary;
+      this.elSandboxCalloutFormula.textContent = `${transition.formula} · 当前 ${this.sim.tempC}℃`;
+    } else {
+      this.elSandboxCallout.classList.remove('triggered');
+      this.elSandboxCalloutBadge.textContent = '🧪 自由实验实况';
+      this.elSandboxCalloutTitle.textContent = `${st.emoji} ${st.name} · 蒸发速率 ${rate.toFixed(2)}（${evapLv.label}）`;
+      this.elSandboxCalloutBody.textContent = '拖动上方 4 组科学调节器改变温度、高空冷面、风力与展开面积，点击顶部六大物态变化标签可查看触发攻略！';
+      this.elSandboxCalloutFormula.textContent = `烧杯 ${this.sim.tempC}℃ · 高空 ${this.sim.skyTempC}℃ · 风力 ${this.sim.wind} 级`;
+    }
+  }
+
+  applySandboxUpdate(patch) {
+    const step = evaluateSandboxStep(this.sandboxSim, patch);
+    this.sandboxSim = step.sim;
+    this.sim.tempC = step.sim.tempC;
+    this.sim.skyTempC = step.sim.skyTempC;
+    this.sim.wind = step.sim.wind;
+    this.sim.surfaceArea = step.sim.surfaceArea;
+    this.sim.transitions = [...step.discoveredTransitions];
+
+    if (step.transition) {
+      this.sandboxLastCallout = step.transition;
+      this.lastTransitionId = step.transition.id;
+      const trId = step.transition.id;
+      if (trId === 'freezing' || trId === 'deposition') sound.playIceClink();
+      else if (trId === 'vaporization' || trId === 'sublimation') sound.playSteamHiss();
+      else sound.playDropPlink();
+
+      const voiceKey = trId === 'sublimation' ? null : `tr_${trId}`;
+      sound.speak(voiceKey, step.transition.callout);
+      this.renderSandboxStrip();
+      this.updateSandboxCallout(step.transition);
+    } else {
+      if (patch.tempC !== undefined && this.sim.tempC >= 85) {
+        this.playThrottledSfx(() => sound.playBubbles());
+      }
+      this.updateSandboxCallout(this.sandboxLastCallout);
+    }
+
+    this.updateReadouts();
+    this.renderCanvas();
+  }
+
   renderNavigation() {
     const level = this.currentLevel();
+    const isSandbox = this.mode === 'sandbox';
     const total = Object.values(this.progress).reduce((sum, s) => sum + s, 0);
     this.elTotalStars.textContent = `⭐ ${total} / ${LEVELS.length * 3}`;
 
@@ -398,7 +586,7 @@ class StatesLabGame {
     for (const ch of CHAPTERS) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `chap-btn${ch.id === level.chapter ? ' active' : ''}`;
+      btn.className = `chap-btn${!isSandbox && ch.id === level.chapter ? ' active' : ''}`;
       btn.style.setProperty('--cc', ch.color);
       btn.textContent = `${ch.icon} ${ch.name}`;
       btn.addEventListener('click', () => {
@@ -408,6 +596,20 @@ class StatesLabGame {
       });
       this.elChapterStrip.appendChild(btn);
     }
+
+    const sandboxBtn = document.createElement('button');
+    sandboxBtn.type = 'button';
+    sandboxBtn.id = 'sandbox-tab-btn';
+    sandboxBtn.dataset.mode = 'sandbox';
+    sandboxBtn.className = `chap-btn sandbox-tab${isSandbox ? ' active' : ''}`;
+    sandboxBtn.textContent = '🧪 自由实验台';
+    sandboxBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.enterSandbox(false);
+    });
+    this.elChapterStrip.appendChild(sandboxBtn);
+
+    if (isSandbox) return;
 
     this.elLevelStrip.innerHTML = '';
     const chapterLevels = LEVELS.filter((lv) => lv.chapter === level.chapter);
@@ -472,6 +674,10 @@ class StatesLabGame {
   }
 
   setTemp(val) {
+    if (this.mode === 'sandbox') {
+      this.applySandboxUpdate({ tempC: val });
+      return;
+    }
     const level = this.currentLevel();
     const [minT, maxT] = level.tempRange || [-20, 120];
     const prevState = getWaterState(this.sim.tempC);
@@ -500,6 +706,10 @@ class StatesLabGame {
   }
 
   setSkyTemp(val) {
+    if (this.mode === 'sandbox') {
+      this.applySandboxUpdate({ skyTempC: val });
+      return;
+    }
     const level = this.currentLevel();
     const [minS, maxS] = level.skyTempRange || [-20, 45];
     const prevObs = collectObservedTransitions(this.sim, level);
@@ -520,6 +730,13 @@ class StatesLabGame {
   }
 
   setWind(levelVal) {
+    if (this.mode === 'sandbox') {
+      const nextWind = clamp(Math.round(levelVal), 0, 3);
+      if (nextWind > 0) sound.playWindWhoosh(nextWind);
+      else sound.playClick();
+      this.applySandboxUpdate({ wind: nextWind });
+      return;
+    }
     this.sim.wind = clamp(Math.round(levelVal), 0, 3);
     if (this.sim.wind > 0) {
       sound.playWindWhoosh(this.sim.wind);
@@ -532,6 +749,10 @@ class StatesLabGame {
   }
 
   setSurfaceArea(areaVal) {
+    if (this.mode === 'sandbox') {
+      this.applySandboxUpdate({ surfaceArea: areaVal });
+      return;
+    }
     this.sim.surfaceArea = clamp(Math.round(areaVal), 1, 3);
     this.syncDerivedSimEffects();
     this.updateReadouts();
@@ -595,7 +816,15 @@ class StatesLabGame {
     // 舞台底部状态徽章（结合实验场景精准展示当前形态）
     let badgeText = `${info.emoji} ${info.name}`;
     let badgeClass = `status-pill state-${stateId}`;
-    if (level.scene === 'weather' || level.scene === 'waterCycle') {
+    if (this.mode === 'sandbox') {
+      if (this.sim.tempC >= 20 && this.sim.skyTempC <= -5) {
+        badgeText = `${info.emoji} ${info.shortName} · ❄️ 高空凝华降雪`;
+      } else if (this.sim.tempC >= 25 && this.sim.skyTempC <= 10) {
+        badgeText = `${info.emoji} ${info.shortName} · 🌧️ 遇冷液化凝珠`;
+      } else if (this.sim.tempC <= 0 && this.sim.wind >= 2 && this.sim.surfaceArea >= 3) {
+        badgeText = '🧊 固态冰 · 🌬️ 强风升华中';
+      }
+    } else if (level.scene === 'weather' || level.scene === 'waterCycle') {
       const wx = getWeatherPhenomenon(this.sim);
       if (wx.precipitation === 'snow') {
         badgeText = '❄️ 凝华降雪（固态）';
@@ -622,7 +851,9 @@ class StatesLabGame {
     this.elStateBadge.textContent = badgeText;
     this.elStateBadge.className = badgeClass;
 
-    const observed = Array.from(collectObservedTransitions(this.sim, level));
+    const observed = this.mode === 'sandbox'
+      ? this.sandboxSim.discoveredTransitions
+      : Array.from(collectObservedTransitions(this.sim, level));
     const displayTr = this.lastTransitionId || observed[observed.length - 1] || null;
     if (displayTr && TRANSITION_LABELS[displayTr]) {
       this.elTransitionBadge.textContent = `✨ 物态变化：${TRANSITION_LABELS[displayTr]}`;
@@ -632,7 +863,7 @@ class StatesLabGame {
       this.elTransitionBadge.className = 'status-pill muted-pill';
     }
 
-    const showEvap = ['clothesline', 'mirror', 'towel'].includes(level.scene);
+    const showEvap = this.mode === 'sandbox' || ['clothesline', 'mirror', 'towel'].includes(level.scene);
     this.elEvapBadge.hidden = !showEvap;
     if (showEvap) {
       const rate = computeEvaporationRate(this.sim);
@@ -686,6 +917,53 @@ class StatesLabGame {
     const level = this.currentLevel();
     const { tempC, skyTempC, wind, surfaceArea } = this.sim;
     const rate = computeEvaporationRate({ tempC, wind, surfaceArea });
+
+    if (this.mode === 'sandbox') {
+      if (tempC >= 20 && skyTempC <= -5) {
+        return {
+          mode: 'solid',
+          title: '❄️ 高空凝华成冰晶',
+          desc: '上升的水蒸气遇极冷高空放热，跳过液态直接凝华排成六角冰晶！',
+          energy: 0.2,
+        };
+      }
+      if (tempC >= 25 && skyTempC <= 10) {
+        return {
+          mode: 'condensing',
+          title: '🌧️ 遇冷液化聚成水滴',
+          desc: '温暖水蒸气撞上冷云层，速度变慢并彼此抱团凝结成液态小水珠！',
+          energy: 0.46,
+        };
+      }
+      if (tempC <= 0 && wind >= 2 && surfaceArea >= 3) {
+        return {
+          mode: 'evaporating',
+          escapeRatio: 0.36,
+          title: '🌬️ 固态冰直接升华',
+          desc: '强风与大表面积让表层冰分子直接挣脱晶格，跳过液态飞入空气！',
+          energy: 0.48,
+        };
+      }
+      const st = getWaterState(tempC);
+      if (st === 'liquid' && rate >= 2.2) {
+        return {
+          mode: 'evaporating',
+          escapeRatio: clamp((rate - 0.3) / 3.4, 0.14, 0.85),
+          title: '💨 液面分子高速蒸发',
+          desc: '温度、风力与展开面积共同加快液面水分子挣脱束缚飞向空中！',
+          energy: clamp(0.35 + rate * 0.18, 0.35, 0.95),
+        };
+      }
+      const info = STATE_INFO[st];
+      return {
+        mode: st,
+        title: `${info.emoji} ${info.particleTitle}`,
+        desc: info.particleDesc,
+        energy: st === 'solid'
+          ? clamp(0.1 + ((tempC + 30) / 30) * 0.12, 0.08, 0.24)
+          : (st === 'liquid' ? 0.32 + (tempC / 100) * 0.42 : clamp(0.88 + ((tempC - 100) / 30) * 0.12, 0.88, 1)),
+      };
+    }
 
     if (level.scene === 'beaker') {
       if (level.controls.includes('skyTemp') && tempC >= 85 && skyTempC <= 10) {
@@ -908,6 +1186,10 @@ class StatesLabGame {
   }
 
   drawMacroScene(ctx, rect) {
+    if (this.mode === 'sandbox') {
+      this.drawSandboxScene(ctx, rect);
+      return;
+    }
     const level = this.currentLevel();
     switch (level.scene) {
       case 'beaker':
@@ -1653,7 +1935,7 @@ class StatesLabGame {
     ctx.fillStyle = sweating ? '#0369a1' : '#64748b';
     ctx.font = 'bold 14px sans-serif';
     ctx.fillText(
-      sweating ? '💧 观察现象：罐子外壁挂满了透明小水珠！' : '降温冰镇可乐罐（≤6℃），观察罐壁会发生什么！',
+      sweating ? '💧 观察现象：罐子外壁挂满了透明小水珠！' : '把可乐罐冰镇降温，仔细观察罐壁会发生什么！',
       cx,
       y + h - 24,
     );
@@ -1965,6 +2247,270 @@ class StatesLabGame {
     this.drawEvapMeterBanner(ctx, x + 16, y + h - 52, w - 32, rate, evapLv, 3.0);
   }
 
+  drawSandboxScene(ctx, rect) {
+    const { x, y, w, h } = rect;
+    const { tempC, skyTempC, wind, surfaceArea } = this.sim;
+    const state = getWaterState(tempC);
+    const rate = computeEvaporationRate(this.sim);
+    const evapLv = getEvaporationLevel(rate);
+    const depositing = tempC >= 20 && skyTempC <= -5;
+    const condensing = tempC >= 25 && skyTempC > -5 && skyTempC <= 10;
+    const sublimating = tempC <= 0 && wind >= 2 && surfaceArea >= 3;
+    const cx = x + w * 0.54;
+    const deskY = y + h - 76;
+
+    // 实验室天空与背景渐变（随烧杯温度与高空温度联动）
+    const bg = ctx.createLinearGradient(x, y, x, y + h);
+    bg.addColorStop(0, skyTempC <= -5 ? '#cbd5e1' : (skyTempC <= 10 ? '#93c5fd' : '#e0f2fe'));
+    bg.addColorStop(0.55, tempC >= 95 ? '#fff7ed' : (tempC <= 0 ? '#ecfeff' : '#f0f9ff'));
+    bg.addColorStop(1, '#e2e8f0');
+    ctx.fillStyle = bg;
+    ctx.fillRect(x, y, w, h);
+
+    // 顶部高空冷云 / 玻璃冷凝顶盖
+    const cloudCy = y + 48;
+    const cloudColor = depositing ? '#e2e8f0' : (condensing ? '#64748b' : '#ffffff');
+    ctx.fillStyle = cloudColor;
+    const puffs = [
+      [-58, 4, 20],
+      [-28, -6, 25],
+      [6, -8, 27],
+      [38, -4, 24],
+      [64, 5, 19],
+    ];
+    for (const [px, py, pr] of puffs) {
+      ctx.beginPath();
+      ctx.arc(cx + px, cloudCy + py, pr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = skyTempC <= 10 ? '#0284c7' : '#94a3b8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 72, cloudCy + 19);
+    ctx.lineTo(cx + 72, cloudCy + 19);
+    ctx.stroke();
+
+    ctx.fillStyle = condensing ? '#ffffff' : '#0f172a';
+    ctx.font = 'bold 11.5px sans-serif';
+    ctx.textAlign = 'center';
+    const skyTag = depositing ? '极冷凝华层' : (condensing ? '低温液化层' : '高空冷盖');
+    ctx.fillText(`☁️ ${skyTag} ${skyTempC}℃`, cx, cloudCy + 4);
+
+    // 实验室台面
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(x, deskY, w, h - (deskY - y));
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(x, deskY, w, 4);
+
+    // 左侧可调风扇
+    const fanX = x + 46;
+    const fanY = deskY - 94;
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(fanX, fanY, 26, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(fanX - 4, fanY + 26, 8, deskY - (fanY + 26));
+    ctx.fillRect(fanX - 18, deskY - 6, 36, 6);
+
+    ctx.save();
+    ctx.translate(fanX, fanY);
+    ctx.rotate(this.reducedMotion ? 0 : this.time * wind * 4.5);
+    for (let i = 0; i < 3; i++) {
+      ctx.rotate((Math.PI * 2) / 3);
+      ctx.fillStyle = wind > 0 ? '#0284c7' : '#94a3b8';
+      ctx.beginPath();
+      ctx.ellipse(11, 0, 11, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    ctx.fillStyle = '#334155';
+    ctx.font = 'bold 10.5px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`风力 ${wind} 级`, fanX, fanY - 32);
+
+    // 支架与加热/冰浴盘
+    const standTopY = deskY - 46;
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(cx - 58, deskY);
+    ctx.lineTo(cx - 48, standTopY);
+    ctx.lineTo(cx + 48, standTopY);
+    ctx.lineTo(cx + 58, deskY);
+    ctx.stroke();
+
+    if (tempC <= 5) {
+      ctx.fillStyle = '#bae6fd';
+      roundRectPath(ctx, cx - 48, deskY - 18, 96, 18, 6);
+      ctx.fill();
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      for (let i = -2; i <= 2; i++) {
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillRect(cx + i * 15 - 5, deskY - 25, 10, 8);
+      }
+    } else {
+      ctx.fillStyle = '#f8fafc';
+      roundRectPath(ctx, cx - 20, deskY - 24, 40, 24, 7);
+      ctx.fill();
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      if (tempC > 26) {
+        const power = clamp((tempC - 26) / 90, 0.25, 1.2);
+        const flicker = this.reducedMotion ? 0 : Math.sin(this.time * 18) * 2.5;
+        const fh = 14 + power * 16 + flicker;
+        ctx.fillStyle = '#f97316';
+        ctx.beginPath();
+        ctx.moveTo(cx - 9 * power, deskY - 26);
+        ctx.quadraticCurveTo(cx, deskY - 26 - fh, cx + 9 * power, deskY - 26);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.moveTo(cx - 4.5 * power, deskY - 26);
+        ctx.quadraticCurveTo(cx, deskY - 26 - fh * 0.65, cx + 4.5 * power, deskY - 26);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // 实验容器（宽度随表面积 1/2/3 直观展开：窄烧杯 -> 广口杯 -> 宽蒸发皿）
+    const bw = surfaceArea === 3 ? 168 : (surfaceArea === 2 ? 124 : 84);
+    const bh = surfaceArea === 3 ? 88 : (surfaceArea === 2 ? 104 : 114);
+    const bx = cx - bw / 2;
+    const by = standTopY - bh - 2;
+
+    if (state === 'solid') {
+      const iceGrad = ctx.createLinearGradient(bx, by + 26, bx + bw, by + bh);
+      iceGrad.addColorStop(0, '#bae6fd');
+      iceGrad.addColorStop(0.5, '#7dd3fc');
+      iceGrad.addColorStop(1, '#38bdf8');
+      ctx.fillStyle = iceGrad;
+      roundRectPath(ctx, bx + 5, by + 28, bw - 10, bh - 32, 8);
+      ctx.fill();
+      ctx.fillStyle = '#0369a1';
+      ctx.font = 'bold 12.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(sublimating ? '🧊 冰块升华中' : '🧊 固态冰块', cx, by + bh * 0.64);
+    } else {
+      const waterLevel = state === 'gas' ? by + bh * 0.56 : by + bh * 0.34;
+      const waterH = by + bh - 4 - waterLevel;
+      const waveAmp = state === 'gas' ? 4 : (tempC >= 70 ? 2.4 : 1.4);
+      ctx.save();
+      roundRectPath(ctx, bx + 4, by + 6, bw - 8, bh - 10, 7);
+      ctx.clip();
+      const wGrad = ctx.createLinearGradient(bx, waterLevel, bx, by + bh);
+      wGrad.addColorStop(0, state === 'gas' ? '#38bdf8' : '#60a5fa');
+      wGrad.addColorStop(1, '#0284c7');
+      ctx.fillStyle = wGrad;
+      ctx.beginPath();
+      ctx.moveTo(bx + 4, by + bh);
+      for (let px = bx + 4; px <= bx + bw - 4; px += 8) {
+        const wy = waterLevel + Math.sin(px * 0.08 + this.time * (state === 'gas' ? 10 : 3.5)) * waveAmp;
+        ctx.lineTo(px, wy);
+      }
+      ctx.lineTo(bx + bw - 4, by + bh);
+      ctx.closePath();
+      ctx.fill();
+
+      if (tempC >= 55) {
+        const bubbleCount = state === 'gas' ? 14 : Math.floor((tempC - 50) / 7);
+        for (let i = 0; i < bubbleCount; i++) {
+          const prog = ((this.time * (state === 'gas' ? 1.5 : 0.7) + i * 0.27) % 1);
+          const bpx = bx + 14 + ((i * 23) % Math.max(18, bw - 28));
+          const bpy = by + bh - 8 - prog * Math.max(10, waterH - 4);
+          ctx.fillStyle = 'rgba(255,255,255,0.72)';
+          ctx.beginPath();
+          ctx.arc(bpx, bpy, state === 'gas' ? 3.2 : 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    // 容器玻璃外框
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(bx - 4, by);
+    ctx.lineTo(bx, by + 5);
+    ctx.lineTo(bx, by + bh - 8);
+    ctx.quadraticCurveTo(bx, by + bh, bx + 8, by + bh);
+    ctx.lineTo(bx + bw - 8, by + bh);
+    ctx.quadraticCurveTo(bx + bw, by + bh, bx + bw, by + bh - 8);
+    ctx.lineTo(bx + bw, by);
+    ctx.stroke();
+
+    // 风力气流线条
+    if (wind > 0) {
+      ctx.strokeStyle = 'rgba(2, 132, 199, 0.55)';
+      ctx.lineWidth = 2.2;
+      for (let i = 0; i < wind * 2; i++) {
+        const p = ((this.time * (0.7 + wind * 0.35) + i * 0.21) % 1);
+        const wx = fanX + 28 + p * (w - 92);
+        const wy = by - 26 + (i % 3) * 20;
+        ctx.beginPath();
+        ctx.moveTo(wx, wy);
+        ctx.lineTo(wx + 24 + wind * 6, wy);
+        ctx.stroke();
+      }
+    }
+
+    // 上升蒸汽 / 蒸发 / 升华水汽粒子
+    const showSteam = tempC >= 20 || sublimating;
+    if (showSteam) {
+      const count = state === 'gas' ? 10 : (sublimating ? 6 : Math.max(2, Math.round(rate * 2.4)));
+      for (let i = 0; i < count; i++) {
+        const p = ((this.time * (0.45 + rate * 0.14) + i * 0.17) % 1);
+        const sx = bx + 16 + ((i * 29) % Math.max(20, bw - 32)) + Math.sin(p * 6 + i) * 5;
+        const sy = by + 6 - p * Math.max(36, by - (cloudCy + 24));
+        ctx.strokeStyle = sublimating
+          ? `rgba(14, 165, 233, ${(1 - p) * 0.85})`
+          : `rgba(100, 116, 139, ${(1 - p) * (state === 'gas' ? 0.72 : 0.48)})`;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.quadraticCurveTo(sx + 5, sy - 9, sx - 3, sy - 18);
+        ctx.stroke();
+      }
+    }
+
+    // 高空冷云触发降雨（液化）或降雪（凝华）
+    if (depositing) {
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.4;
+      for (let i = 0; i < 14; i++) {
+        const p = ((this.time * 0.55 + i * 0.13) % 1);
+        const fx = cx - 58 + ((i * 23) % 116) + Math.sin(this.time * 3 + i) * 6;
+        const fy = cloudCy + 22 + p * (by - cloudCy - 18);
+        ctx.beginPath();
+        ctx.arc(fx, fy, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else if (condensing) {
+      ctx.strokeStyle = '#0ea5e9';
+      ctx.lineWidth = 2.4;
+      for (let i = 0; i < 12; i++) {
+        const p = ((this.time * 1.25 + i * 0.15) % 1);
+        const rx = cx - 56 + ((i * 21) % 112);
+        const ry = cloudCy + 22 + p * (by - cloudCy - 16);
+        ctx.beginPath();
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(rx - 3, ry + 11);
+        ctx.stroke();
+      }
+    }
+
+    // 底部自由实验蒸发速率仪表条
+    this.drawEvapMeterBanner(ctx, x + 14, y + h - 50, w - 28, rate, evapLv, null);
+  }
+
   drawEvapMeterBanner(ctx, x, y, w, rate, evapLv, targetRate) {
     ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
     roundRectPath(ctx, x, y, w, 38, 10);
@@ -1980,7 +2526,7 @@ class StatesLabGame {
 
     ctx.fillStyle = '#64748b';
     ctx.textAlign = 'right';
-    ctx.fillText(`目标 ≥ ${targetRate.toFixed(1)}`, x + w - 12, y + 15);
+    ctx.fillText(targetRate == null ? '自由观测模式' : '目标：极速蒸发', x + w - 12, y + 15);
 
     const barX = x + 12;
     const barY = y + 22;
@@ -1989,17 +2535,19 @@ class StatesLabGame {
     roundRectPath(ctx, barX, barY, barW, 9, 99);
     ctx.fill();
 
-    const pct = clamp(rate / (targetRate * 1.3), 0.05, 1);
-    ctx.fillStyle = rate >= targetRate ? '#16a34a' : evapLv.color;
+    const refMax = (targetRate ?? 3.5) * 1.3;
+    const pct = clamp(rate / refMax, 0.05, 1);
+    ctx.fillStyle = targetRate != null && rate >= targetRate ? '#16a34a' : evapLv.color;
     roundRectPath(ctx, barX, barY, barW * pct, 9, 99);
     ctx.fill();
   }
 
   drawThermometer(ctx, x, y, w, h) {
     const level = this.currentLevel();
-    const reading = level.controls.includes('temp') ? this.sim.tempC : this.sim.skyTempC;
-    const minScale = -20;
-    const maxScale = 120;
+    const isSandbox = this.mode === 'sandbox';
+    const reading = isSandbox || level.controls.includes('temp') ? this.sim.tempC : this.sim.skyTempC;
+    const minScale = isSandbox ? -30 : -20;
+    const maxScale = isSandbox ? 130 : 120;
     const cx = x + w / 2;
     const tubeCx = x + 15;
     const tubeTop = y + 32;

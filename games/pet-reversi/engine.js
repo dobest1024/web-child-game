@@ -153,28 +153,40 @@ export function chooseAiMove(board, color, difficulty = 'medium') {
     return bestMove;
   }
 
-  // Hard: 2-ply Minimax with Alpha-Beta
+  // Hard: 2-ply Minimax — maximize net score assuming opponent plays their strongest reply
   const oppColor = color === BLACK ? WHITE : BLACK;
   let bestScore = -Infinity;
   let bestMove = legalMoves[0];
 
   for (const move of legalMoves) {
     const res = applyMove(board, move.r, move.c, color);
+    const moveScore = WEIGHTS[move.r][move.c] + move.flips.length * 2;
     const oppMoves = getLegalMoves(res.nextBoard, oppColor);
 
-    let minOppScore = Infinity;
+    let netScore;
     if (oppMoves.length === 0) {
-      minOppScore = 0; // opp passes, good for us
+      if (isGameOver(res.nextBoard)) {
+        const counts = countPieces(res.nextBoard);
+        const myCount = color === BLACK ? counts.black : counts.white;
+        const oppCount = color === BLACK ? counts.white : counts.black;
+        netScore = myCount > oppCount
+          ? 10000 + (myCount - oppCount)
+          : (myCount < oppCount ? -10000 + (myCount - oppCount) : 0);
+      } else {
+        // Opponent must pass — strong tempo advantage
+        netScore = moveScore + 30;
+      }
     } else {
+      let maxOppScore = -Infinity;
       for (const oppMove of oppMoves) {
         const oppVal = WEIGHTS[oppMove.r][oppMove.c] + oppMove.flips.length * 2;
-        if (oppVal < minOppScore) {
-          minOppScore = oppVal;
+        if (oppVal > maxOppScore) {
+          maxOppScore = oppVal;
         }
       }
+      netScore = moveScore - maxOppScore - oppMoves.length * 0.5;
     }
 
-    const netScore = WEIGHTS[move.r][move.c] * 2 + move.flips.length - minOppScore;
     if (netScore > bestScore) {
       bestScore = netScore;
       bestMove = move;

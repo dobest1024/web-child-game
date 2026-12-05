@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>植物光合温室 - 种子萌发、光合作用与生命科学实验室</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+    <h1 class="game-title">植物光合温室 🌱🔬</h1>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge">⭐ 0 / 36</span>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 3 大篇章 + 自由实验台导航 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章与自由实验台导航"></nav>
+    <!-- 当前篇章 4 关直选 / 沙盒预设 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡与实验预设直选"></nav>
+
+    <section class="workspace">
+      <!-- 左侧玻璃温室实验舞台 -->
+      <div class="stage-card">
+        <div class="question-bar">
+          <div id="question-text" class="question-text">正在布置植物光合温室实验台...</div>
+          <div class="question-meta">
+            <button id="speak-btn" class="pill-btn" type="button" aria-label="语音读题">🔊 读题</button>
+            <span id="level-tag" class="level-tag">第 1 / 12 关</span>
+          </div>
+        </div>
+
+        <div class="canvas-frame">
+          <canvas id="stage-canvas" width="640" height="380" role="img" aria-label="植物光合温室实时生命科学实验画布"></canvas>
+        </div>
+
+        <div class="stage-tools">
+          <button id="microscope-toggle-btn" class="pill-btn active" type="button" aria-pressed="true" hidden>🔬 叶绿体微观窗：开</button>
+          <div class="status-pills">
+            <span id="status-badge-1" class="status-pill state-idle">🌱 温室就绪</span>
+            <span id="status-badge-2" class="status-pill teal-pill">💧 等待观察</span>
+            <span id="status-badge-3" class="status-pill warm-pill">☀️ 阳光温室</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右侧温室实验控制台 -->
+      <aside class="control-card">
+        <div class="controls-header">
+          <h2 class="panel-title">🎛️ 温室实验台</h2>
+          <span class="shortcut-tip">←/→ 调节 · M 微观窗 · Enter 验证</span>
+        </div>
+
+        <div class="controls-stack">
+          <!-- 自由实验台切换：萌发对照 / 光合温室 / 授粉与种子旅行 -->
+          <div id="ctrl-sandbox-bench" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🧪 实验台切换</span>
+              <span id="sandbox-bench-val" class="ctrl-val">光合叶绿体温室</span>
+            </div>
+            <div class="seg-group two" role="group" aria-label="选择自由实验台场景">
+              <button id="bench-germination-btn" class="seg-btn" type="button" data-bench="germination">🌱 双杯萌发</button>
+              <button id="bench-photo-btn" class="seg-btn active" type="button" data-bench="photosynthesis">🌿 光合温室</button>
+              <button id="bench-pollination-btn" class="seg-btn" type="button" data-bench="pollination">🐝 蜜蜂授粉</button>
+              <button id="bench-travel-btn" class="seg-btn" type="button" data-bench="travel">🪂 种子旅行</button>
+            </div>
+          </div>
+
+          <!-- 篇章一：A/B 双绿豆培育杯控制变量台 -->
+          <div id="ctrl-germination" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🧪 A / B 双绿豆对照培育杯</span>
+              <span id="diff-var-badge" class="ctrl-val">两杯条件相同</span>
+            </div>
+            <div id="cup-cards-grid" class="cup-grid"></div>
+          </div>
+
+          <!-- 篇章二：太阳灯调节 -->
+          <div id="ctrl-photo-light" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <label for="light-slider" class="ctrl-label">☀️ 太阳灯强度</label>
+              <span id="light-val" class="ctrl-val warm-val">80%</span>
+            </div>
+            <div class="slider-row">
+              <button id="light-dec" class="step-btn" type="button" aria-label="减弱阳光">-10</button>
+              <input id="light-slider" class="lab-slider light-slider" type="range" min="0" max="100" step="1" value="80">
+              <button id="light-inc" class="step-btn" type="button" aria-label="增强阳光">+10</button>
+            </div>
+          </div>
+
+          <!-- 篇章二：浇水壶湿度调节 -->
+          <div id="ctrl-photo-water" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <label for="water-slider" class="ctrl-label">💧 浇水壶土壤湿度</label>
+              <span id="water-val" class="ctrl-val blue-val">80%</span>
+            </div>
+            <div class="slider-row">
+              <button id="water-dec" class="step-btn" type="button" aria-label="减少浇水">-10</button>
+              <input id="water-slider" class="lab-slider water-slider" type="range" min="0" max="100" step="1" value="80">
+              <button id="water-inc" class="step-btn" type="button" aria-label="增加浇水">+10</button>
+            </div>
+          </div>
+
+          <!-- 篇章二：CO₂ 气阀浓度调节 -->
+          <div id="ctrl-photo-co2" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <label for="co2-slider" class="ctrl-label">💨 二氧化碳 (CO₂) 气阀</label>
+              <span id="co2-val" class="ctrl-val teal-val">80%</span>
+            </div>
+            <div class="slider-row">
+              <button id="co2-dec" class="step-btn" type="button" aria-label="减少二氧化碳">-10</button>
+              <input id="co2-slider" class="lab-slider co2-slider" type="range" min="0" max="100" step="1" value="80">
+              <button id="co2-inc" class="step-btn" type="button" aria-label="增加二氧化碳">+10</button>
+            </div>
+          </div>
+
+          <!-- 篇章二：温室空调温度调节 -->
+          <div id="ctrl-photo-temp" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <label for="temp-slider" class="ctrl-label">🌡️ 温室空调温度</label>
+              <span id="temp-val" class="ctrl-val temp-val">25℃</span>
+            </div>
+            <div class="slider-row">
+              <button id="temp-dec" class="step-btn" type="button" aria-label="降低温室温度">-5℃</button>
+              <input id="temp-slider" class="lab-slider temp-slider" type="range" min="0" max="50" step="1" value="25">
+              <button id="temp-inc" class="step-btn" type="button" aria-label="升高温室温度">+5℃</button>
+            </div>
+            <div class="scale-labels">
+              <span>❄️ 0℃ 严寒</span>
+              <span>🌤️ 25℃ 温和</span>
+              <span>🔥 50℃ 酷热</span>
+            </div>
+          </div>
+
+          <!-- 篇章三：向光性太阳灯方位切换 -->
+          <div id="ctrl-light-side" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🌻 移动窗台太阳灯位置</span>
+              <span id="light-side-val" class="ctrl-val warm-val">正上方天窗</span>
+            </div>
+            <div class="seg-group" role="group" aria-label="窗台阳光方向">
+              <button id="side-left-btn" class="seg-btn" type="button" data-side="left">⬅️ 左侧窗台</button>
+              <button id="side-top-btn" class="seg-btn active" type="button" data-side="top">⬆️ 正上方</button>
+              <button id="side-right-btn" class="seg-btn" type="button" data-side="right">➡️ 右侧窗台</button>
+            </div>
+            <div id="light-side-note" class="mini-telemetry-line">阳光从正上方均匀照射，茎笔直向上生长</div>
+          </div>
+
+          <!-- 篇章三：植物器官结构分工配对 -->
+          <div id="ctrl-organs" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🌿 植物器官分工配对（点击画布可观察）</span>
+              <span id="organ-progress-val" class="ctrl-val">0 / 4 已配对</span>
+            </div>
+            <div id="organ-match-list" class="organ-match-list"></div>
+          </div>
+
+          <!-- 篇章三：小蜜蜂授粉控制台 -->
+          <div id="ctrl-bee" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🐝 指挥小蜜蜂传粉结果</span>
+              <span id="bee-status-val" class="ctrl-val warm-val">已结 0 / 3 颗果</span>
+            </div>
+            <div class="bee-action-row">
+              <button id="bee-stamen-btn" class="bee-primary-btn" type="button">🌼 ① 飞去雄蕊采花粉</button>
+              <button id="bee-pistil-btn" class="bee-secondary-btn" type="button">🌺 ② 飞去雌蕊送花粉</button>
+            </div>
+            <div id="bee-hint-line" class="mini-telemetry-line">也可以直接点击画布上的金色雄蕊和中央雌蕊哦！</div>
+            <div id="fruit-progress-dots" class="fruit-dots" aria-hidden="true"></div>
+          </div>
+
+          <!-- 篇章三：种子旅行传播实验 -->
+          <div id="ctrl-dispersal" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🪂 选择种子并送上天然交通工具</span>
+              <span id="dispersal-progress-val" class="ctrl-val">0 / 4 已出发</span>
+            </div>
+            <div id="seed-tabs" class="seed-grid" role="group" aria-label="选择要观察的植物种子"></div>
+            <div id="seed-trait-box" class="mini-telemetry-line">观察种子特点，选择最合适的传播方式！</div>
+            <div id="dispersal-method-grid" class="seg-group two" role="group" aria-label="选择种子传播方式"></div>
+          </div>
+
+          <!-- 科学结论选择题 -->
+          <div id="ctrl-choice" class="control-group choice-group" hidden>
+            <div class="ctrl-label-row">
+              <span id="choice-title" class="ctrl-label">🔎 选出正确的科学结论</span>
+            </div>
+            <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学结论选项"></div>
+          </div>
+
+          <!-- 自由实验台实时光合数据仪表盘 -->
+          <div id="sandbox-telemetry" class="sandbox-telemetry" hidden>
+            <div class="tele-grid">
+              <div class="tele-item">
+                <span class="tele-k">⚡ 光合速率</span>
+                <strong id="tele-rate" class="tele-v green">0%</strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">🫧 氧气气泡</span>
+                <strong id="tele-o2" class="tele-v blue">0.0 泡/秒</strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">🍬 养分合成</span>
+                <strong id="tele-glucose" class="tele-v amber">0.00 /分</strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">🔍 当前短板</span>
+                <strong id="tele-limit" class="tele-v teal">无短板</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
+
+        <div class="helper-row">
+          <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
+          <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
+        </div>
+
+        <div id="feedback-box" class="feedback-box" aria-live="polite">
+          欢迎进入植物光合温室！动手调节实验条件，观察豆芽萌发、叶绿体氧气泡与植物生长的奇迹吧！
+        </div>
+
+        <!-- 过关后展示的科学原理卡 -->
+        <section id="science-card" class="science-card" hidden aria-live="polite">
+          <div class="science-card-head">
+            <span class="science-badge">📘 科学原理卡</span>
+            <strong id="science-title" class="science-title"></strong>
+          </div>
+          <p id="science-body" class="science-body"></p>
+          <div id="science-formula" class="science-formula"></div>
+          <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+        </section>
+      </aside>
+    </section>
+  </main>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

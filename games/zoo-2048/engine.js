@@ -8,7 +8,16 @@ export const WIN_VALUE = 2 ** MAX_LEVEL;
 export const DIRECTIONS = ['left', 'up', 'right', 'down'];
 const EGG_CHANCE = 0.9;
 const HISTORY_LIMIT = UNDO_LIMIT;
-const VALID_VALUES = new Set([0, ...ANIMALS.map((animal) => animal.value)]);
+const MAX_TILE_VALUE = 2 ** 20;
+
+export function isValidTileValue(value) {
+  return (
+    Number.isInteger(value) &&
+    value >= 2 &&
+    value <= MAX_TILE_VALUE &&
+    (value & (value - 1)) === 0
+  );
+}
 
 export function emptyBoard() {
   return Array(SIZE * SIZE).fill(0);
@@ -190,13 +199,14 @@ export function undoMove(state) {
 const toCount = (value) =>
   Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
 
-const cleanCell = (value) => (VALID_VALUES.has(value) ? value : 0);
+const cleanCell = (value) =>
+  value === 0 || isValidTileValue(value) ? value : 0;
 
 const cleanValues = (list) =>
   [
     ...new Set(
-      (Array.isArray(list) ? list : []).filter(
-        (value) => value > 0 && VALID_VALUES.has(value),
+      (Array.isArray(list) ? list : []).filter((value) =>
+        isValidTileValue(value),
       ),
     ),
   ].sort((a, b) => a - b);
@@ -246,12 +256,11 @@ export function sanitizeState(raw) {
 export function sanitizeProgress(raw) {
   const source = raw && typeof raw === 'object' ? raw : {};
   const album = cleanValues(source.album);
-  const bestAnimal =
-    source.bestAnimal > 0 && VALID_VALUES.has(source.bestAnimal)
-      ? source.bestAnimal
-      : album.length
-        ? Math.max(...album)
-        : 0;
+  const bestAnimal = isValidTileValue(source.bestAnimal)
+    ? source.bestAnimal
+    : album.length
+      ? Math.max(...album)
+      : 0;
   return {
     best: toCount(source.best),
     bestAnimal,

@@ -4,11 +4,11 @@ import { illustration } from './art.js';
 const VIEW_KEY = 'lpi:view';
 const FEATURED_ORDER = [
   'tanke',
+  'buoyancy-lab',
+  'acid-base-lab',
+  'zoo',
+  'earth',
   'shape-counter',
-  'area-builder',
-  'states-lab',
-  'punctuation-theater',
-  'world-atlas',
 ];
 
 const grid = document.querySelector('#game-grid');

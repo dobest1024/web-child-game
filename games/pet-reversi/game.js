@@ -20,6 +20,7 @@ class PetReversiGame {
     this.difficulty = 'medium'; // 'easy' | 'medium' | 'hard'
     this.history = [];
     this.isThinking = false;
+    this.passNotice = null;
 
     // Load progress
     try {
@@ -103,6 +104,7 @@ class PetReversiGame {
     this.currentTurn = BLACK;
     this.history = [];
     this.isThinking = false;
+    this.passNotice = null;
     this.renderBoard();
     this.updateUI();
   }
@@ -111,15 +113,16 @@ class PetReversiGame {
     if (this.isThinking) return;
     if (this.history.length === 0) return;
 
+    clearTimeout(this.aiTimer);
+    this.passNotice = null;
+
     if (this.mode === 'ai') {
-      // In AI mode, undo 2 moves (both AI and player)
-      if (this.history.length >= 2) {
-        this.history.pop();
-        const prev = this.history.pop();
-        this.board = prev.board;
-        this.currentTurn = prev.turn;
-      } else {
-        const prev = this.history.pop();
+      // In AI mode, unwind back to the player's previous BLACK turn
+      let prev = this.history.pop();
+      while (prev && prev.turn !== BLACK && this.history.length > 0) {
+        prev = this.history.pop();
+      }
+      if (prev) {
         this.board = prev.board;
         this.currentTurn = prev.turn;
       }
@@ -188,20 +191,25 @@ class PetReversiGame {
     });
 
     this.board = result.nextBoard;
+    this.passNotice = null;
     sfx.playPlacePiece();
     if (result.flips.length > 0) {
       setTimeout(() => sfx.playFlip(), 100);
     }
 
-    this.renderBoard(result.flips);
-    this.passTurn();
+    // Single render inside passTurn preserves .flipping animation on first paint
+    this.passTurn(result.flips);
   }
 
-  passTurn() {
+  passTurn(lastFlipped = []) {
     const nextColor = this.currentTurn === BLACK ? WHITE : BLACK;
 
     // Check if game is over
     if (isGameOver(this.board)) {
+      this.isThinking = false;
+      this.passNotice = null;
+      this.renderBoard(lastFlipped);
+      this.updateUI();
       this.finishGame();
       return;
     }
@@ -209,42 +217,57 @@ class PetReversiGame {
     // Check if next player has moves
     const nextMoves = getLegalMoves(this.board, nextColor);
     if (nextMoves.length === 0) {
-      // Must pass!
-      sfx.playPass();
-      const passerName = nextColor === BLACK ? '咪咪猫' : '汪汪狗';
-      this.turnMsgEl.textContent = `⚠️ ${passerName}无子可落，跳过回合！`;
-      this.updateUI();
-
-      // Keep turn with current player if they have moves
       const currMoves = getLegalMoves(this.board, this.currentTurn);
       if (currMoves.length === 0) {
+        this.isThinking = false;
+        this.passNotice = null;
+        this.renderBoard(lastFlipped);
+        this.updateUI();
         this.finishGame();
         return;
       }
 
-      if (this.mode === 'ai' && this.currentTurn === WHITE) {
-        this.scheduleAiTurn();
+      // Next player must pass; keep turn with current player
+      sfx.playPass();
+      const passerName = nextColor === BLACK ? '咪咪猫' : '汪汪狗';
+      const currName = this.currentTurn === BLACK ? '咪咪猫 (黑棋)' : '汪汪狗 (白棋)';
+      const aiContinues = this.mode === 'ai' && this.currentTurn === WHITE;
+      this.passNotice = aiContinues
+        ? `⚠️ ${passerName}无子可走，跳过回合！汪汪狗继续思考...`
+        : `⚠️ ${passerName}无子可走，跳过回合！继续轮到 ${currName} 出手！`;
+      this.isThinking = aiContinues;
+      this.renderBoard(lastFlipped);
+      this.updateUI();
+
+      if (aiContinues) {
+        this.scheduleAiTurn(true);
       }
       return;
     }
 
     this.currentTurn = nextColor;
+    const aiTurn = this.mode === 'ai' && this.currentTurn === WHITE;
+    this.isThinking = aiTurn;
+    this.renderBoard(lastFlipped);
     this.updateUI();
-    this.renderBoard();
 
-    // If AI's turn
-    if (this.mode === 'ai' && this.currentTurn === WHITE) {
-      this.scheduleAiTurn();
+    if (aiTurn) {
+      this.scheduleAiTurn(false);
     }
   }
 
-  scheduleAiTurn() {
+  scheduleAiTurn(preservePassNotice = false) {
     this.isThinking = true;
-    this.turnMsgEl.textContent = '🤔 汪汪狗正在思考对策...';
+    if (!preservePassNotice) {
+      this.passNotice = null;
+      this.updateUI();
+    }
 
+    const delay = preservePassNotice ? 1100 : 550;
     this.aiTimer = setTimeout(() => {
       const move = chooseAiMove(this.board, WHITE, this.difficulty);
       this.isThinking = false;
+      this.passNotice = null;
       if (move) {
         const result = applyMove(this.board, move.r, move.c, WHITE);
         if (result) {
@@ -258,13 +281,12 @@ class PetReversiGame {
           if (result.flips.length > 0) {
             setTimeout(() => sfx.playFlip(), 100);
           }
-          this.renderBoard(result.flips);
-          this.passTurn();
+          this.passTurn(result.flips);
         }
       } else {
         this.passTurn();
       }
-    }, 550);
+    }, delay);
   }
 
   updateUI() {
@@ -275,7 +297,16 @@ class PetReversiGame {
     this.cardCatEl.classList.toggle('active', this.currentTurn === BLACK);
     this.cardDogEl.classList.toggle('active', this.currentTurn === WHITE);
 
-    if (!this.isThinking) {
+    if (this.passNotice) {
+      this.turnMsgEl.textContent = this.passNotice;
+      this.turnMsgEl.classList.add('pass-notice');
+      return;
+    }
+
+    this.turnMsgEl.classList.remove('pass-notice');
+    if (this.isThinking) {
+      this.turnMsgEl.textContent = '🤔 汪汪狗正在思考对策...';
+    } else {
       this.turnMsgEl.textContent =
         this.currentTurn === BLACK ? '👉 轮到 咪咪猫 (黑棋) 出手！' : '👉 轮到 汪汪狗 (白棋) 出手！';
     }

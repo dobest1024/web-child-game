@@ -45,9 +45,9 @@ test('unified game gateway', async (t) => {
   });
 
   await t.test(
-    'all 65 game entries open, including the built cube game',
+    'all 56 game entries open, including the built cube game',
     async () => {
-      assert.equal(games.length, 65);
+      assert.equal(games.length, 56);
       assert.equal(new Set(games.map((game) => game.id)).size, games.length);
       for (const game of games) {
         const response = await fetch(`${base}${game.path}`);
@@ -79,8 +79,8 @@ test('unified game gateway', async (t) => {
     assert.equal((await fetch(`${base}/robot-rescue/missing.js`)).status, 404);
     assert.equal((await fetch(`${base}/robot-rescue/`, { method: 'POST' })).status, 405);
   });
-  await t.test('new cooperative and puzzle games expose their entry assets and reject missing paths', async () => {
-    for (const game of ['contraption-house', 'water-rescue', 'icefire-delivery', 'potion-shop']) {
+  await t.test('puzzle games expose their entry assets and reject missing paths', async () => {
+    for (const game of ['water-rescue', 'potion-shop']) {
       const response = await fetch(`${base}/${game}/`);
       assert.equal(response.status, 200, game);
       const html = await response.text();
@@ -97,29 +97,31 @@ test('unified game gateway', async (t) => {
       assert.equal((await fetch(`${base}/${game}/`, { method: 'POST' })).status, 405);
     }
   });
-  await t.test('thirty-nine new reaction, thinking, learning, and puzzle games expose their entry assets', async () => {
+  await t.test('thirty-eight reaction, science, thinking, learning, and puzzle games expose their entry assets', async () => {
     for (const game of [
       'mole-reflex',
       'stroop-dash',
       'schulte-sprint',
       'sky-catcher',
       'area-builder',
+      'buoyancy-lab',
+      'magnet-lab',
+      'lever-pulley-lab',
+      'acid-base-lab',
+      'sound-wave-lab',
+      'plant-greenhouse',
+      'pendulum-friction-lab',
+      'heat-transfer-lab',
+      'shadow-eclipse-lab',
+      'dissolve-filter-lab',
       'states-lab',
       'punctuation-theater',
       'world-atlas',
       'shape-counter',
-      'melody-hopper',
-      'cipher-breaker',
       'mineral-scale',
       'wind-sailor',
-      'constellation-quest',
-      'clock-master',
-      'food-chain',
-      'logic-detective',
       'gear-lab',
       'pet-reversi',
-      'color-lab',
-      'china-map',
       'circuit-lab',
       'paper-cut',
       'cube-unfold',
@@ -131,11 +133,8 @@ test('unified game gateway', async (t) => {
       'number-slide',
       'tangram',
       'one-stroke',
-      'animal-sudoku',
       'zoo-2048',
-      'spot-difference',
       'idiom-quest',
-      'happy-piano',
       'balance-scale',
       'maze-treasure',
     ]) {
@@ -165,7 +164,7 @@ test('unified game gateway', async (t) => {
     }
   });
   await t.test('audio credit files are served as plain text', async () => {
-    for (const game of ['word-adventure', 'pinyin-adventure', 'poetry-adventure', 'hanzi-blocks', 'tanke', 'shape-counter', 'area-builder', 'states-lab', 'punctuation-theater', 'world-atlas', 'mole-reflex', 'stroop-dash', 'schulte-sprint', 'sky-catcher']) {
+    for (const game of ['word-adventure', 'pinyin-adventure', 'poetry-adventure', 'hanzi-blocks', 'tanke', 'shape-counter', 'area-builder', 'buoyancy-lab', 'magnet-lab', 'lever-pulley-lab', 'acid-base-lab', 'sound-wave-lab', 'plant-greenhouse', 'circuit-lab', 'laser-mirror', 'pendulum-friction-lab', 'heat-transfer-lab', 'shadow-eclipse-lab', 'dissolve-filter-lab', 'states-lab', 'punctuation-theater', 'world-atlas', 'mole-reflex', 'stroop-dash', 'schulte-sprint', 'sky-catcher']) {
       const response = await fetch(`${base}/${game}/audio/CREDITS.txt`);
       assert.equal(response.status, 200, game);
       assert.match(response.headers.get('content-type'), /^text\/plain/);
@@ -230,9 +229,7 @@ test('unified game gateway', async (t) => {
         '/earth',
         '/little-railway',
         '/robot-rescue',
-        '/contraption-house',
         '/water-rescue',
-        '/icefire-delivery',
         '/potion-shop',
         '/traffic-jam',
         '/fraction-pizza',
@@ -244,14 +241,6 @@ test('unified game gateway', async (t) => {
         '/rhythm-kitchen',
         '/gear-lab',
         '/pet-reversi',
-        '/color-lab',
-        '/china-map',
-        '/constellation-quest',
-        '/clock-master',
-        '/food-chain',
-        '/logic-detective',
-        '/melody-hopper',
-        '/cipher-breaker',
         '/mineral-scale',
         '/wind-sailor',
         '/mole-reflex',
@@ -259,6 +248,16 @@ test('unified game gateway', async (t) => {
         '/schulte-sprint',
         '/sky-catcher',
         '/area-builder',
+        '/buoyancy-lab',
+        '/magnet-lab',
+        '/lever-pulley-lab',
+        '/acid-base-lab',
+        '/sound-wave-lab',
+        '/plant-greenhouse',
+        '/pendulum-friction-lab',
+        '/heat-transfer-lab',
+        '/shadow-eclipse-lab',
+        '/dissolve-filter-lab',
         '/states-lab',
         '/punctuation-theater',
         '/world-atlas',
@@ -266,15 +265,12 @@ test('unified game gateway', async (t) => {
         '/number-slide',
         '/tangram',
         '/one-stroke',
-        '/animal-sudoku',
         '/zoo-2048',
-        '/spot-difference',
         '/idiom-quest',
-        '/happy-piano',
         '/balance-scale',
         '/maze-treasure',
         '/huang',
-        '/mini-game/weiqi',
+        '/mini-game/wuziqi',
       ]) {
         const response = await fetch(`${base}${route}`, { redirect: 'manual' });
         assert.equal(response.status, 302, route);
@@ -290,8 +286,11 @@ test('unified game gateway', async (t) => {
         '/.git/config',
         '/games/huang/server/local.js',
         '/tanke/docs/01-设计理念.md',
-        '/ai-edu/%2e%2e%2fpackage.json',
+        '/earth/%2e%2e%2fpackage.json',
         '/cube-game/node_modules/ws/package.json',
+        '/food-chain/',
+        '/ai-edu/',
+        '/mini-game/weiqi/',
         '/missing',
       ]) {
         assert.equal((await fetch(`${base}${route}`)).status, 404, route);
