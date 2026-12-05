@@ -85,6 +85,7 @@ export function getMoveRange(car, cars) {
 }
 
 export function moveCar(cars, carId, delta) {
+  if (!Number.isInteger(delta) || delta === 0) return { cars, moved: false };
   const index = cars.findIndex((c) => c.id === carId);
   if (index === -1) return { cars, moved: false };
   const car = cars[index];

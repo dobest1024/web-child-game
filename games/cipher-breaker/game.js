@@ -106,6 +106,8 @@ class CipherBreakerGame {
     });
 
     this.elPlayMorseBtn.addEventListener('click', () => {
+      clearTimeout(this.morseTimer);
+      sound.stopMorseSequence();
       const level = LEVELS[this.currentLevelIndex];
       this.elPlayMorseBtn.disabled = true;
       this.elPlayMorseBtn.textContent = '📻 接收信号中...';
@@ -153,6 +155,8 @@ class CipherBreakerGame {
   }
 
   loadLevel(index) {
+    clearTimeout(this.morseTimer);
+    sound.stopMorseSequence();
     this.currentLevelIndex = index;
     this.attempts = 0;
     this.hintsUsed = 0;
@@ -190,7 +194,7 @@ class CipherBreakerGame {
 
     // 摩斯电码关卡进入时自动播放一次
     if (level.type === 'morse') {
-      setTimeout(() => {
+      this.morseTimer = setTimeout(() => {
         sound.playMorseSequence(level.cipherText);
       }, 400);
     }

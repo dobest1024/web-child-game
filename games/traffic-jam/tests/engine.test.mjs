@@ -91,3 +91,34 @@ test('traffic-jam levels: all 15 levels are valid and have target car at row 2',
     assert.equal(totalCells, expectedCells, `Level ${lvl.id} has overlapping cars`);
   });
 });
+
+test('every puzzle is solvable and the displayed best move count includes driving out', () => {
+  const key = (cars) => cars.map(car => car.orientation === 'H' ? car.col : car.row).join(',');
+  for (const level of LEVELS) {
+    const seen = new Set([key(level.cars)]);
+    const queue = [{ cars: level.cars, depth: 0 }];
+    let shortest = null;
+    for (let i = 0; i < queue.length; i++) {
+      const { cars, depth } = queue[i];
+      if (isSolved(cars)) { shortest = depth; break; }
+      for (const car of cars) {
+        const pos = car.orientation === 'H' ? car.col : car.row;
+        const { min, max } = getMoveRange(car, cars);
+        for (let nextPos = min; nextPos <= max; nextPos++) {
+          if (nextPos === pos) continue;
+          const next = moveCar(cars, car.id, nextPos - pos).cars;
+          const id = key(next);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          queue.push({ cars: next, depth: depth + 1 });
+        }
+      }
+    }
+    assert.equal(shortest, level.minMoves, `level ${level.id}`);
+  }
+});
+
+test('no movement and fractional movement are not recorded as a move', () => {
+  const cars = LEVELS[0].cars;
+  for (const delta of [0, 0.5, NaN]) assert.equal(moveCar(cars, 'v1', delta).moved, false);
+});

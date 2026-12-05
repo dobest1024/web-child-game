@@ -16,7 +16,15 @@ function showError(message) {
   back.href = '/';
   back.className = 'primary-button';
   back.textContent = '回游乐岛看看';
-  status.append(heading, back);
+  status.append(heading);
+  if (game) {
+    const retry = document.createElement('button');
+    retry.className = 'primary-button';
+    retry.textContent = '再试一次';
+    retry.addEventListener('click', () => location.reload());
+    status.append(retry);
+  }
+  status.append(back);
 }
 if (!game) {
   title.textContent = '游戏未找到';
@@ -53,7 +61,11 @@ if (!game) {
     const frame = document.createElement('iframe');
     frame.title = game.title;
     frame.allow = 'autoplay; fullscreen';
+    const loadTimeout = setTimeout(() => {
+      showError('加载有点久，可以重试或单独打开');
+    }, 20000);
     frame.addEventListener('load', () => {
+      clearTimeout(loadTimeout);
       rememberGame(game.id);
       status.hidden = true;
       frame.focus();

@@ -67,3 +67,22 @@ test('laser-mirror levels: all 12 levels have emitters and targets', () => {
     assert.ok(lvl.targets.length > 0);
   });
 });
+
+test('every authored optical puzzle can be solved by rotating its mirrors', () => {
+  for (const level of OPTIC_LEVELS) {
+    assert.equal(isLevelSolved(level.targets, traceLaser(level.emitters, [...level.items, ...level.targets]).hitTargets), false, `level ${level.id} starts solved`);
+    const count = level.items.filter((item) => item.type === 'mirror').length;
+    let solved = false;
+    for (let mask = 0; mask < 2 ** count; mask++) {
+      let index = 0;
+      const items = level.items.map((item) => item.type === 'mirror'
+        ? { ...item, angle: (mask >> index++) & 1 }
+        : item);
+      const { hitTargets } = traceLaser(level.emitters, [...items, ...level.targets]);
+      if (isLevelSolved(level.targets, hitTargets)) { solved = true; break; }
+    }
+    assert.ok(solved, `level ${level.id} has no solution`);
+    const occupied = [...level.items, ...level.targets, ...level.emitters].map(item => `${item.row},${item.col}`);
+    assert.equal(new Set(occupied).size, occupied.length, `level ${level.id} overlaps objects`);
+  }
+});

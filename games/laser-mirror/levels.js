@@ -8,7 +8,7 @@ export const OPTIC_LEVELS = [
     emitters: [createEmitter(1, 1, 'E', '#ef4444')],
     targets: [createTarget(4, 4, '#ef4444')],
     items: [
-      createMirror(1, 4, 1), // '\' turns E to S, hitting (4,4)
+      createMirror(1, 4, 0), // Rotate to turn eastward light south toward the target.
     ],
   },
   {
@@ -41,9 +41,11 @@ export const OPTIC_LEVELS = [
     title: '双子水晶',
     tip: '中间有一颗分光水晶，会把一束光分成两束！',
     emitters: [createEmitter(3, 0, 'E', '#10b981')],
-    targets: [createTarget(0, 3, '#10b981'), createTarget(6, 3, '#10b981')],
+    targets: [createTarget(0, 5, '#10b981'), createTarget(6, 5, '#10b981')],
     items: [
       { type: 'splitter', row: 3, col: 3 },
+      createMirror(0, 3, 1),
+      createMirror(6, 3, 0),
     ],
   },
   {
@@ -53,7 +55,7 @@ export const OPTIC_LEVELS = [
     emitters: [createEmitter(0, 0, 'E', '#f59e0b')],
     targets: [createTarget(2, 2, '#f59e0b')],
     items: [
-      createMirror(0, 6, 1),
+      createMirror(0, 6, 0),
       createMirror(6, 6, 0),
       createMirror(6, 2, 1),
       createMirror(2, 6, 0),
@@ -96,7 +98,7 @@ export const OPTIC_LEVELS = [
     targets: [createTarget(1, 5, '#ef4444'), createTarget(5, 5, '#ef4444')],
     items: [
       { type: 'splitter', row: 3, col: 2 },
-      createMirror(1, 2, 0),
+      createMirror(1, 2, 1),
       createMirror(5, 2, 1),
     ],
   },
@@ -105,11 +107,11 @@ export const OPTIC_LEVELS = [
     title: '棱镜幻彩',
     tip: '先分光，再引导光束各就各位。',
     emitters: [createEmitter(0, 3, 'S', '#06b6d4')],
-    targets: [createTarget(2, 0, '#06b6d4'), createTarget(2, 6, '#06b6d4')],
+    targets: [createTarget(4, 1, '#06b6d4'), createTarget(4, 5, '#06b6d4')],
     items: [
       { type: 'splitter', row: 2, col: 3 },
-      createRock(2, 2),
-      createMirror(1, 3, 0),
+      createMirror(2, 1, 1),
+      createMirror(2, 5, 0),
     ],
   },
   {
@@ -120,7 +122,7 @@ export const OPTIC_LEVELS = [
     targets: [createTarget(5, 5, '#f43f5e')],
     items: [
       createRock(1, 3),
-      createRock(3, 5),
+      createRock(3, 6),
       createMirror(1, 2, 0),
       createMirror(4, 2, 1),
       createMirror(4, 4, 0),
@@ -132,10 +134,11 @@ export const OPTIC_LEVELS = [
     id: 11,
     title: '多重分光阵',
     tip: '同时照亮三颗水晶！',
-    emitters: [createEmitter(0, 0, 'S', '#10b981')],
-    targets: [createTarget(6, 0, '#10b981'), createTarget(3, 6, '#10b981'), createTarget(6, 6, '#10b981')],
+    emitters: [createEmitter(0, 3, 'S', '#10b981')],
+    targets: [createTarget(6, 0, '#10b981'), createTarget(0, 6, '#10b981'), createTarget(6, 6, '#10b981')],
     items: [
-      { type: 'splitter', row: 3, col: 0 },
+      { type: 'splitter', row: 3, col: 3 },
+      createMirror(3, 0, 1),
       { type: 'splitter', row: 3, col: 6 },
     ],
   },
@@ -150,7 +153,9 @@ export const OPTIC_LEVELS = [
       createMirror(2, 1, 0),
       { type: 'splitter', row: 2, col: 3 },
       createMirror(3, 3, 1),
-      createMirror(6, 3, 0),
+      createMirror(0, 3, 1),
+      createMirror(0, 6, 0),
+      createMirror(6, 6, 1),
     ],
   },
 ];

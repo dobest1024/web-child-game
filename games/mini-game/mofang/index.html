@@ -666,8 +666,14 @@ const LESSONS = [
 
 /* ================= 星星进度 ================= */
 let stars = [];
-try{ stars = JSON.parse(localStorage.getItem('mofang-stars')||'[]'); }catch(e){ stars = []; }
-const saveStars = ()=>localStorage.setItem('mofang-stars', JSON.stringify(stars));
+try {
+  const saved = JSON.parse(localStorage.getItem('mofang-stars') || '[]');
+  if (Array.isArray(saved)) stars = LESSONS.map((_, i) => saved[i] === true);
+} catch (e) { /* 存档不可用时从空进度开始。 */ }
+const saveStars = () => {
+  try { localStorage.setItem('mofang-stars', JSON.stringify(stars)); }
+  catch (e) { /* 存储被禁用时仍可继续完成课堂。 */ }
+};
 
 /* ================= 界面 ================= */
 const stepsEl  = document.getElementById('steps');

@@ -317,10 +317,18 @@ function update(next) {
 }
 function name() {
   const value = $("player-name").value.trim() || "无名骑士";
-  localStorage.setItem("crown-name", value);
+  try {
+    localStorage.setItem("crown-name", value);
+  } catch {
+    // A remembered nickname is optional when browser storage is blocked.
+  }
   return value;
 }
-$("player-name").value = localStorage.getItem("crown-name") || "";
+try {
+  $("player-name").value = localStorage.getItem("crown-name") || "";
+} catch {
+  $("player-name").value = "";
+}
 async function create(mode) {
   if (!scene) return;
   $("practice").disabled = $("create").disabled = true;
@@ -428,7 +436,11 @@ try {
   if (previous?.token && (!invited || invited === previous.code) && scene)
     network.join(previous.code, previous.name, previous.token);
 } catch {
-  sessionStorage.removeItem("crown-room");
+  try {
+    sessionStorage.removeItem("crown-room");
+  } catch {
+    // Joining a fresh room remains available without session storage.
+  }
 }
 // Read-only diagnostics for browser acceptance; no mutation or client-side authority.
 window.crownGorge = {

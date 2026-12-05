@@ -194,12 +194,31 @@ const QUESTIONS_PER_LEVEL = 5;
 const PRAISES = ['真棒', '太好了', '答对了', '你真聪明'];
 
 /* ================= 进度 ================= */
-let progress = JSON.parse(localStorage.getItem('pinyinProgress') || '{}'); // { 关卡序号: 星数 }
-function saveProgress() { localStorage.setItem('pinyinProgress', JSON.stringify(progress)); }
+let progress = {}; // { 关卡序号: 星数 }
+try {
+  const saved = JSON.parse(localStorage.getItem('pinyinProgress') || '{}');
+  for (let i = 0; i < LEVELS.length; i++) {
+    if ([1, 2, 3].includes(saved?.[i])) progress[i] = saved[i];
+  }
+} catch { /* 存储不可用或损坏时仍能游戏。 */ }
+function saveProgress() {
+  try { localStorage.setItem('pinyinProgress', JSON.stringify(progress)); }
+  catch { /* 存储不可用时保留本次页面内进度。 */ }
+}
 function totalStars() { return Object.values(progress).reduce((a, b) => a + b, 0); }
 
 /* ================= 语音 ================= */
 let zhVoice = null;
+let speechTimer = null;
+let talkingTimer = null;
+let voiceToken = 0;
+function stopVoice() {
+  voiceToken++;
+  clearTimeout(speechTimer);
+  clearTimeout(talkingTimer);
+  speechSynthesis.cancel();
+  document.getElementById('speakBtn').classList.remove('talking');
+}
 function pickVoice() {
   const voices = speechSynthesis.getVoices().filter(v => v.lang.startsWith('zh'));
   zhVoice = voices.find(v => /ting|tian|xiao|mei/i.test(v.name)) || voices[0] || null;
@@ -210,17 +229,21 @@ pickVoice();
 /* 注意：游戏流程不依赖语音事件推进——Chrome 的 speechSynthesis
    在 cancel 后立即 speak 会偶发丢失 onend，导致卡关 */
 function speak(text, rate = 0.75) {
-  speechSynthesis.cancel();
+  stopVoice();
+  if (document.hidden) return;
+  const token = voiceToken;
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'zh-CN';
   if (zhVoice) u.voice = zhVoice;
   u.rate = rate;
   const btn = document.getElementById('speakBtn');
   btn.classList.add('talking');
-  const stop = () => btn.classList.remove('talking');
+  const stop = () => { if (token === voiceToken) btn.classList.remove('talking'); };
   u.onend = u.onerror = stop;
-  setTimeout(stop, 5000);
-  setTimeout(() => speechSynthesis.speak(u), 60);
+  talkingTimer = setTimeout(stop, 5000);
+  speechTimer = setTimeout(() => {
+    if (token === voiceToken && !document.hidden) speechSynthesis.speak(u);
+  }, 60);
 }
 
 /* ================= 游戏状态 ================= */
@@ -229,6 +252,13 @@ let questions = [];   // 本关题目（pick: item 数组；tone: group 数组�
 let qIndex = 0;
 let wrongCount = 0;
 let answering = true;
+let questionTimer = null;
+let advanceTimer = null;
+function cancelQuestion() {
+  clearTimeout(questionTimer);
+  clearTimeout(advanceTimer);
+  stopVoice();
+}
 
 function shuffle(arr) {
   const a = [...arr];
@@ -246,7 +276,8 @@ function show(id) {
 }
 
 function showHome() {
-  speechSynthesis.cancel();
+  cancelQuestion();
+  answering = false;
   document.getElementById('starTotal').textContent = '⭐ ' + totalStars();
   const box = document.getElementById('levels');
   box.innerHTML = '';
@@ -266,6 +297,7 @@ function showHome() {
 
 /* ================= 关卡流程 ================= */
 function startLevel(i) {
+  cancelQuestion();
   currentLevel = i;
   const lv = LEVELS[i];
   if (lv.mode === 'tone') {
@@ -318,7 +350,7 @@ function renderQuestion() {
     box.appendChild(b);
   });
 
-  setTimeout(speakCurrent, 400);
+  questionTimer = setTimeout(speakCurrent, 400);
 }
 
 function speakCurrent() {
@@ -328,11 +360,12 @@ function speakCurrent() {
 function choose(btn, opt) {
   if (!answering) return;
   if (opt.show === currentTarget().show) {
+    clearTimeout(questionTimer);
     answering = false;
     btn.classList.add('pop');
     confettiBurst(8);
     speak(PRAISES[Math.floor(Math.random() * PRAISES.length)], 1);
-    setTimeout(() => {
+    advanceTimer = setTimeout(() => {
       qIndex++;
       if (qIndex >= questions.length) finishLevel();
       else renderQuestion();
@@ -347,6 +380,8 @@ function choose(btn, opt) {
 }
 
 function finishLevel() {
+  cancelQuestion();
+  answering = false;
   const stars = wrongCount === 0 ? 3 : wrongCount <= 2 ? 2 : 1;
   progress[currentLevel] = Math.max(progress[currentLevel] || 0, stars);
   saveProgress();
@@ -377,6 +412,10 @@ function confettiBurst(n) {
   }
 }
 
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stopVoice();
+});
+window.addEventListener('pagehide', stopVoice);
 showHome();
 </script>
 </body>

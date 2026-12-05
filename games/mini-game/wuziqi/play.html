@@ -48,6 +48,7 @@ const HUMAN = 1, AI = 2;
 let level = 1;
 let gameOver = false;
 let busy = false; // 电脑思考中，禁止点击
+let aiTimer = null;
 let history = []; // [{row, col, color}]，悔棋用
 
 const statusEl = document.getElementById("status");
@@ -66,6 +67,8 @@ function setLevel(lv) {
 }
 
 function newGame() {
+  clearTimeout(aiTimer);
+  aiTimer = null;
   board.clear();
   gameOver = false;
   busy = false;
@@ -136,10 +139,12 @@ function humanMove(r, c) {
   busy = true;
   statusEl.textContent = "电脑棋手思考中…… 🤔";
   // 稍等一下再落子，让小朋友看清节奏
-  setTimeout(aiMove, 500);
+  aiTimer = setTimeout(aiMove, 500);
 }
 
 function aiMove() {
+  aiTimer = null;
+  if (!busy || gameOver) return;
   const move = GomokuAI.pickMove(board.stones, AI, level);
   busy = false;
   if (!move) {

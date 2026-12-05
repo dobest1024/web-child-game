@@ -22,7 +22,7 @@ class WindSailorGame {
     this.ship = {
       x: 100,
       y: 100,
-      heading: 90, // 0 = 右(东), 90 = 下(南), 180 = 左(西), 270 = 上(北)
+      heading: 90, // 罗盘方位：0 = 北，90 = 东，180 = 南，270 = 西
       speed: 0,
       sailTrim: 1.0, // 帆张角系数 0.5 ~ 1.0
       radius: 14,
@@ -99,9 +99,10 @@ class WindSailorGame {
     const rect = this.canvas.parentElement.getBoundingClientRect();
     this.canvas.width = (rect.width || 800) * dpr;
     this.canvas.height = (rect.height || 380) * dpr;
-    this.ctx.scale(dpr, dpr);
-    this.width = rect.width || 800;
-    this.height = rect.height || 380;
+    // Keep authored coordinates reachable on narrow screens.
+    this.width = 800;
+    this.height = 380;
+    this.ctx.scale(this.canvas.width / this.width, this.canvas.height / this.height);
   }
 
   bindEvents() {
@@ -123,6 +124,7 @@ class WindSailorGame {
       let interval = null;
       const start = (e) => {
         e.preventDefault();
+        stop();
         action();
         interval = setInterval(action, 60);
       };
@@ -135,6 +137,9 @@ class WindSailorGame {
       btn.addEventListener('mouseleave', stop);
       btn.addEventListener('touchstart', start, { passive: false });
       btn.addEventListener('touchend', stop);
+      btn.addEventListener('touchcancel', stop);
+      window.addEventListener('blur', stop);
+      this.elLevelSelect.addEventListener('change', stop);
     };
 
     setupHoldBtn(this.elSteerLeftBtn, () => this.steer(-5));
@@ -145,6 +150,8 @@ class WindSailorGame {
 
     // 键盘支持
     window.addEventListener('keydown', (e) => {
+      if (!this.isRunning || ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+      if (e.key.startsWith('Arrow')) e.preventDefault();
       if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
         this.steer(-5);
       } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
@@ -172,10 +179,12 @@ class WindSailorGame {
   }
 
   steer(deltaDeg) {
+    if (!this.isRunning) return;
     this.ship.heading = (this.ship.heading + deltaDeg + 360) % 360;
   }
 
   adjustTrim(delta) {
+    if (!this.isRunning) return;
     this.ship.sailTrim = Math.max(0.4, Math.min(1.0, +(this.ship.sailTrim + delta).toFixed(1)));
     this.elSailTrimVal.textContent = `${Math.round(this.ship.sailTrim * 100)}%`;
   }
@@ -249,7 +258,7 @@ class WindSailorGame {
     }
 
     // 沿船头方向移动
-    const rad = (this.ship.heading * Math.PI) / 180;
+    const rad = ((this.ship.heading - 90) * Math.PI) / 180;
     this.ship.x += Math.cos(rad) * this.ship.speed * dt;
     this.ship.y += Math.sin(rad) * this.ship.speed * dt;
 
@@ -377,7 +386,7 @@ class WindSailorGame {
     // 5. 绘制帆船 (船体 + 主桅 + 船帆)
     ctx.save();
     ctx.translate(this.ship.x, this.ship.y);
-    ctx.rotate((this.ship.heading * Math.PI) / 180);
+    ctx.rotate(((this.ship.heading - 90) * Math.PI) / 180);
 
     // 船体 (水滴型木质船身)
     ctx.fillStyle = '#78350f';
@@ -436,7 +445,7 @@ class WindSailorGame {
     ctx.stroke();
 
     // 标出死风禁航区弧形 (红弧: 船头正对着风吹来的方向前后 45 度)
-    const windFromRad = (this.wind.deg * Math.PI) / 180;
+    const windFromRad = ((this.wind.deg - 90) * Math.PI) / 180;
     ctx.beginPath();
     ctx.arc(compassX, compassY, radius - 4, windFromRad - 0.78, windFromRad + 0.78);
     ctx.strokeStyle = 'rgba(239, 68, 68, 0.8)';

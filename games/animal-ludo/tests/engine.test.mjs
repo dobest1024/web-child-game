@@ -40,7 +40,8 @@ test('animal-ludo engine: moving on track and jumping', () => {
 
   // Launch p0
   state = movePawn(state, p0.id, 6).state;
-  // Move 3 steps on track
+  // Move 3 steps on the next red turn
+  state.activePlayer = 0;
   state = movePawn(state, p0.id, 3).state;
   const p0Moved = state.pawns.find((p) => p.id === p0.id);
   assert.equal(p0Moved.state, 'track');
@@ -84,4 +85,31 @@ test('animal-ludo engine: chooseAiMove and sanitizeProgress', () => {
 
   const clean = sanitizeProgress({ wins: 5, gamesPlayed: 12 });
   assert.deepEqual(clean, { wins: 5, gamesPlayed: 12 });
+});
+
+test('home stretch never points at an invisible runway square or jumps past its entrance', () => {
+  for (let player = 0; player < PLAYERS.length; player++) {
+    for (let steps = 0; steps < 26; steps++) {
+      for (let dice = 1; dice <= 6; dice++) {
+        const state = createInitialState();
+        state.activePlayer = player;
+        const pawn = state.pawns.find(p => p.player === player);
+        Object.assign(pawn, { state: steps < 24 ? 'track' : 'runway', stepCount: steps, trackPos: (PLAYERS[player].startTrack + steps) % 24, runwayPos: steps - 24 });
+        const result = movePawn(state, pawn.id, dice);
+        if (!result.success) continue;
+        const moved = result.state.pawns.find(p => p.id === pawn.id);
+        if (moved.state === 'track') assert.ok(moved.stepCount < 24);
+        if (moved.state === 'runway') assert.ok(moved.runwayPos >= 0 && moved.runwayPos < 2);
+        if (moved.state === 'goal') assert.equal(moved.stepCount, 26);
+      }
+    }
+  }
+});
+
+test('only the active player may move and finished games reject further moves', () => {
+  const state = createInitialState();
+  assert.equal(movePawn(state, '1-0', 6).success, false);
+  for (const dice of [0, -1, 7, 1.5, NaN]) assert.equal(movePawn(state, '0-0', dice).success, false);
+  state.winner = 0;
+  assert.equal(movePawn(state, '0-0', 6).success, false);
 });

@@ -98,6 +98,7 @@ class PetReversiGame {
   }
 
   restartGame() {
+    clearTimeout(this.aiTimer);
     this.board = createInitialBoard();
     this.currentTurn = BLACK;
     this.history = [];
@@ -241,7 +242,7 @@ class PetReversiGame {
     this.isThinking = true;
     this.turnMsgEl.textContent = '🤔 汪汪狗正在思考对策...';
 
-    setTimeout(() => {
+    this.aiTimer = setTimeout(() => {
       const move = chooseAiMove(this.board, WHITE, this.difficulty);
       this.isThinking = false;
       if (move) {

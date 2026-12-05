@@ -5,6 +5,8 @@ import { sound } from './audio.js';
 const STORAGE_KEY = 'laser-mirror:progress';
 
 let currentLevelIndex = 0;
+let winTimer;
+let hasCleared = false;
 let emitters = [];
 let targets = [];
 let items = [];
@@ -30,6 +32,8 @@ function saveProgress() {
 }
 
 function initLevel(index) {
+  clearTimeout(winTimer);
+  hasCleared = false;
   currentLevelIndex = (index + OPTIC_LEVELS.length) % OPTIC_LEVELS.length;
   const level = OPTIC_LEVELS[currentLevelIndex];
   emitters = JSON.parse(JSON.stringify(level.emitters));
@@ -64,6 +68,7 @@ function render() {
       el.innerHTML = renderMirrorSvg(item.angle);
       el.title = '点击旋转镜子';
       el.addEventListener('click', () => {
+        if (hasCleared) return;
         item.angle = item.angle === 0 ? 1 : 0;
         sound.rotate();
         render();
@@ -145,13 +150,14 @@ function renderMirrorSvg(angle) {
 function checkVictory() {
   const allSceneItems = [...items, ...targets];
   const { hitTargets } = traceLaser(emitters, allSceneItems);
-  if (isLevelSolved(targets, hitTargets)) {
+  if (!hasCleared && isLevelSolved(targets, hitTargets)) {
+    hasCleared = true;
     sound.crystal();
     sound.win();
     const level = OPTIC_LEVELS[currentLevelIndex];
     progress.cleared[level.id] = 3;
     saveProgress();
-    setTimeout(() => {
+    winTimer = setTimeout(() => {
       $('#win-dialog').showModal();
     }, 200);
   }
@@ -190,5 +196,6 @@ function renderLevelGrid() {
   });
 }
 
+window.addEventListener('resize', render);
 loadProgress();
 initLevel(0);

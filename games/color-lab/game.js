@@ -72,7 +72,6 @@ class ColorLabGame {
     const handleSlider = () => {
       sfx.init();
       sfx.playSlider();
-      this.moves++;
       this.lightValues.r = parseFloat(this.sliderR.value);
       this.lightValues.g = parseFloat(this.sliderG.value);
       this.lightValues.b = parseFloat(this.sliderB.value);
@@ -81,12 +80,19 @@ class ColorLabGame {
       this.valG.textContent = `${Math.round(this.lightValues.g * 100)}%`;
       this.valB.textContent = `${Math.round(this.lightValues.b * 100)}%`;
 
-      this.updateColor();
+      this.updateColor(false);
     };
 
     this.sliderR.addEventListener('input', handleSlider);
     this.sliderG.addEventListener('input', handleSlider);
     this.sliderB.addEventListener('input', handleSlider);
+
+    for (const slider of [this.sliderR, this.sliderG, this.sliderB]) {
+      slider.addEventListener('change', () => {
+        this.moves++;
+        this.updateColor();
+      });
+    }
 
     // Reset pigments
     this.btnResetPigments.addEventListener('click', () => {
@@ -139,6 +145,7 @@ class ColorLabGame {
   }
 
   loadLevel(index) {
+    clearTimeout(this.winTimer);
     this.currentLevelIndex = index;
     const lvl = LEVELS[index];
     this.levelNameEl.textContent = `第 ${index + 1} 关: ${lvl.title} (${lvl.mode === 'light' ? '色光加色法' : '颜料减色法'})`;
@@ -212,7 +219,7 @@ class ColorLabGame {
     });
   }
 
-  updateColor() {
+  updateColor(checkWin = true) {
     const lvl = LEVELS[this.currentLevelIndex];
     let currentRgb;
 
@@ -229,10 +236,15 @@ class ColorLabGame {
     const accuracy = Math.max(0, Math.min(100, Math.round(100 - dist * 1.8)));
     this.matchAccuracyEl.textContent = `${accuracy}%`;
 
+    if (!isColorMatch(currentRgb, lvl.target, 18)) {
+      clearTimeout(this.winTimer);
+      this.hasCleared = false;
+    }
+
     // Victory check
-    if (!this.hasCleared && isColorMatch(currentRgb, lvl.target, 18)) {
+    if (checkWin && !this.hasCleared && isColorMatch(currentRgb, lvl.target, 18)) {
       this.hasCleared = true;
-      setTimeout(() => this.triggerWin(dist), 500);
+      this.winTimer = setTimeout(() => this.triggerWin(dist), 500);
     }
   }
 

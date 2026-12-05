@@ -6,6 +6,12 @@ const search = document.querySelector('#search');
 const filters = [...document.querySelectorAll('.filter')];
 let category = '全部游戏';
 const order = ['益智解谜', '探索学习', '动作冒险', '棋盘对战'];
+const categoryInfo = {
+  '益智解谜': { icon: '✳', description: '动动脑袋，让每个小发现都闪闪发光。' },
+  '探索学习': { icon: '✧', description: '从一个小问题出发，认识更大的世界。' },
+  '动作冒险': { icon: 'ϟ', description: '手眼一起动起来，勇敢闯过下一关。' },
+  '棋盘对战': { icon: '▦', description: '想一想，再走一步。你的妙招是什么？' },
+};
 const series = (game) => game.series || game.id;
 const firstSeen = (list, game) => list.findIndex((item) => series(item) === series(game));
 const sorted = [...games].sort(
@@ -37,14 +43,13 @@ function render() {
         .toLowerCase()
         .includes(query),
   );
-  const heading = (name) =>
-    category === '全部游戏' && !query ? `<h3 class="group-title">${name}</h3>` : '';
   let index = 0;
   grid.innerHTML = order
     .map((name) => {
       const items = visible.filter((game) => game.category === name);
+      const info = categoryInfo[name];
       return items.length
-        ? `${heading(name)}<div class="group-grid">${items.map((game) => card(game, index++)).join('')}</div>`
+        ? `<section class="game-group" aria-label="${name}"><div class="group-heading"><span class="group-icon" aria-hidden="true">${info.icon}</span><div><h3 class="group-title">${name}<span>${items.length} 个小世界</span></h3><p>${info.description}</p></div></div><div class="group-grid">${items.map((game) => card(game, index++)).join('')}</div></section>`
         : '';
     })
     .join('');
@@ -68,16 +73,14 @@ document.querySelector('#total-count').textContent = games.length;
 filters.forEach((button) =>
   button.addEventListener('click', () => {
     category = button.dataset.category;
-    renderRecent();
-render();
+    render();
   }),
 );
 search.addEventListener('input', render);
 document.querySelector('#reset-search').addEventListener('click', () => {
   search.value = '';
   category = '全部游戏';
-  renderRecent();
-render();
+  render();
   search.focus();
 });
 document.querySelector('#random-game').addEventListener('click', () => {

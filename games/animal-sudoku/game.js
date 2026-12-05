@@ -383,9 +383,7 @@ $('#reset').addEventListener('click', () => {
 function startClock() {
   stopClock();
   elapsedMs = 0;
-  startedAt = Date.now();
-  clock = setInterval(tickClock, 500);
-  tickClock();
+  resumeClock();
 }
 function tickClock() {
   if (!game || finished) return;
@@ -405,7 +403,7 @@ function pauseClock() {
   clock = null;
 }
 function resumeClock() {
-  if (clock || finished || !game) return;
+  if (clock || finished || !game || document.hidden || document.querySelector('dialog[open]')) return;
   startedAt = Date.now() - elapsedMs;
   clock = setInterval(tickClock, 500);
 }

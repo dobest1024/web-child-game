@@ -37,7 +37,7 @@ export const LEVELS = [
     tray: ['S', 'M', 'L'],
     pegs: [
       { id: 'p_motor', x: 200, y: 200, fixedGear: 'L', isMotor: true, motorDir: 1 }, // 24 teeth
-      { id: 'p_target', x: 290, y: 200, fixedGear: 'S', isTarget: true, targetReq: { minSpeed: 2.0 } }, // L 60 + S 30 = 90 (ratio = 24/12 = 2.0)
+      { id: 'p_target', x: 290, y: 200, isTarget: true, targetReq: { minSpeed: 2.0 } }, // L 60 + S 30 = 90 (ratio = 24/12 = 2.0)
     ],
   },
   {
@@ -49,7 +49,7 @@ export const LEVELS = [
     tray: ['L', 'M', 'S'],
     pegs: [
       { id: 'p_motor', x: 200, y: 200, fixedGear: 'S', isMotor: true, motorDir: 1 }, // 12 teeth
-      { id: 'p_target', x: 290, y: 200, fixedGear: 'L', isTarget: true, targetReq: { dir: -1 } }, // S 30 + L 60 = 90 (ratio = 0.5)
+      { id: 'p_target', x: 290, y: 200, isTarget: true, targetReq: { dir: -1, maxSpeed: 0.5 } }, // S 30 + L 60 = 90 (ratio = 0.5)
     ],
   },
   {
@@ -60,7 +60,7 @@ export const LEVELS = [
     optimalGears: 2,
     tray: ['M', 'M', 'S'],
     pegs: [
-      { id: 'p_motor', x: 180, y: 260, fixedGear: 'S', isMotor: true, motorDir: 1 },
+      { id: 'p_motor', x: 180, y: 260, fixedGear: 'S', isMotor: true, motorDir: -1 },
       { id: 'p_bridge1', x: 233, y: 207 }, // dx=53, dy=-53, dist=75 (S 30 + M 45)
       { id: 'p_bridge2', x: 323, y: 207 }, // dist=90 (M 45 + M 45)
       { id: 'p_target', x: 376, y: 260, fixedGear: 'S', isTarget: true, targetReq: { dir: 1 } }, // dist=75 (M 45 + S 30)
@@ -71,7 +71,7 @@ export const LEVELS = [
     title: '双路动力分流',
     desc: '中央电机要同时带动左右两个不同方向的快乐风车！',
     tip: '一个主动轮可以同时与多个齿轮咬合分流动力。',
-    optimalGears: 2,
+    optimalGears: 1,
     tray: ['S', 'M', 'L'],
     pegs: [
       { id: 'p_motor', x: 270, y: 200, fixedGear: 'M', isMotor: true, motorDir: 1 },
@@ -88,7 +88,7 @@ export const LEVELS = [
     optimalGears: 2,
     tray: ['S', 'M', 'L'],
     pegs: [
-      { id: 'p_motor', x: 180, y: 160, fixedGear: 'S', isMotor: true, motorDir: 1 },
+      { id: 'p_motor', x: 180, y: 160, fixedGear: 'S', isMotor: true, motorDir: -1 },
       { id: 'p_trap', x: 233, y: 213 }, // trap peg forming triangle with motor & mid
       { id: 'p_bypass', x: 240, y: 160 }, // S 30 + S 30 = 60
       { id: 'p_mid', x: 315, y: 160 }, // S 30 + M 45 = 75
@@ -100,7 +100,7 @@ export const LEVELS = [
     title: '跨越深谷',
     desc: '两端距离较远，巧妙组合不同尺寸的齿轮连成长桥。',
     tip: '大齿轮跨度大，小齿轮更灵活！',
-    optimalGears: 3,
+    optimalGears: 2,
     tray: ['L', 'M', 'S', 'S'],
     pegs: [
       { id: 'p_motor', x: 140, y: 200, fixedGear: 'S', isMotor: true, motorDir: 1 },
@@ -117,10 +117,10 @@ export const LEVELS = [
     optimalGears: 2,
     tray: ['L', 'S', 'M'],
     pegs: [
-      { id: 'p_motor', x: 160, y: 200, fixedGear: 'M', isMotor: true, motorDir: 1 }, // 18 teeth
-      { id: 'p_1', x: 265, y: 200 }, // M 45 + L 60 = 105 (L 24 teeth)
+      { id: 'p_motor', x: 145, y: 200, fixedGear: 'L', isMotor: true, motorDir: -1 }, // 24 teeth
+      { id: 'p_1', x: 265, y: 200 }, // L 60 + L 60 = 120 (24 teeth)
       { id: 'p_2', x: 355, y: 200 }, // L 60 + S 30 = 90 (S 12 teeth)
-      { id: 'p_target', x: 415, y: 200, fixedGear: 'S', isTarget: true, targetReq: { dir: 1, minSpeed: 1.5 } }, // S 30 + S 30 = 60
+      { id: 'p_target', x: 415, y: 200, fixedGear: 'S', isTarget: true, targetReq: { dir: 1, minSpeed: 2 } }, // S 30 + S 30 = 60; output speed 2.0
     ],
   },
   {
@@ -131,7 +131,7 @@ export const LEVELS = [
     optimalGears: 2,
     tray: ['M', 'L', 'S'],
     pegs: [
-      { id: 'p_motor', x: 270, y: 310, fixedGear: 'S', isMotor: true, motorDir: 1 },
+      { id: 'p_motor', x: 270, y: 310, fixedGear: 'S', isMotor: true, motorDir: -1 },
       { id: 'p_up1', x: 270, y: 235 }, // S 30 + M 45 = 75
       { id: 'p_up2', x: 270, y: 130 }, // M 45 + L 60 = 105
       { id: 'p_target', x: 270, y: 40, fixedGear: 'S', isTarget: true, targetReq: { dir: 1 } }, // L 60 + S 30 = 90
@@ -140,22 +140,22 @@ export const LEVELS = [
   {
     id: 11,
     title: '音乐八音盒',
-    desc: '同时驱动三个高低音铃铛，创造轻快的机械交响乐！',
+    desc: '同时驱动两个高低音铃铛，创造轻快的机械交响乐！',
     tip: '主轴齿轮通过两个支路分别连接上方与右侧的乐器。',
-    optimalGears: 3,
+    optimalGears: 2,
     tray: ['S', 'M', 'L', 'M'],
     pegs: [
       { id: 'p_motor', x: 240, y: 240, fixedGear: 'L', isMotor: true, motorDir: 1 }, // 24 teeth
       { id: 'p_top', x: 240, y: 150 }, // L 60 + S 30 = 90
       { id: 'p_target_top', x: 240, y: 90, fixedGear: 'S', isTarget: true, targetReq: { dir: 1 } }, // S 30 + S 30 = 60
       { id: 'p_right', x: 345, y: 240 }, // L 60 + M 45 = 105
-      { id: 'p_target_right', x: 420, y: 240, fixedGear: 'S', isTarget: true, targetReq: { dir: -1 } }, // M 45 + S 30 = 75
+      { id: 'p_target_right', x: 420, y: 240, fixedGear: 'S', isTarget: true, targetReq: { dir: 1 } }, // M 45 + S 30 = 75
     ],
   },
   {
     id: 12,
     title: '大师齿轮工坊',
-    desc: '终极挑战！连通全场 4 个游乐设施，让整个奇幻工坊一起运转！',
+    desc: '终极挑战！连通两端的游乐设施，让整个奇幻工坊一起运转！',
     tip: '全面运用不同尺寸齿轮，合理规划路径，创造完美的工业奇迹！',
     optimalGears: 4,
     tray: ['S', 'M', 'L', 'S', 'M'],
@@ -166,7 +166,7 @@ export const LEVELS = [
       { id: 'p_3', x: 375, y: 200 }, // L 60 + S 30 = 90
       { id: 'p_4', x: 450, y: 200 }, // S 30 + M 45 = 75
       { id: 'p_target1', x: 285, y: 110, fixedGear: 'S', isTarget: true, targetReq: { dir: -1 } }, // L 60 + S 30 = 90
-      { id: 'p_target2', x: 450, y: 125, fixedGear: 'S', isTarget: true, targetReq: { dir: 1 } }, // M 45 + S 30 = 75
+      { id: 'p_target2', x: 450, y: 125, fixedGear: 'S', isTarget: true, targetReq: { dir: -1 } }, // M 45 + S 30 = 75
     ],
   },
 ];

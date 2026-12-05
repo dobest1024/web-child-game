@@ -50,6 +50,14 @@ export const RUNWAY_CELLS = {
 let state = createInitialState(4, [false, true, true, true]);
 let progress = { wins: 0, gamesPlayed: 0 };
 let isProcessingTurn = false;
+const turnTimers = new Set();
+function scheduleTurn(callback, delay) {
+  const id = setTimeout(() => {
+    turnTimers.delete(id);
+    callback();
+  }, delay);
+  turnTimers.add(id);
+}
 
 const $ = (s) => document.querySelector(s);
 const boardEl = $('#board');
@@ -71,6 +79,10 @@ function saveProgress() {
 }
 
 function initGame() {
+  turnTimers.forEach(clearTimeout);
+  turnTimers.clear();
+  diceBtn.classList.remove('rolling');
+  diceBtn.textContent = '🎲';
   state = createInitialState(4, [false, true, true, true]);
   isProcessingTurn = false;
   renderBoard();
@@ -144,7 +156,9 @@ function renderPawns() {
 
   state.pawns.forEach((pawn) => {
     const player = PLAYERS[pawn.player];
-    const token = document.createElement('div');
+    const token = document.createElement('button');
+    token.type = 'button';
+    token.setAttribute('aria-label', `${player.name}的第${pawn.pawnIndex + 1}枚棋子`);
     token.className = 'pawn-token';
     token.textContent = player.animal;
     token.style.backgroundColor = player.color;
@@ -206,7 +220,7 @@ function triggerRoll() {
   diceBtn.classList.add('rolling');
   isProcessingTurn = true;
 
-  setTimeout(() => {
+  scheduleTurn(() => {
     diceBtn.classList.remove('rolling');
     const val = rollDice();
     state.diceValue = val;
@@ -219,12 +233,12 @@ function triggerRoll() {
 
     if (movable.length === 0) {
       // No move available, pass turn
-      setTimeout(() => {
+      scheduleTurn(() => {
         passTurn();
       }, 700);
     } else if (movable.length === 1 && !state.isAi[state.activePlayer]) {
       // Auto move single pawn for faster child UX
-      setTimeout(() => {
+      scheduleTurn(() => {
         handlePawnClick(movable[0].id);
       }, 350);
     } else {
@@ -234,7 +248,7 @@ function triggerRoll() {
 }
 
 function handlePawnClick(pawnId) {
-  if (!state.hasRolled) return;
+  if (!state.hasRolled || state.isAi[state.activePlayer] || state.winner !== null) return;
   const res = movePawn(state, pawnId, state.diceValue);
   if (!res.success) return;
 
@@ -286,7 +300,7 @@ function runAiTurn() {
   isProcessingTurn = true;
   renderStatus();
 
-  setTimeout(() => {
+  scheduleTurn(() => {
     sound.roll();
     const val = rollDice();
     state.diceValue = val;
@@ -294,7 +308,7 @@ function runAiTurn() {
     diceBtn.textContent = val;
     renderStatus();
 
-    setTimeout(() => {
+    scheduleTurn(() => {
       const bestPawnId = chooseAiMove(state, val);
       if (bestPawnId) {
         const res = movePawn(state, bestPawnId, val);
@@ -312,6 +326,9 @@ function runAiTurn() {
           $('#win-dialog').showModal();
           return;
         }
+      } else {
+        passTurn();
+        return;
       }
       isProcessingTurn = false;
       checkNextTurn();

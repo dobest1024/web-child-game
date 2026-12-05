@@ -56,7 +56,9 @@ function render() {
   $('#best-val').textContent = best ? `${best} 步` : '-';
 
   cars.forEach((car) => {
-    const el = document.createElement('div');
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.setAttribute('aria-label', `选择${car.label}，使用方向键移动`);
     el.className = `car-element ${car.orientation === 'H' ? 'horizontal' : 'vertical'}`;
     if (car.isTarget) el.classList.add('target-car');
     if (car.id === selectedCarId) el.classList.add('selected');
@@ -89,58 +91,56 @@ function render() {
 }
 
 function attachPointerEvents(el, car) {
-  let startX = 0;
-  let startY = 0;
-  let isDragging = false;
-  let initialCarPos = 0;
-
-  el.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    el.setPointerCapture(e.pointerId);
-    isDragging = true;
-    startX = e.clientX;
-    startY = e.clientY;
-    initialCarPos = car.orientation === 'H' ? car.col : car.row;
+  let drag = null;
+  el.addEventListener('focus', () => {
     selectedCarId = car.id;
+    carsLayerEl.querySelectorAll('.car-element').forEach((node) => {
+      node.classList.toggle('selected', node.dataset.id === car.id);
+    });
+  });
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    el.focus();
+    el.setPointerCapture(e.pointerId);
+    const pos = car.orientation === 'H' ? car.col : car.row;
+    drag = { x: e.clientX, y: e.clientY, pos, target: pos };
     el.classList.add('dragging');
     sound.select();
-    render();
   });
 
   el.addEventListener('pointermove', (e) => {
-    if (!isDragging) return;
-    const dx = e.clientX - startX;
-    const dy = e.clientY - startY;
-    const cellPixels = el.parentElement.clientWidth / GRID_SIZE;
-    const deltaCells = Math.round((car.orientation === 'H' ? dx : dy) / cellPixels);
-
-    if (deltaCells !== 0) {
-      const targetPos = initialCarPos + deltaCells;
-      const range = getMoveRange(car, cars);
-      const clamped = Math.max(range.min, Math.min(range.max, targetPos));
-      const moveDelta = clamped - (car.orientation === 'H' ? car.col : car.row);
-      if (moveDelta !== 0) {
-        history.push(JSON.parse(JSON.stringify(cars)));
-        const res = moveCar(cars, car.id, moveDelta);
-        if (res.moved) {
-          cars = res.cars;
-          moves++;
-          sound.slide();
-          render();
-          checkVictory();
-        }
-      }
-    }
+    if (!drag) return;
+    const distance = car.orientation === 'H' ? e.clientX - drag.x : e.clientY - drag.y;
+    const style = getComputedStyle(boardEl);
+    const cellPixels = (carsLayerEl.clientWidth + parseFloat(style.getPropertyValue('--gap'))) / GRID_SIZE;
+    const range = getMoveRange(car, cars);
+    drag.target = Math.max(range.min, Math.min(range.max, drag.pos + Math.round(distance / cellPixels)));
+    const offset = (drag.target - drag.pos) * cellPixels;
+    el.style.transform = car.orientation === 'H' ? `translateX(${offset}px)` : `translateY(${offset}px)`;
   });
 
-  const stopDrag = () => {
-    if (!isDragging) return;
-    isDragging = false;
+  el.addEventListener('pointerup', () => {
+    if (!drag) return;
+    const delta = drag.target - drag.pos;
+    drag = null;
     el.classList.remove('dragging');
-  };
-
-  el.addEventListener('pointerup', stopDrag);
-  el.addEventListener('pointercancel', stopDrag);
+    el.style.transform = '';
+    const res = moveCar(cars, car.id, delta);
+    if (!res.moved) return;
+    history.push(cars);
+    cars = res.cars;
+    moves++;
+    sound.slide();
+    render();
+    carsLayerEl.querySelector(`[data-id="${car.id}"]`)?.focus();
+    checkVictory();
+  });
+  el.addEventListener('pointercancel', () => {
+    drag = null;
+    el.classList.remove('dragging');
+    el.style.transform = '';
+  });
 }
 
 function checkVictory() {
@@ -216,7 +216,7 @@ function renderLevelGrid() {
 
 // Keyboard arrow controls
 window.addEventListener('keydown', (e) => {
-  if (!selectedCarId) return;
+  if (!selectedCarId || document.querySelector('dialog[open]')) return;
   const car = cars.find((c) => c.id === selectedCarId);
   if (!car) return;
 
@@ -231,13 +231,14 @@ window.addEventListener('keydown', (e) => {
 
   if (delta !== 0) {
     e.preventDefault();
-    history.push(JSON.parse(JSON.stringify(cars)));
     const res = moveCar(cars, car.id, delta);
     if (res.moved) {
+      history.push(cars);
       cars = res.cars;
       moves++;
       sound.slide();
       render();
+      carsLayerEl.querySelector(`[data-id="${car.id}"]`)?.focus();
       checkVictory();
     } else {
       sound.bump();

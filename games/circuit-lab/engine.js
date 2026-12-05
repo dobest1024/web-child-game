@@ -107,7 +107,9 @@ export function solveCircuit(components) {
     const ports = getComponentPorts(comp);
     if (!ports.includes(curr.fromPort)) continue; // Can't enter this component through this port
 
-    const stateKey = `${curr.r},${curr.c}`;
+    // Insulated crossings contain two separate wires, each visitable once.
+    const crossing = comp.type === 'wire' && comp.wireType === 'cross';
+    const stateKey = `${curr.r},${curr.c}${crossing ? `:${curr.fromPort % 2}` : ''}`;
     if (curr.visited.has(stateKey)) continue;
 
     const nextVisited = new Set(curr.visited);
@@ -121,6 +123,7 @@ export function solveCircuit(components) {
     // Pass through to other available ports
     for (const outPort of ports) {
       if (outPort === curr.fromPort) continue;
+      if (crossing && outPort !== OPPOSITE[curr.fromPort]) continue;
       const d = DELTAS[outPort];
       queue.push({
         r: curr.r + d.dr,

@@ -10,6 +10,7 @@ import { sound } from './audio.js';
 const STORAGE_KEY = 'paper-cut:progress';
 
 let currentLevelIndex = 0;
+let winTimer;
 let cutCells = new Set();
 let progress = { cleared: {}, album: [] };
 
@@ -34,6 +35,7 @@ function saveProgress() {
 }
 
 function initLevel(index) {
+  clearTimeout(winTimer);
   currentLevelIndex = (index + PAPER_LEVELS.length) % PAPER_LEVELS.length;
   const level = PAPER_LEVELS[currentLevelIndex];
   cutCells.clear();
@@ -68,6 +70,7 @@ function renderCuttingBoard() {
       }
 
       cell.addEventListener('click', () => {
+        clearTimeout(winTimer);
         if (cutCells.has(key)) {
           cutCells.delete(key);
         } else {
@@ -126,7 +129,8 @@ $('#btn-check').addEventListener('click', () => {
     sound.win();
     progress.cleared[level.id] = 3;
     saveProgress();
-    setTimeout(() => {
+    clearTimeout(winTimer);
+    winTimer = setTimeout(() => {
       $('#win-dialog').showModal();
     }, 250);
   } else {
@@ -135,6 +139,7 @@ $('#btn-check').addEventListener('click', () => {
 });
 
 $('#btn-clear').addEventListener('click', () => {
+  clearTimeout(winTimer);
   cutCells.clear();
   renderCuttingBoard();
   renderPreview();

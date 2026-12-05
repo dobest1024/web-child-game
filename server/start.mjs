@@ -19,6 +19,7 @@ let stopping = false;
 function stop(code = 0) {
   if (stopping) return;
   stopping = true;
+  process.exitCode = code;
   server?.close();
   crown.kill('SIGTERM');
   setTimeout(() => {

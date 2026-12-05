@@ -76,3 +76,35 @@ describe('Gear Lab Engine', () => {
     }
   });
 });
+
+it('all authored levels have a solution using only the available tray, and require a placement', () => {
+  for (const level of LEVELS) {
+    assert.equal(solveGears(level.pegs, {}).solved, false, `level ${level.id} starts solved`);
+    const slots = level.pegs.filter((peg) => !peg.fixedGear);
+    const counts = {};
+    for (const gear of level.tray) counts[gear] = (counts[gear] || 0) + 1;
+    function search(index, placed) {
+      if (index === slots.length) return solveGears(level.pegs, placed).solved;
+      if (search(index + 1, placed)) return true;
+      for (const gear of Object.keys(counts)) {
+        if (counts[gear] === 0) continue;
+        counts[gear]--;
+        placed[slots[index].id] = gear;
+        if (search(index + 1, placed)) return true;
+        delete placed[slots[index].id];
+        counts[gear]++;
+      }
+      return false;
+    }
+    assert.ok(search(0, {}), `level ${level.id} has no playable solution`);
+  }
+});
+
+it('does not ignore an unfilled target or accept an overspeed reduction gear', () => {
+  const pegs = [
+    { id: 'motor', x: 0, y: 0, fixedGear: 'L', isMotor: true },
+    { id: 'target', x: 90, y: 0, fixedGear: 'S', isTarget: true, targetReq: { maxSpeed: 0.5 } },
+  ];
+  assert.equal(solveGears(pegs).solved, false);
+  assert.equal(solveGears([...pegs.map(p => ({...p, targetReq: {}})), { id: 'missing', x: 300, y: 0, isTarget: true }]).solved, false);
+});

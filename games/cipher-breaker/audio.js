@@ -3,6 +3,7 @@ class AudioSystem {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.morseTimers = new Set();
   }
 
   init() {
@@ -49,9 +50,27 @@ class AudioSystem {
   }
 
   // 播放一段摩斯电码字符串 (例如 "... --- ...")
+  stopMorseSequence() {
+    this.morseTimers.forEach(clearTimeout);
+    this.morseTimers.clear();
+    const onDone = this.morseDone;
+    this.morseDone = null;
+    onDone?.();
+  }
+
+  scheduleMorse(callback, delay) {
+    const id = setTimeout(() => {
+      this.morseTimers.delete(id);
+      callback();
+    }, delay);
+    this.morseTimers.add(id);
+  }
+
   playMorseSequence(morseStr, onDone) {
+    this.stopMorseSequence();
+    this.morseDone = onDone;
     if (this.muted) {
-      if (onDone) onDone();
+      this.stopMorseSequence();
       return;
     }
     this.init();
@@ -63,10 +82,10 @@ class AudioSystem {
 
     for (const char of morseStr) {
       if (char === '.') {
-        setTimeout(() => this.playMorseTone(dotDuration), currentDelay);
+        this.scheduleMorse(() => this.playMorseTone(dotDuration), currentDelay);
         currentDelay += dotDuration + symbolGap;
       } else if (char === '-') {
-        setTimeout(() => this.playMorseTone(dashDuration), currentDelay);
+        this.scheduleMorse(() => this.playMorseTone(dashDuration), currentDelay);
         currentDelay += dashDuration + symbolGap;
       } else if (char === ' ' || char === '/') {
         currentDelay += letterGap;
@@ -74,7 +93,7 @@ class AudioSystem {
     }
 
     if (onDone) {
-      setTimeout(onDone, currentDelay + 100);
+      this.scheduleMorse(() => { this.morseDone = null; onDone(); }, currentDelay + 100);
     }
   }
 

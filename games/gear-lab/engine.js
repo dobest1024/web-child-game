@@ -144,6 +144,10 @@ export function solveGears(pegs, placedGears = {}) {
     };
   }
 
+  if (pegs.some((peg) => peg.isTarget && !activeGears.has(peg.id))) {
+    return { solved: false, jammed: false, gearStates, activeCount: activeGears.size };
+  }
+
   // Check if all targets are reached and satisfy requirements
   let allTargetsSatisfied = true;
   let targetCount = 0;
@@ -157,6 +161,10 @@ export function solveGears(pegs, placedGears = {}) {
         break;
       }
       if (item.targetReq.dir && state.dir !== item.targetReq.dir) {
+        allTargetsSatisfied = false;
+        break;
+      }
+      if (item.targetReq.maxSpeed && state.speed > item.targetReq.maxSpeed + 0.001) {
         allTargetsSatisfied = false;
         break;
       }

@@ -23,7 +23,12 @@ function json(res, status, body) {
   res.end(JSON.stringify(body));
 }
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, "http://localhost");
+  let url;
+  try {
+    url = new URL(req.url, "http://localhost");
+  } catch {
+    return json(res, 400, { error: "Bad URL" });
+  }
   if (url.pathname === "/health")
     return json(res, 200, { ok: true, rooms: rooms.size });
   if (url.pathname === "/api/rooms" && req.method === "POST") {
@@ -97,7 +102,13 @@ const server = http.createServer(async (req, res) => {
 });
 const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
 server.on("upgrade", (req, socket, head) => {
-  const url = new URL(req.url, "http://localhost");
+  let url;
+  try {
+    url = new URL(req.url, "http://localhost");
+  } catch {
+    socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+    return;
+  }
   const room = rooms.get(url.searchParams.get("code"));
   const origin = req.headers.origin;
   let allowed = !origin;

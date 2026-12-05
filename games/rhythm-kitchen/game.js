@@ -62,10 +62,7 @@ class RhythmKitchenGame {
 
   bindEvents() {
     // Chop actions
-    this.btnChop.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      this.handleChop();
-    });
+    this.btnChop.addEventListener('click', () => this.handleChop());
 
     this.trackWrapEl.addEventListener('pointerdown', (e) => {
       if (e.target.closest('button')) return;
@@ -73,6 +70,8 @@ class RhythmKitchenGame {
     });
 
     window.addEventListener('keydown', (e) => {
+      if (e.repeat || this.winModal.classList.contains('open') || this.recipesModal.classList.contains('open')) return;
+      if (['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(e.target.tagName)) return;
       if (e.code === 'Space' || e.code === 'KeyJ' || e.key === 'Enter') {
         e.preventDefault();
         this.handleChop();

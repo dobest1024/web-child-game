@@ -32,6 +32,7 @@ export const CUBE_LEVELS = [
     question: '中间一行相隔一个面是对面，请问【？】处应填数字几？',
     targetQuestionFace: '?',
     correctAnswer: '5',
+    answerOptions: ['1', '2', '3', '4', '5', '6'],
     faces: [
       { r: 0, c: 2, label: '3', id: '3' },
       { r: 1, c: 0, label: '1', id: '1' },
@@ -77,7 +78,7 @@ export const CUBE_LEVELS = [
     tip: '2-3-1型展开图：中间三连看两边，“日”字相对，“Z”字拐角相对！',
     question: '折成正方体后，与字母 【E】 相对的是哪个面？',
     targetQuestionFace: 'E',
-    correctAnswer: 'A',
+    correctAnswer: 'C',
     faces: [
       { r: 0, c: 0, label: 'A', id: 'A' },
       { r: 0, c: 1, label: 'B', id: 'B' },
@@ -87,9 +88,9 @@ export const CUBE_LEVELS = [
       { r: 2, c: 3, label: 'F', id: 'F' },
     ],
     oppositePairs: [
-      ['A', 'E'],
-      ['B', 'D'],
-      ['C', 'F'],
+      ['A', 'D'],
+      ['B', 'F'],
+      ['C', 'E'],
     ],
   },
   {
@@ -102,12 +103,12 @@ export const CUBE_LEVELS = [
     targetQuestionFace: '3',
     correctAnswer: '4',
     faces: [
-      { r: 0, c: 1, label: '1', id: '1' },
-      { r: 0, c: 2, label: '2', id: '2' },
-      { r: 1, c: 0, label: '3', id: '3' },
-      { r: 1, c: 1, label: '5', id: '5' },
+      { r: 0, c: 0, label: '1', id: '1' },
+      { r: 0, c: 1, label: '2', id: '2' },
+      { r: 1, c: 1, label: '3', id: '3' },
       { r: 1, c: 2, label: '6', id: '6' },
-      { r: 2, c: 0, label: '4', id: '4' },
+      { r: 1, c: 3, label: '4', id: '4' },
+      { r: 2, c: 3, label: '5', id: '5' },
     ],
     oppositePairs: [
       ['3', '4'],
@@ -143,17 +144,17 @@ export const CUBE_LEVELS = [
     title: '两头对称（3-3型）',
     type: 'net',
     netType: '3-3',
-    tip: '两行各三个并错开一格，像斑马线一样的 3-3 型！',
+    tip: '两行各三个，只在两端的一条边相连，这就是 3-3 型！',
     question: '与图案 【🌙】 相对的面是哪一个？',
     targetQuestionFace: '🌙',
     correctAnswer: '☀️',
     faces: [
       { r: 0, c: 0, label: '🌙', id: '🌙' },
       { r: 0, c: 1, label: '⭐', id: '⭐' },
-      { r: 0, c: 2, label: '⚡', id: '⚡' },
-      { r: 1, c: 1, label: '☀️', id: '☀️' },
-      { r: 1, c: 2, label: '🌈', id: '🌈' },
-      { r: 1, c: 3, label: '☁️', id: '☁️' },
+      { r: 0, c: 2, label: '☀️', id: '☀️' },
+      { r: 1, c: 2, label: '⚡', id: '⚡' },
+      { r: 1, c: 3, label: '🌈', id: '🌈' },
+      { r: 1, c: 4, label: '☁️', id: '☁️' },
     ],
     oppositePairs: [
       ['🌙', '☀️'],
@@ -170,7 +171,7 @@ export const CUBE_LEVELS = [
     start: { r: 1, c: 0 },
     end: { r: 1, c: 2 },
     initialCube: { top: 1, bottom: 6, front: 2, back: 5, left: 3, right: 4 },
-    targetTop: 4, // Roll East twice: top 1 -> right 4 -> bottom 6 (Wait: roll E: top->right, right->bottom, bottom->left, left->top. Let's trace roll E twice)
+    targetTop: 6, // 向东翻滚两次，原来的底面朝上。
     minRolls: 2,
   },
   {
@@ -230,12 +231,12 @@ export const CUBE_LEVELS = [
     targetQuestionFace: '👑',
     correctAnswer: '💎',
     faces: [
-      { r: 0, c: 2, label: '👑', id: '👑' },
-      { r: 1, c: 0, label: '⚔️', id: '⚔️' },
+      { r: 0, c: 0, label: '👑', id: '👑' },
+      { r: 0, c: 1, label: '⚔️', id: '⚔️' },
       { r: 1, c: 1, label: '🛡️', id: '🛡️' },
-      { r: 1, c: 2, label: '🏹', id: '🏹' },
-      { r: 2, c: 0, label: '💎', id: '💎' },
-      { r: 2, c: 1, label: '🪙', id: '🪙' },
+      { r: 1, c: 2, label: '💎', id: '💎' },
+      { r: 1, c: 3, label: '🪙', id: '🪙' },
+      { r: 2, c: 3, label: '🏹', id: '🏹' },
     ],
     oppositePairs: [
       ['👑', '💎'],

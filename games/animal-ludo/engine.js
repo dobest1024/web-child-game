@@ -1,6 +1,8 @@
 export const TRACK_LENGTH = 24;
-export const RUNWAY_LENGTH = 3;
+export const RUNWAY_LENGTH = 2;
 export const PAWNS_PER_PLAYER = 2;
+// Color owner of each outer square, including the four launch squares.
+export const TRACK_COLORS = [0, 1, 2, 3, 0, 1, 1, 2, 3, 0, 1, 2, 2, 3, 0, 1, 2, 3, 3, 0, 1, 2, 3, 0];
 
 export const PLAYERS = [
   { id: 0, key: 'red', name: '兔跳跳', animal: '🐰', color: '#ef4444', startTrack: 0, runwayEntry: 23 },
@@ -43,6 +45,7 @@ export function rollDice(randomFn = Math.random) {
 }
 
 export function canPawnMove(pawn, dice) {
+  if (!Number.isInteger(dice) || dice < 1 || dice > 6) return false;
   if (pawn.state === 'goal') return false;
   if (pawn.state === 'hangar') {
     return dice >= 5; // 5 or 6 can launch
@@ -59,7 +62,7 @@ export function getMovablePawns(state, dice) {
 
 export function movePawn(state, pawnId, dice) {
   const pawn = state.pawns.find((p) => p.id === pawnId);
-  if (!pawn || !canPawnMove(pawn, dice)) return { state, success: false };
+  if (state.winner !== null || !pawn || pawn.player !== state.activePlayer || !canPawnMove(pawn, dice)) return { state, success: false };
 
   const playerConfig = PLAYERS[pawn.player];
   const nextPawns = state.pawns.map((p) => ({ ...p }));
@@ -80,8 +83,8 @@ export function movePawn(state, pawnId, dice) {
       targetPawn.state = 'track';
       targetPawn.trackPos = (playerConfig.startTrack + targetPawn.stepCount) % TRACK_LENGTH;
 
-      // Color jump rule: If landing on same color space (every 4th space), jump +4 steps!
-      if (targetPawn.trackPos % 4 === playerConfig.startTrack % 4) {
+      // Landing on your own color jumps four spaces, without crossing the home entrance.
+      if (TRACK_COLORS[targetPawn.trackPos] === targetPawn.player && targetPawn.stepCount + 4 < TRACK_LENGTH) {
         targetPawn.stepCount += 4;
         targetPawn.trackPos = (targetPawn.trackPos + 4) % TRACK_LENGTH;
       }

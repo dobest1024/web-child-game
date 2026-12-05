@@ -132,6 +132,10 @@ class MelodyHopperGame {
   }
 
   loadLevel(index) {
+    clearTimeout(this.noteTimer);
+    clearTimeout(this.winTimer);
+    cancelAnimationFrame(this.animationId);
+    this.frogState.animating = false;
     this.currentLevelIndex = index;
     this.currentNoteIndex = 0;
     this.wrongCount = 0;
@@ -161,7 +165,7 @@ class MelodyHopperGame {
     this.render();
 
     // 播放第一个目标音
-    setTimeout(() => {
+    this.noteTimer = setTimeout(() => {
       this.playCurrentTargetSound();
     }, 300);
   }
@@ -195,6 +199,8 @@ class MelodyHopperGame {
 
   handleNoteClick(noteId) {
     const level = LEVELS[this.currentLevelIndex];
+    if (this.currentNoteIndex >= level.melody.length) return;
+    clearTimeout(this.noteTimer);
     const targetNoteId = level.melody[this.currentNoteIndex];
     const def = NOTE_MAP[noteId];
 
@@ -212,10 +218,10 @@ class MelodyHopperGame {
       if (this.currentNoteIndex >= level.melody.length) {
         // 本关通关！
         this.updateProgressDots();
-        setTimeout(() => this.handleLevelComplete(), 400);
+        this.winTimer = setTimeout(() => this.handleLevelComplete(), 400);
       } else {
         this.updateProgressDots();
-        setTimeout(() => {
+        this.noteTimer = setTimeout(() => {
           this.playCurrentTargetSound();
         }, 500);
       }
@@ -228,6 +234,7 @@ class MelodyHopperGame {
   }
 
   frogJumpTo(noteId) {
+    cancelAnimationFrame(this.animationId);
     const targetY = this.getNoteY(noteId);
     const stepX = (this.width - 160) / (LEVELS[this.currentLevelIndex].melody.length || 1);
     const targetX = 100 + this.currentNoteIndex * stepX;
@@ -255,7 +262,7 @@ class MelodyHopperGame {
     this.render();
 
     if (this.frogState.animating) {
-      requestAnimationFrame(() => this.animateFrog());
+      this.animationId = requestAnimationFrame(() => this.animateFrog());
     }
   }
 

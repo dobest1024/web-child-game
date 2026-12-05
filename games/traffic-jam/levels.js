@@ -5,8 +5,8 @@ export const LEVELS = [
     id: 1,
     title: '初次让路',
     difficulty: '入门',
-    minMoves: 1,
-    tip: '把挡在前面的小黄车往下挪一格，救护车就能开出啦！',
+    minMoves: 2,
+    tip: '把挡在前面的小黄车往上挪一格，救护车就能开出啦！',
     cars: [
       createCar('red', 2, 0, 2, 'H', true, '#e53935', '救护车'),
       createCar('v1', 1, 2, 2, 'V', false, '#fbc02d', '小黄车'),
@@ -28,7 +28,7 @@ export const LEVELS = [
     id: 3,
     title: '小车十字路',
     difficulty: '入门',
-    minMoves: 4,
+    minMoves: 3,
     tip: '看看哪辆车挡住了哪辆车，倒推第一步该动谁。',
     cars: [
       createCar('red', 2, 0, 2, 'H', true, '#e53935', '救护车'),
@@ -41,7 +41,7 @@ export const LEVELS = [
     id: 4,
     title: '双向畅通',
     difficulty: '简单',
-    minMoves: 5,
+    minMoves: 3,
     tip: '左边让开一格，右边就能顺畅滑动啦。',
     cars: [
       createCar('red', 2, 0, 2, 'H', true, '#e53935', '救护车'),
@@ -54,7 +54,7 @@ export const LEVELS = [
     id: 5,
     title: '环环相扣',
     difficulty: '简单',
-    minMoves: 6,
+    minMoves: 2,
     tip: '先动最下方的车，连锁反应开启！',
     cars: [
       createCar('red', 2, 1, 2, 'H', true, '#e53935', '救护车'),
@@ -68,7 +68,7 @@ export const LEVELS = [
     id: 6,
     title: '长卡车挡道',
     difficulty: '简单',
-    minMoves: 6,
+    minMoves: 4,
     tip: '三格的大卡车需要更大的回旋空间。',
     cars: [
       createCar('red', 2, 0, 2, 'H', true, '#e53935', '救护车'),
@@ -82,7 +82,7 @@ export const LEVELS = [
     id: 7,
     title: '步步为营',
     difficulty: '进阶',
-    minMoves: 7,
+    minMoves: 4,
     tip: '耐心倒车，为重要车辆腾出路线。',
     cars: [
       createCar('red', 2, 1, 2, 'H', true, '#e53935', '救护车'),
@@ -97,7 +97,7 @@ export const LEVELS = [
     id: 8,
     title: '停车库大堵车',
     difficulty: '进阶',
-    minMoves: 8,
+    minMoves: 3,
     tip: '看似被包围，只要挪开一辆车，局面就打开了。',
     cars: [
       createCar('red', 2, 1, 2, 'H', true, '#e53935', '救护车'),
@@ -113,7 +113,7 @@ export const LEVELS = [
     id: 9,
     title: '迂回战术',
     difficulty: '进阶',
-    minMoves: 9,
+    minMoves: 4,
     tip: '有些车要先往反方向挪，才能让其他车通过！',
     cars: [
       createCar('red', 2, 0, 2, 'H', true, '#e53935', '救护车'),
@@ -128,7 +128,7 @@ export const LEVELS = [
     id: 10,
     title: '错位借道',
     difficulty: '进阶',
-    minMoves: 10,
+    minMoves: 4,
     tip: '上下两车互相牵制，想一想谁该先退一步。',
     cars: [
       createCar('red', 2, 1, 2, 'H', true, '#e53935', '救护车'),
@@ -143,7 +143,7 @@ export const LEVELS = [
     id: 11,
     title: '立交桥迷思',
     difficulty: '挑战',
-    minMoves: 11,
+    minMoves: 5,
     tip: '观察出口那列的车辆，要怎么才能全部清空。',
     cars: [
       createCar('red', 2, 0, 2, 'H', true, '#e53935', '救护车'),
@@ -159,7 +159,7 @@ export const LEVELS = [
     id: 12,
     title: '智慧脱困',
     difficulty: '挑战',
-    minMoves: 12,
+    minMoves: 4,
     tip: '连环三步走，别怕把红车暂时往后退！',
     cars: [
       createCar('red', 2, 1, 2, 'H', true, '#e53935', '救护车'),
@@ -175,7 +175,7 @@ export const LEVELS = [
     id: 13,
     title: '枢纽解结',
     difficulty: '挑战',
-    minMoves: 13,
+    minMoves: 5,
     tip: '关键在左上角的空间交换。',
     cars: [
       createCar('red', 2, 0, 2, 'H', true, '#e53935', '救护车'),
@@ -191,7 +191,7 @@ export const LEVELS = [
     id: 14,
     title: '早高峰迷宫',
     difficulty: '大师',
-    minMoves: 14,
+    minMoves: 4,
     tip: '每辆车都要各就各位，容错空间非常紧凑！',
     cars: [
       createCar('red', 2, 1, 2, 'H', true, '#e53935', '救护车'),
@@ -209,7 +209,7 @@ export const LEVELS = [
     id: 15,
     title: '终极大疏通',
     difficulty: '大师',
-    minMoves: 15,
+    minMoves: 13,
     tip: '传说中的超级拥堵！考验你综合空间思维的最高峰！',
     cars: [
       createCar('red', 2, 0, 2, 'H', true, '#e53935', '救护车'),

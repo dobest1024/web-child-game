@@ -104,6 +104,7 @@ class GearLabGame {
   }
 
   loadLevel(index) {
+    clearTimeout(this.winTimer);
     this.currentLevelIndex = index;
     const lvl = LEVELS[index];
     this.levelTitleEl.textContent = `第 ${index + 1} 关: ${lvl.title}`;
@@ -129,6 +130,7 @@ class GearLabGame {
   }
 
   resetLevel() {
+    clearTimeout(this.winTimer);
     this.placedGears = {};
     this.hasCleared = false;
     this.updateSolution();
@@ -190,6 +192,10 @@ class GearLabGame {
     const lvl = LEVELS[this.currentLevelIndex];
     this.solveResult = solveGears(lvl.pegs, this.placedGears);
 
+    if (!this.solveResult.solved) {
+      clearTimeout(this.winTimer);
+      this.hasCleared = false;
+    }
     if (this.solveResult.jammed) {
       this.statusDotEl.className = 'status-dot jammed';
       this.statusTextEl.textContent = `⚠️ ${this.solveResult.jamReason || '齿轮卡死'}`;
@@ -199,7 +205,7 @@ class GearLabGame {
       this.statusTextEl.textContent = '✨ 完美啮合！机械全速运转中';
       if (!this.hasCleared) {
         this.hasCleared = true;
-        setTimeout(() => this.triggerWin(), 600);
+        this.winTimer = setTimeout(() => this.triggerWin(), 600);
       }
     } else {
       this.statusDotEl.className = 'status-dot';
@@ -344,7 +350,7 @@ class GearLabGame {
         ctx.font = '10px sans-serif';
         ctx.fillStyle = '#64748b';
         ctx.textAlign = 'center';
-        ctx.fillText('空轴', peg.x, peg.y + 24);
+        ctx.fillText(peg.isTarget ? '🎯 放上目标齿轮' : '空轴', peg.x, peg.y + 24);
       }
     }
 

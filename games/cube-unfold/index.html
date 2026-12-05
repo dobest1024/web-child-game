@@ -26,9 +26,17 @@
 
   <!-- Net Mode Container -->
   <div class="net-container" id="net-container"></div>
+  <div class="answer-options" id="answer-options" aria-label="选择要填的数字" hidden></div>
 
   <!-- Roll Mode Container -->
   <div class="roll-board" id="roll-board" style="display:none"></div>
+  <div class="roll-controls" id="roll-controls" aria-label="翻滚方向" hidden>
+    <button data-direction="N" aria-label="向上翻滚">↑</button>
+    <button data-direction="W" aria-label="向左翻滚">←</button>
+    <button data-direction="S" aria-label="向下翻滚">↓</button>
+    <button data-direction="E" aria-label="向右翻滚">→</button>
+  </div>
+  <p id="answer-feedback" role="status"></p>
 
   <div class="tip-banner" id="tip-text">提示：按相隔一个面或 Z 字形两端找出相对面！</div>
 

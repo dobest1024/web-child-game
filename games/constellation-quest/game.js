@@ -111,6 +111,7 @@ class ConstellationQuestGame {
   }
 
   loadLevel(index) {
+    clearTimeout(this.winTimer);
     this.currentLevelIndex = index;
     const lvl = CONSTELLATIONS[index];
     this.levelNameEl.textContent = `第 ${index + 1} 关: ${lvl.name} (${lvl.latin})`;
@@ -120,6 +121,7 @@ class ConstellationQuestGame {
   }
 
   resetLines() {
+    clearTimeout(this.winTimer);
     this.userEdges.clear();
     this.selectedStar = null;
     this.mistakes = 0;
@@ -197,7 +199,7 @@ class ConstellationQuestGame {
       }
 
       sfx.playConstellationReveal();
-      setTimeout(() => {
+      this.winTimer = setTimeout(() => {
         this.winStarsEl.textContent = '⭐'.repeat(stars) + '☆'.repeat(3 - stars);
         document.getElementById('res-lines').textContent = `${this.userEdges.size} / ${lvl.lines.length}`;
         this.winModal.classList.add('open');

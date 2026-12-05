@@ -88,8 +88,8 @@ h1 {
 /* Circuit Board */
 .circuit-board {
   position: relative;
-  width: calc(var(--cell) * 6);
-  height: calc(var(--cell) * 6);
+  width: calc(var(--cell) * 6 + 8px);
+  height: calc(var(--cell) * 6 + 8px);
   background: #022c22; /* Dark electronic PCB green */
   border: 4px solid #064e3b;
   border-radius: 18px;
@@ -117,6 +117,16 @@ h1 {
   justify-content: center;
   cursor: pointer;
   z-index: 3;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 8px;
+}
+
+.component:focus-visible { outline: 3px solid #38bdf8; outline-offset: -4px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
 .component.wire svg,

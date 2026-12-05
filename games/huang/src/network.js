@@ -1,3 +1,12 @@
+function rememberRoom(room) {
+  try {
+    if (room) sessionStorage.setItem("crown-room", JSON.stringify(room));
+    else sessionStorage.removeItem("crown-room");
+  } catch {
+    // Reconnect persistence is optional; live gameplay must keep working.
+  }
+}
+
 export class Connection {
   constructor({ onState, onStatus, onError, onWelcome, onPing }) {
     Object.assign(this, { onState, onStatus, onError, onWelcome, onPing });
@@ -39,7 +48,7 @@ export class Connection {
         clearTimeout(this.timer);
         this.attempt = 0;
         this.room.token = data.token;
-        sessionStorage.setItem("crown-room", JSON.stringify(this.room));
+        rememberRoom(this.room);
         this.onWelcome(data);
         this.onStatus("connected");
         clearInterval(this.heartbeat);
@@ -55,7 +64,7 @@ export class Connection {
         this.onError(data.message);
         if (data.fatal) {
           this.closed = true;
-          sessionStorage.removeItem("crown-room");
+          rememberRoom(null);
           this.onStatus("failed");
         }
       }
@@ -67,7 +76,7 @@ export class Connection {
       if (this.closed) return;
       if (++this.attempt > 8) {
         this.closed = true;
-        sessionStorage.removeItem("crown-room");
+        rememberRoom(null);
         this.onStatus("failed");
         this.onError("房间不存在或连接已失效，请重新创建或加入");
         return;
@@ -92,6 +101,6 @@ export class Connection {
     this.socket?.close();
     this.socket = null;
     this.room = null;
-    sessionStorage.removeItem("crown-room");
+    rememberRoom(null);
   }
 }

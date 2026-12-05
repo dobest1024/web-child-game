@@ -289,6 +289,7 @@ $('#undo').addEventListener('click', () => {
   say(path.length ? '退回一步啦，换条小路试试。' : '回到出发前啦，重新选一个起点。');
 });
 $('#reset').addEventListener('click', () => {
+  clearTimeout(cheerTimer);
   if (phase === 'done') $('#result-dialog').close();
   path = [];
   hints = 0;
