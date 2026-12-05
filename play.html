@@ -19,10 +19,19 @@
       <h1 id="game-title">准备出发</h1>
       <div class="player-actions">
         <a id="open-game" target="_blank" rel="noopener" hidden>单独打开 ↗</a
-        ><button id="fullscreen" hidden>全屏 ⛶</button>
+        ><button id="fullscreen" type="button" hidden>全屏 ⛶</button>
       </div>
     </header>
     <main class="player-main" id="player">
+      <button
+        id="exit-fullscreen"
+        class="exit-fullscreen"
+        type="button"
+        hidden
+        aria-label="退出全屏"
+      >
+        ✕ 退出全屏
+      </button>
       <div id="player-status" class="player-status" role="status">
         <span class="loading-flower" aria-hidden="true">✳</span>
         <h2>小世界正在打开…</h2>

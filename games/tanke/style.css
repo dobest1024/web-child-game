@@ -1,5 +1,5 @@
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-html, body { width: 100%; height: 100%; overflow: hidden; user-select: none; -webkit-user-select: none; }
+html, body { width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; touch-action: none; user-select: none; -webkit-user-select: none; }
 body {
   background: linear-gradient(180deg, #8FD3FF 0%, #DFF7C8 100%);
   font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
@@ -381,4 +381,30 @@ textarea { width: 100%; border: 3px solid #E3E8EF; border-radius: 14px; padding:
   .lv-toolbar { justify-content: center; }
   .home-back { top: 10px; left: 10px; font-size: 14px; padding: 6px 12px; }
   .coins.corner { top: 10px; right: 10px; font-size: 16px; padding: 5px 12px; }
+}
+
+/* 触屏防下拉锁定与菜单独立滚动 */
+body.in-play,
+#game,
+#touchUI,
+#joyBase,
+#joyKnob,
+#fireBtn,
+#skillBtn {
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-touch-callout: none;
+}
+.panel,
+#shopGrid,
+#achGrid,
+#bossGrid,
+.all-worlds,
+#tankGrid.many,
+.ed-right,
+#edThemes,
+.card.wide {
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }

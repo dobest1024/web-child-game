@@ -158,10 +158,43 @@ test('Tank Adventure (200 levels + TTS + direct jump)', async (t) => {
     assert.ok(vm.runInContext("resolveVoiceSrc('小兔得救啦！')", ctx), 'Friend rescue resolves to Gemini audio');
   });
 
-  await t.test('index.html retains author credit and compliant portal back link', async () => {
+  await t.test('index.html retains author credit, cache-busted v7 touch assets, and compliant portal back link', async () => {
     const html = await fs.readFile(path.join(dir, 'index.html'), 'utf8');
     assert.match(html, /作者：周逸卿/);
     assert.match(html, /<a\s[^>]*href=["']\/["'][^>]*target=["']_top["']/);
+    assert.match(html, /href="style\.css\?v=7"/);
+    assert.match(html, /src="js\/main\.js\?v=7"/);
     assert.doesNotMatch(html, /x-goog-api-key|AIzaSy|[?&]key=AQ\./);
+  });
+
+  await t.test('touch gameplay locks pull-down gestures while keeping menus scrollable and joystick clamped', async () => {
+    const css = await fs.readFile(path.join(dir, 'style.css'), 'utf8');
+    const mainJs = await fs.readFile(path.join(dir, 'js', 'main.js'), 'utf8');
+
+    assert.match(css, /html,\s*body\s*\{[^}]*overscroll-behavior:\s*none[^}]*touch-action:\s*none/);
+    assert.match(
+      css,
+      /body\.in-play,\s*#game,\s*#touchUI,\s*#joyBase,\s*#joyKnob,\s*#fireBtn,\s*#skillBtn\s*\{[^}]*touch-action:\s*none[^}]*overscroll-behavior:\s*none[^}]*-webkit-touch-callout:\s*none/s,
+    );
+    for (const selector of ['.panel', '#shopGrid', '#achGrid', '#bossGrid', '.all-worlds', '#tankGrid.many', '.ed-right', '#edThemes', '.card.wide']) {
+      assert.ok(css.includes(selector), `Expected scrollable menu selector ${selector} in style.css`);
+    }
+    assert.match(css, /touch-action:\s*pan-y;\s*overscroll-behavior:\s*contain;\s*-webkit-overflow-scrolling:\s*touch;/);
+
+    assert.match(mainJs, /document\.body\.classList\.toggle\('in-play',\s*id === 'play'\)/);
+    assert.match(mainJs, /addEventListener\('touchstart',\s*preventPlayTouch,\s*\{\s*passive:\s*false\s*\}\)/);
+    assert.match(mainJs, /addEventListener\('touchmove',\s*preventPlayTouch,\s*\{\s*passive:\s*false\s*\}\)/);
+    assert.match(mainJs, /addEventListener\('gesturestart'/);
+    assert.match(mainJs, /addEventListener\('gesturechange'/);
+
+    // Extract and run clampJoyCenter directly against realistic touch-landscape dimensions.
+    const clampFnMatch = mainJs.match(/function clampJoyCenter\(cx, cy\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(clampFnMatch, 'clampJoyCenter helper should exist in js/main.js');
+    const clampCtx = { JOY_R: 60, innerWidth: 844, innerHeight: 390, Math, clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)) };
+    vm.createContext(clampCtx);
+    vm.runInContext(clampFnMatch[0], clampCtx);
+    assert.deepEqual({ ...clampCtx.clampJoyCenter(10, 5) }, { cx: 68, cy: 88 });
+    assert.deepEqual({ ...clampCtx.clampJoyCenter(500, 600) }, { cx: 402, cy: 322 });
+    assert.deepEqual({ ...clampCtx.clampJoyCenter(180, 220) }, { cx: 180, cy: 220 });
   });
 });

@@ -60,7 +60,7 @@ const Input = {
   },
   reset() {
     this.pads = [newPad(), newPad()];
-    Touch.joy.id = null; Touch.fireIds.clear(); Touch.skillIds.clear();
+    Touch.joy.id = null; Touch.joy.x = Touch.joy.y = 0; Touch.fireIds.clear(); Touch.skillIds.clear();
     updateTouchUI();
   },
 };
@@ -72,6 +72,13 @@ const Touch = {
 };
 const JOY_R = 60;
 function playing() { return screen === 'play' && G && !paused; }
+function clampJoyCenter(cx, cy) {
+  const minX = JOY_R + 8;
+  const maxX = Math.max(minX, innerWidth / 2 - 20);
+  const minY = JOY_R + 28;
+  const maxY = Math.max(minY, innerHeight - JOY_R - 8);
+  return { cx: clamp(cx, minX, maxX), cy: clamp(cy, minY, maxY) };
+}
 document.addEventListener('pointerdown', e => {
   if (e.pointerType === 'mouse') return;
   if (!Touch.on) { Touch.on = true; layout(); }
@@ -80,7 +87,10 @@ document.addEventListener('pointerdown', e => {
   e.preventDefault();
   if (tgt && tgt.closest('#skillBtn')) Touch.skillIds.add(e.pointerId);
   else if (e.clientX < innerWidth / 2) {
-    if (Touch.joy.id === null) Object.assign(Touch.joy, { id: e.pointerId, cx: e.clientX, cy: e.clientY, x: 0, y: 0 });
+    if (Touch.joy.id === null) {
+      const pos = clampJoyCenter(e.clientX, e.clientY);
+      Object.assign(Touch.joy, { id: e.pointerId, cx: pos.cx, cy: pos.cy, x: 0, y: 0 });
+    }
   } else Touch.fireIds.add(e.pointerId);
   updateTouchUI();
 }, { passive: false });
@@ -90,8 +100,14 @@ document.addEventListener('pointermove', e => {
   e.preventDefault();
   let dx = e.clientX - j.cx, dy = e.clientY - j.cy;
   const len = Math.hypot(dx, dy);
-  if (len > JOY_R) { j.cx += (dx / len) * (len - JOY_R); j.cy += (dy / len) * (len - JOY_R); dx = e.clientX - j.cx; dy = e.clientY - j.cy; }
-  j.x = Math.hypot(dx, dy) < 10 ? 0 : dx / JOY_R; j.y = Math.hypot(dx, dy) < 10 ? 0 : dy / JOY_R;
+  if (len > JOY_R) {
+    const pos = clampJoyCenter(j.cx + (dx / len) * (len - JOY_R), j.cy + (dy / len) * (len - JOY_R));
+    j.cx = pos.cx; j.cy = pos.cy;
+    dx = e.clientX - j.cx; dy = e.clientY - j.cy;
+  }
+  const dist = Math.hypot(dx, dy);
+  if (dist > JOY_R) { dx = (dx / dist) * JOY_R; dy = (dy / dist) * JOY_R; }
+  j.x = dist < 10 ? 0 : dx / JOY_R; j.y = dist < 10 ? 0 : dy / JOY_R;
   updateTouchUI();
 }, { passive: false });
 function endPointer(e) {
@@ -101,9 +117,17 @@ function endPointer(e) {
 }
 document.addEventListener('pointerup', endPointer);
 document.addEventListener('pointercancel', endPointer);
-document.addEventListener('touchmove', e => { if (screen === 'play' || e.target === edCanvasEl()) e.preventDefault(); }, { passive: false });
+// 游玩时阻止浏览器接管触控手势（避免下拉退出全屏或触发刷新）
+function preventPlayTouch(e) {
+  const tgt = e.target instanceof Element ? e.target : null;
+  if (tgt && tgt.closest('button')) return;
+  if ((screen === 'play' && !paused) || tgt === edCanvasEl()) e.preventDefault();
+}
+document.addEventListener('touchstart', preventPlayTouch, { passive: false });
+document.addEventListener('touchmove', preventPlayTouch, { passive: false });
 function edCanvasEl() { return document.getElementById('edCanvas'); }
-document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
+document.addEventListener('gesturechange', e => e.preventDefault(), { passive: false });
 function updateTouchUI() {
   const ui = $('#touchUI');
   if (!ui) return;
@@ -154,6 +178,7 @@ function coinsHtml() { return '🪙 ' + save.coins; }
 const UI = {
   show(id) {
     screen = id;
+    document.body.classList.toggle('in-play', id === 'play');
     document.querySelectorAll('.screen').forEach(el => el.classList.toggle('on', el.id === 'scr-' + id));
     const inGame = id === 'play' || OVERLAYS.includes(id);
     cv.style.display = inGame ? 'block' : 'none';
@@ -792,4 +817,4 @@ UI.show('title');
 requestAnimationFrame(frame);
 
 // 方便调试
-window.__tk = { get G() { return G; }, startLevel, begin, LEVELS, save, Editor, Meta, checkLevels };
+window.__tk = { get G() { return G; }, Touch, startLevel, begin, LEVELS, save, Editor, Meta, checkLevels };
