@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>彩虹接星星 - 动态追踪与双色反应大挑战</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+    <h1 class="game-title">彩虹接星星 🌈⭐</h1>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge">⭐ 0 / 36</span>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 3 大篇章直选 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章导航"></nav>
+    <!-- 当前篇章 4 关直选 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
+
+    <section class="workspace">
+      <!-- 左侧 60fps 天空舞台 -->
+      <div class="stage-card">
+        <div class="question-bar">
+          <div id="mission-text" class="question-text">拖动或按左右键移动云朵篮子，接住金星星达到 100 分，躲开雷雨小乌云！</div>
+          <div class="question-meta">
+            <button id="speak-btn" class="pill-btn" type="button" aria-label="语音读题">🔊 读题</button>
+            <span id="level-tag" class="level-tag">第 1 / 12 关</span>
+          </div>
+        </div>
+
+        <!-- 实时 HUD 状态栏 -->
+        <div class="hud-strip" aria-label="实时游戏状态">
+          <div class="hud-tile hud-score-tile">
+            <div class="hud-label">目标分</div>
+            <div id="hud-score" class="hud-value">0 / 100</div>
+            <div class="score-bar-track" aria-hidden="true">
+              <div id="score-progress-fill" class="score-bar-fill"></div>
+            </div>
+          </div>
+          <div class="hud-tile" id="hud-time-tile">
+            <div class="hud-label">倒计时</div>
+            <div id="hud-time" class="hud-value">30.0s</div>
+          </div>
+          <div class="hud-tile">
+            <div class="hud-label">生命爱心</div>
+            <div id="hud-hearts" class="hud-value hearts-val">❤️❤️❤️❤️</div>
+          </div>
+          <div class="hud-tile">
+            <div class="hud-label">连击</div>
+            <div id="hud-combo" class="hud-value combo-val">🔥 x0</div>
+          </div>
+        </div>
+
+        <!-- Canvas 游戏舞台（禁止下拉刷新与滚动干扰） -->
+        <div class="canvas-frame">
+          <canvas id="stage-canvas" width="600" height="420" aria-label="彩虹接星星游戏天空舞台"></canvas>
+          <div id="stage-overlay" class="stage-overlay">
+            <div class="overlay-card">
+              <div id="overlay-badge" class="overlay-badge">🌤️ 篇章一 · 第 1 关</div>
+              <h2 id="overlay-title" class="overlay-title">晴空初遇</h2>
+              <div id="overlay-stars" class="overlay-stars" aria-hidden="true"></div>
+              <p id="overlay-desc" class="overlay-desc">左右滑动云朵篮子接星星，留意顶部预警闪避雷雨云！</p>
+              <div id="overlay-stats" class="overlay-stats"></div>
+              <div class="overlay-actions">
+                <button id="overlay-primary-btn" class="primary-btn" type="button">🚀 开始挑战</button>
+                <button id="overlay-secondary-btn" class="secondary-btn" type="button" style="display: none;">🔄 重玩本关</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右侧 / 移动端下方 操控与双色切换面板 -->
+      <aside class="control-card">
+        <button id="color-switch-btn" class="color-switch-btn mode-any" type="button" aria-label="切换云朵篮子颜色">
+          <span id="color-switch-icon" class="switch-icon">🌈</span>
+          <span class="switch-copy">
+            <span id="color-switch-title" class="switch-title">全能彩虹篮子</span>
+            <span id="color-switch-sub" class="switch-sub">第 3 章解锁金/蓝极速换色</span>
+          </span>
+          <kbd class="key-cap">空格</kbd>
+        </button>
+
+        <div id="buff-row" class="buff-row" aria-live="polite">
+          <div id="buff-shield" class="buff-pill inactive">
+            <span class="buff-label">🛡️ 护盾 <strong id="buff-shield-time">未开启</strong></span>
+            <div class="buff-track"><div id="buff-shield-fill" class="buff-fill shield"></div></div>
+          </div>
+          <div id="buff-magnet" class="buff-pill inactive">
+            <span class="buff-label">🧲 磁铁 <strong id="buff-magnet-time">未开启</strong></span>
+            <div class="buff-track"><div id="buff-magnet-fill" class="buff-fill magnet"></div></div>
+          </div>
+        </div>
+
+        <div class="action-row">
+          <button id="pause-btn" class="action-btn" type="button">▶ 开始 (Enter)</button>
+          <button id="restart-btn" class="action-btn subtle" type="button">🔄 重玩</button>
+        </div>
+
+        <div id="feedback-box" class="feedback-box" aria-live="polite">
+          手指直接在天空画面上左右滑动，云朵篮子就会顺滑跟手哦！
+        </div>
+
+        <div class="legend-card">
+          <div class="legend-title">✨ 落物图鉴与操作</div>
+          <div class="legend-grid">
+            <div class="legend-item"><span class="dot gold">★</span> 金星星 <strong>+10</strong></div>
+            <div class="legend-item"><span class="dot rainbow">🌠</span> 彩虹流星 <strong>+25</strong></div>
+            <div class="legend-item"><span class="dot storm">⚡</span> 雷雨乌云 <strong>闪避</strong></div>
+            <div class="legend-item"><span class="dot cyan">✶</span> 双色分拣 <strong>同色接</strong></div>
+            <div class="legend-item"><span class="dot shield">🛡️</span> 彩虹护盾 <strong>挡乌云</strong></div>
+            <div class="legend-item"><span class="dot magnet">🧲</span> 吸星磁铁 <strong>自动吸</strong></div>
+          </div>
+          <p class="keys-hint">操作：拖动画布 / ←→ 或 A D 移动 · 空格/Shift 切色 · P 暂停 · Enter 开始/下一关</p>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

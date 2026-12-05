@@ -199,7 +199,7 @@ export function calculateStars(wrongAttempts, hintsUsed) {
   return 1;
 }
 
-export function sanitizeProgress(raw, maxLevels = 24) {
+export function sanitizeProgress(raw, maxLevels = 100) {
   if (!raw || typeof raw !== 'object') return {};
   const clean = {};
   for (const [k, v] of Object.entries(raw)) {

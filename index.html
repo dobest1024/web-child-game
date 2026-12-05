@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#f8f8f2" />
     <meta
       name="description"
-      content="小小游乐岛，给好奇小朋友的浏览器游戏乐园。解谜、探险、下棋，点开就能玩。"
+      content="小小游乐岛，给好奇小朋友的浏览器游戏乐园。反应、数学、逻辑、科学、语英、音乐魔方与棋盘对战，点开就能玩。"
     />
     <title>小小游乐岛 · 让好奇心自由生长</title>
     <link rel="icon" href="/portal/favicon.svg" type="image/svg+xml" />
@@ -22,6 +22,7 @@
       >
       <nav aria-label="主导航">
         <a class="nav-active" href="#games">发现游戏</a
+        ><a href="#featured-shelf">精选推荐</a
         ><a href="#about">关于小岛</a>
       </nav>
       <span class="header-note"><span></span>好奇心，已就位</span>
@@ -37,11 +38,11 @@
             >。
           </h1>
           <p class="hero-description">
-            在魔方里找规律，在星球间探险。<br />选一个喜欢的游戏，让今天多一点新发现。
+            7 大成长主题分区，从眼疾手快到科学探索，点开就能玩。
           </p>
           <div class="hero-actions">
             <a class="primary-button" href="#games">开始探索 <span>↗</span></a
-            ><button class="random-button" id="random-game">
+            ><button type="button" class="random-button" id="random-game">
               <span aria-hidden="true">⚄</span> 随便玩一个
             </button>
           </div>
@@ -49,7 +50,9 @@
             <span class="mini-faces" aria-hidden="true"
               ><i>☺</i><i>☺</i><i>☺</i></span
             >
-            <p><strong><span id="total-count">56</span> 个小世界，等你发现</strong><br />不用下载，点开就玩</p>
+            <p>
+              <strong><span id="total-count">65</span> 个小世界，7 大主题分区</strong> · 不用下载，点开就玩
+            </p>
           </div>
         </div>
         <div class="hero-art" aria-hidden="true">
@@ -74,72 +77,99 @@
       <section class="collection" id="games" aria-labelledby="games-title">
         <div class="section-heading">
           <div>
-            <p class="eyebrow">小岛探索地图 · 找到你的下一站</p>
+            <p class="eyebrow">小岛探索地图 · 7 大主题分区</p>
             <h2 id="games-title">
-              今天，想玩点什么？<span class="count-badge">56</span>
+              今天，想玩点什么？<span class="count-badge">65</span>
             </h2>
-          </div>
-          <label class="search"
-            ><svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="10.5" cy="10.5" r="6.5" />
-              <path d="m16 16 5 5" /></svg
-            ><input
-              id="search"
-              type="search"
-              placeholder="找找你喜欢的游戏"
-              aria-label="搜索游戏"
-              autocomplete="off"
-          /></label>
-        </div>
-        <div class="recent" id="recent" hidden></div>
-        <div class="filter-row">
-          <div class="filters" role="group" aria-label="游戏分类">
-            <button
-              class="filter active"
-              data-category="全部游戏"
-              aria-pressed="true"
-            >
-              全部游戏 <span>56</span></button
-            ><button
-              class="filter"
-              data-category="益智解谜"
-              aria-pressed="false"
-            >
-              ✳ 益智解谜</button
-            ><button
-              class="filter"
-              data-category="探索学习"
-              aria-pressed="false"
-            >
-              ✧ 探索学习</button
-            ><button
-              class="filter"
-              data-category="动作冒险"
-              aria-pressed="false"
-            >
-              ϟ 动作冒险</button
-            ><button
-              class="filter"
-              data-category="棋盘对战"
-              aria-pressed="false"
-            >
-              ▦ 棋盘对战
-            </button>
           </div>
           <span class="collection-note">每次玩一点，每天进步一点</span>
         </div>
+        <div class="recent" id="recent" hidden></div>
+        <div class="catalog-sentinel" id="catalog-sentinel" aria-hidden="true"></div>
+        <div class="catalog-bar" id="catalog-bar">
+          <div class="catalog-bar-top">
+            <div class="search">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="10.5" cy="10.5" r="6.5" />
+                <path d="m16 16 5 5" />
+              </svg>
+              <input
+                id="search"
+                type="search"
+                placeholder="搜索游戏名、学科或玩法"
+                aria-label="搜索游戏"
+                autocomplete="off"
+              />
+              <button
+                type="button"
+                id="clear-search"
+                class="search-clear"
+                aria-label="清空搜索"
+                hidden
+              >
+                ×
+              </button>
+            </div>
+            <div class="view-switch" role="group" aria-label="视图切换">
+              <span class="view-label" aria-hidden="true">视图</span>
+              <button
+                type="button"
+                class="view-btn active"
+                data-view="card"
+                aria-pressed="true"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <rect x="1.5" y="1.5" width="5.2" height="5.2" rx="1.2" />
+                  <rect x="9.3" y="1.5" width="5.2" height="5.2" rx="1.2" />
+                  <rect x="1.5" y="9.3" width="5.2" height="5.2" rx="1.2" />
+                  <rect x="9.3" y="9.3" width="5.2" height="5.2" rx="1.2" />
+                </svg>
+                <span>卡片</span>
+              </button>
+              <button
+                type="button"
+                class="view-btn"
+                data-view="compact"
+                aria-pressed="false"
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <rect x="1.5" y="2" width="13" height="2.8" rx="1" />
+                  <rect x="1.5" y="6.6" width="13" height="2.8" rx="1" />
+                  <rect x="1.5" y="11.2" width="13" height="2.8" rx="1" />
+                </svg>
+                <span>紧凑目录</span>
+              </button>
+            </div>
+          </div>
+          <div class="catalog-tabs-wrap">
+            <div
+              class="filters"
+              id="category-tabs"
+              role="group"
+              aria-label="游戏分类"
+            ></div>
+          </div>
+        </div>
+        <section
+          class="featured-shelf"
+          id="featured-shelf"
+          aria-labelledby="featured-title"
+          hidden
+        ></section>
         <p
           class="sr-only"
           id="result-count"
           role="status"
           aria-live="polite"
         ></p>
-        <div class="game-grid" id="game-grid"></div>
+        <div class="game-grid" id="game-grid" data-view="card"></div>
         <div class="empty" id="empty" hidden>
           <span aria-hidden="true">⌕</span>
           <h3>还没找到这个小游戏</h3>
-          <p>试试“魔方”“坦克”或“拼音”，也可以看看全部游戏。</p>
-          <button id="reset-search" class="primary-button">查看全部游戏</button>
+          <p>试试“坦克”“口算”“魔方”或“拼音”，也可以看看全部游戏。</p>
+          <button type="button" id="reset-search" class="primary-button">
+            查看全部游戏
+          </button>
         </div>
         <noscript><p>请开启 JavaScript，以查看和运行游戏。</p></noscript>
       </section>

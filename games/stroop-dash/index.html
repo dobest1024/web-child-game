@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>色彩闪电脑 - Stroop 抗干扰反应训练</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+    <h1 class="game-title">色彩闪电脑 <span aria-hidden="true">⚡🎨</span></h1>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge" aria-live="polite">⭐ 0 / 36</span>
+      <button id="mute-btn" type="button" class="pill-btn" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 3 大篇章切换（全部直选解锁） -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章导航"></nav>
+
+    <!-- 当前篇章 4 关直选 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
+
+    <section class="workspace" aria-label="色彩闪电脑对战区">
+      <!-- 左侧主舞台卡片 -->
+      <div class="stage-card" id="stage-card">
+        <div class="stage-head">
+          <div class="stage-title-group">
+            <span id="level-tag" class="level-tag">第 1 / 12 关</span>
+            <h2 id="level-name" class="level-name">三色初探</h2>
+          </div>
+          <div class="stage-actions">
+            <span id="trial-counter" class="trial-counter">共 8 题</span>
+            <button id="speak-btn" type="button" class="pill-btn" aria-label="语音读题">🔊 读题</button>
+            <button id="restart-btn" type="button" class="pill-btn" aria-label="重新开始本关" hidden>🔄 重来</button>
+          </div>
+        </div>
+
+        <!-- 顶部规则信号灯（双规则切换关实时高亮变色） -->
+        <div id="rule-banner" class="rule-banner" data-rule="ink" role="status" aria-live="polite">
+          <span id="rule-icon" class="rule-icon" aria-hidden="true">🎨</span>
+          <div class="rule-copy">
+            <span id="rule-title" class="rule-title">选墨水颜色！</span>
+            <span id="rule-sub" class="rule-sub">只看文字涂了什么颜色，忽略字面意思</span>
+          </div>
+          <span id="switch-chip" class="switch-chip" hidden>🔄 规则切换</span>
+        </div>
+
+        <!-- 每题倒计时光条 -->
+        <div class="timer-row" aria-label="本题剩余时间">
+          <div class="timer-track">
+            <div id="timer-fill" class="timer-fill"></div>
+          </div>
+          <span id="timer-text" class="timer-text">3.6s</span>
+        </div>
+
+        <!-- 核心高对比度视觉刺激舞台 -->
+        <div class="stimulus-well" id="stimulus-well">
+          <!-- 视图 1：开局规则速览 + 一键开玩 -->
+          <div id="view-ready" class="ready-view">
+            <div id="demo-box" class="demo-box" aria-label="本关规则示例"></div>
+            <div id="level-specs" class="level-specs"></div>
+            <button id="start-btn" type="button" class="start-btn">
+              <span>⚡ 开始挑战</span>
+              <kbd class="btn-kbd">空格 / 回车</kbd>
+            </button>
+          </div>
+
+          <!-- 视图 2：答题中超大高对比色字 -->
+          <div id="view-play" class="play-view" hidden>
+            <div id="stimulus-word" class="stimulus-word" aria-live="assertive">红</div>
+            <div id="pop-feedback" class="pop-feedback" aria-live="polite"></div>
+          </div>
+
+          <!-- 视图 3：回合结束认知速度报告 -->
+          <div id="view-report" class="report-view" hidden>
+            <div class="report-head">
+              <div id="report-stars" class="report-stars" aria-label="获得星级">⭐⭐⭐</div>
+              <h3 id="report-title" class="report-title">🎉 闯关成功！</h3>
+              <span id="report-grade" class="report-grade">⚡ 闪电抗干扰大师</span>
+            </div>
+
+            <div class="report-grid">
+              <div class="metric-tile">
+                <span class="metric-label">平均反应</span>
+                <strong id="rep-avg-ms" class="metric-value">-- ms</strong>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-label">最快反应</span>
+                <strong id="rep-best-ms" class="metric-value">-- ms</strong>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-label">抗干扰正确率</span>
+                <strong id="rep-incong" class="metric-value">--%</strong>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-label">最佳连击</span>
+                <strong id="rep-streak" class="metric-value">0 连击</strong>
+              </div>
+            </div>
+
+            <p id="report-note" class="report-note"></p>
+
+            <div class="report-actions">
+              <button id="report-retry-btn" type="button" class="action-btn secondary">🔄 再冲更快</button>
+              <button id="report-next-btn" type="button" class="action-btn primary">下一关 ➔</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 底部大触控物理按键作答区 -->
+        <div id="answer-pad" class="answer-pad" role="group" aria-label="颜色作答按钮"></div>
+      </div>
+
+      <!-- 右侧（移动端折叠为顶部紧凑条）实时遥测与规则提示栏 -->
+      <aside class="hud-panel" aria-label="实时战绩面板">
+        <div class="hud-grid">
+          <div class="hud-item">
+            <span class="hud-label">生命</span>
+            <span id="hud-lives" class="hud-value hearts" aria-label="剩余生命">❤️❤️❤️</span>
+          </div>
+          <div class="hud-item">
+            <span class="hud-label">得分</span>
+            <span id="hud-score" class="hud-value num">0</span>
+          </div>
+          <div class="hud-item streak-item" id="streak-box">
+            <span class="hud-label">连击</span>
+            <span id="hud-streak" class="hud-value num">🔥 0</span>
+          </div>
+          <div class="hud-item speed-item" id="speed-box">
+            <span class="hud-label">单题反应</span>
+            <span id="hud-ms" class="hud-value num">-- ms</span>
+          </div>
+        </div>
+
+        <div class="dots-section">
+          <div class="dots-head">
+            <span>题目进度</span>
+            <span id="hud-accuracy" class="dots-acc">准备就绪</span>
+          </div>
+          <div id="trial-dots" class="trial-dots" aria-label="题目进度指示"></div>
+        </div>
+
+        <div class="guide-box">
+          <p id="level-tip" class="level-tip">先看文字涂了什么颜色，别读文字本身哦！</p>
+          <div class="shortcut-list">
+            <div class="shortcut-row">
+              <span>选颜色</span>
+              <span><kbd>1</kbd>–<kbd>5</kbd> 或 <kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>F</kbd><kbd>G</kbd></span>
+            </div>
+            <div class="shortcut-row">
+              <span>判一致</span>
+              <span><kbd>1</kbd>/<kbd>2</kbd> 或 <kbd>Y</kbd>/<kbd>N</kbd></span>
+            </div>
+            <div class="shortcut-row">
+              <span>开始 / 下一关</span>
+              <span><kbd>空格</kbd> / <kbd>回车</kbd></span>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

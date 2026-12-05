@@ -81,6 +81,10 @@ class ShapeCounterGame {
     this.elMuteBtn = document.getElementById('mute-btn');
     this.elChapterStrip = document.getElementById('chapter-strip');
     this.elLevelStrip = document.getElementById('level-strip');
+    this.elPrevLevelBtn = document.getElementById('prev-level-btn');
+    this.elNextLevelBtn = document.getElementById('next-level-btn');
+    this.elJumpInput = document.getElementById('jump-input');
+    this.elJumpBtn = document.getElementById('jump-btn');
     this.elQuestion = document.getElementById('question-text');
     this.elSpeakBtn = document.getElementById('speak-btn');
     this.elLevelTag = document.getElementById('level-tag');
@@ -150,7 +154,59 @@ class ShapeCounterGame {
       this.startReplayAnimation();
     });
 
+    if (this.elPrevLevelBtn) {
+      this.elPrevLevelBtn.addEventListener('click', () => {
+        if (this.levelIdx <= 0) return;
+        sound.playClick();
+        this.loadLevel(this.levelIdx - 1, true);
+      });
+    }
+
+    if (this.elNextLevelBtn) {
+      this.elNextLevelBtn.addEventListener('click', () => {
+        if (this.levelIdx >= LEVELS.length - 1) return;
+        sound.playClick();
+        this.loadLevel(this.levelIdx + 1, true);
+      });
+    }
+
+    const performJump = () => {
+      if (!this.elJumpInput) return;
+      const n = parseInt(this.elJumpInput.value, 10);
+      if (!Number.isInteger(n) || n < 1 || n > LEVELS.length) {
+        sound.playWrong();
+        this.elFeedback.className = 'feedback-box warn';
+        this.elFeedback.textContent = `请输入 1 到 ${LEVELS.length} 之间的题号哦！`;
+        return;
+      }
+      sound.playClick();
+      this.elJumpInput.value = '';
+      this.elJumpInput.blur();
+      this.loadLevel(n - 1, true);
+    };
+
+    if (this.elJumpBtn) {
+      this.elJumpBtn.addEventListener('click', performJump);
+    }
+
+    if (this.elJumpInput) {
+      this.elJumpInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          performJump();
+        }
+      });
+    }
+
     window.addEventListener('keydown', (e) => {
+      if (
+        e.target &&
+        (e.target.tagName === 'INPUT' ||
+          e.target.tagName === 'SELECT' ||
+          e.target.tagName === 'TEXTAREA')
+      ) {
+        return;
+      }
       if (e.key >= '0' && e.key <= '9') {
         this.handleKey(e.key);
       } else if (e.key === 'Backspace') {
@@ -245,7 +301,8 @@ class ShapeCounterGame {
       const btn = document.createElement('button');
       btn.className = `chap-btn${ch.id === activeChapter ? ' active' : ''}`;
       btn.style.setProperty('--cc', ch.color);
-      btn.textContent = `${ch.icon} ${ch.name} (${ch.range[0]}–${ch.range[1]})`;
+      btn.textContent = `${ch.icon} ${ch.shortName || ch.name} ${ch.range[0]}–${ch.range[1]}`;
+      btn.title = `${ch.name}（第 ${ch.range[0]}–${ch.range[1]} 题）`;
       btn.addEventListener('click', () => {
         sound.playClick();
         this.loadLevel(ch.range[0] - 1, true);
@@ -253,17 +310,32 @@ class ShapeCounterGame {
       this.elChapterStrip.appendChild(btn);
     }
 
+    if (this.elPrevLevelBtn) {
+      this.elPrevLevelBtn.disabled = this.levelIdx <= 0;
+    }
+    if (this.elNextLevelBtn) {
+      this.elNextLevelBtn.disabled = this.levelIdx >= LEVELS.length - 1;
+    }
+    if (this.elJumpInput) {
+      this.elJumpInput.max = String(LEVELS.length);
+      this.elJumpInput.placeholder = String(this.level.id);
+    }
+
     this.elLevelStrip.innerHTML = '';
     const chapterLevels = LEVELS.filter((l) => l.chapter === activeChapter);
     for (const lv of chapterLevels) {
       const st = this.progress[lv.id] || 0;
       const btn = document.createElement('button');
-      btn.className = `lv-pill${lv.id === this.level.id ? ' active' : ''}`;
+      const classes = ['lv-pill'];
+      if (st > 0) classes.push('solved');
+      if (lv.id === this.level.id) classes.push('active');
+      btn.className = classes.join(' ');
       btn.innerHTML = `
-        <span class="lv-num">第 ${lv.id} 关</span>
+        <span class="lv-num">${lv.id}</span>
         <span class="lv-stars">${'★'.repeat(st)}${'☆'.repeat(3 - st)}</span>
       `;
-      btn.title = lv.title;
+      btn.title = `第 ${lv.id} 题 · ${lv.title}`;
+      btn.setAttribute('aria-label', `第 ${lv.id} 题 ${lv.title}`);
       btn.addEventListener('click', () => {
         sound.playClick();
         this.loadLevel(lv.id - 1, true);
@@ -343,7 +415,7 @@ class ShapeCounterGame {
     sound.playCountStep(0);
     this.elReplayCounter.textContent = `🔎 逐个核对：1 / ${total}`;
 
-    const stepMs = total > 10 ? 340 : 480;
+    const stepMs = total > 35 ? 140 : total > 20 ? 180 : total > 10 ? 280 : 440;
     this.replayTimer = setInterval(() => {
       this.replayIndex++;
       if (this.replayIndex >= total) {
@@ -399,17 +471,19 @@ class ShapeCounterGame {
     }
   }
 
-  drawBadge(ctx, x, y, num, active = false) {
+  drawBadge(ctx, x, y, num, active = false, compact = false) {
     ctx.save();
+    const radius = compact ? (active ? 13 : 9.5) : (active ? 15 : 12);
     ctx.beginPath();
-    ctx.arc(x, y, active ? 15 : 12, 0, Math.PI * 2);
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fillStyle = active ? '#f59e0b' : '#0284c7';
     ctx.fill();
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = compact ? 2 : 2.5;
     ctx.strokeStyle = '#ffffff';
     ctx.stroke();
     ctx.fillStyle = '#ffffff';
-    ctx.font = `900 ${active ? 14 : 12}px sans-serif`;
+    const fontSize = compact ? (active ? 12 : 10) : (active ? 14 : 12);
+    ctx.font = `900 ${fontSize}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(String(num), x, y + 1);
@@ -483,8 +557,21 @@ class ShapeCounterGame {
 
   renderGridComposite(ctx) {
     const { rows, cols, mask } = this.level;
-    const cellW = this.level.cellW || Math.min(92, Math.floor(260 / Math.max(rows, cols)));
-    const cellH = this.level.cellH || cellW;
+    const maxW = W - 60;
+    const maxH = H - 50;
+    let cellW;
+    let cellH;
+    if (this.level.cellW || this.level.cellH) {
+      cellW = this.level.cellW || 92;
+      cellH = this.level.cellH || cellW;
+      const scale = Math.min(1, maxW / (cols * cellW), maxH / (rows * cellH));
+      cellW = Math.floor(cellW * scale);
+      cellH = Math.floor(cellH * scale);
+    } else {
+      const side = Math.min(92, Math.floor(maxW / cols), Math.floor(maxH / rows));
+      cellW = side;
+      cellH = side;
+    }
     const gridW = cols * cellW;
     const gridH = rows * cellH;
     const ox = (W - gridW) / 2;
@@ -584,32 +671,48 @@ class ShapeCounterGame {
     const heights = this.level.heights;
     const rows = heights.length;
     const cols = heights[0].length;
-    const tw = 46; // 半菱形宽
-    const th = 24; // 半菱形高
-    const ch = 42; // 立方体竖直高度
+    let tw = 46; // 半菱形宽
+    let th = 24; // 半菱形高
+    let ch = 42; // 立方体竖直高度
 
-    // 自动居中投影原点
+    const measureBounds = (twVal, thVal, chVal) => {
+      const ix = (r, c) => (c - r) * twVal;
+      const iy = (r, c, z) => (c + r) * thVal - z * chVal;
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const h = heights[r][c] || 0;
+          const x = ix(r, c);
+          const yBot = iy(r, c, 0) + thVal + chVal;
+          const yTop = h > 0 ? iy(r, c, h - 1) - thVal : iy(r, c, 0) + chVal - thVal;
+          minX = Math.min(minX, x - twVal);
+          maxX = Math.max(maxX, x + twVal);
+          minY = Math.min(minY, yTop);
+          maxY = Math.max(maxY, yBot);
+        }
+      }
+      return { minX, maxX, minY, maxY, width: maxX - minX, height: maxY - minY };
+    };
+
+    let bounds = measureBounds(tw, th, ch);
+    const maxW = W - 44;
+    const maxH = H - 44;
+    const scale = Math.min(1, maxW / bounds.width, maxH / bounds.height);
+    if (scale < 1) {
+      tw *= scale;
+      th *= scale;
+      ch *= scale;
+      bounds = measureBounds(tw, th, ch);
+    }
+
+    // 自动居中投影原点，确保任意 3×4 / 4×4 四层堆叠都有清晰安全边距
     const isoX = (r, c) => (c - r) * tw;
     const isoY = (r, c, z) => (c + r) * th - z * ch;
-
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        const h = heights[r][c] || 0;
-        const x = isoX(r, c);
-        const yBot = isoY(r, c, 0) + th + ch;
-        const yTop = isoY(r, c, Math.max(0, h - 1)) - th;
-        minX = Math.min(minX, x - tw);
-        maxX = Math.max(maxX, x + tw);
-        minY = Math.min(minY, yTop);
-        maxY = Math.max(maxY, yBot);
-      }
-    }
-    const ox = W / 2 - (minX + maxX) / 2;
-    const oy = H / 2 - (minY + maxY) / 2 + 12;
+    const ox = W / 2 - (bounds.minX + bounds.maxX) / 2;
+    const oy = H / 2 - (bounds.minY + bounds.maxY) / 2;
 
     // 绘制淡色地板网格投影
     ctx.save();
@@ -657,25 +760,28 @@ class ShapeCounterGame {
 
     // 标注隐藏方块或复盘序号
     if (this.xray && !replaying) {
+      const labelFontSize = Math.max(10, Math.round(13 * scale));
+      const hiddenLabel = cubes.filter((cb) => cb.hidden).length > 6 ? '藏' : '藏在下面!';
       for (const cb of cubes) {
         if (!cb.hidden) continue;
         const x = ox + isoX(cb.r, cb.c);
         const y = oy + isoY(cb.r, cb.c, cb.z);
         ctx.save();
         ctx.fillStyle = '#9a3412';
-        ctx.font = '900 13px sans-serif';
+        ctx.font = `900 ${labelFontSize}px sans-serif`;
         ctx.textAlign = 'center';
-        ctx.fillText('藏在下面!', x, y + 6);
+        ctx.fillText(hiddenLabel, x, y + 4);
         ctx.restore();
       }
     }
 
     if (replaying) {
+      const compact = scale < 0.9 || orderedForReplay.length > 18;
       for (let i = 0; i <= this.replayIndex && i < orderedForReplay.length; i++) {
         const cb = orderedForReplay[i];
         const x = ox + isoX(cb.r, cb.c);
         const y = oy + isoY(cb.r, cb.c, cb.z);
-        this.drawBadge(ctx, x, y + 2, i + 1, i === this.replayIndex);
+        this.drawBadge(ctx, x, y + 2, i + 1, i === this.replayIndex, compact);
       }
     }
   }

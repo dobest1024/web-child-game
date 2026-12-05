@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>森林地鼠大作战 - 闪电反应与专注控制</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-theme="meadow">
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+    <h1 class="game-title">森林地鼠大作战 <span class="title-emoji" aria-hidden="true">🐹⚡</span></h1>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge" aria-label="已获总星数">⭐ 0 / 36</span>
+      <button id="speak-btn" type="button" class="pill-btn speak-btn" aria-label="语音读题">🔊 读题</button>
+      <button id="mute-btn" type="button" class="pill-btn" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 3 大篇章 + 自由冲刺模式直选 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章与模式导航"></nav>
+    <!-- 当前篇章 4 关直选（全部已解锁） -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
+
+    <!-- 关卡任务栏 + 实时 HUD -->
+    <section class="hud-card" aria-label="实时战况面板">
+      <div class="mission-row">
+        <div class="mission-left">
+          <span id="level-tag" class="level-tag">第 1 关 · 晨露初探</span>
+          <p id="mission-text" class="mission-text">调皮地鼠冒头就快快敲击，拿到 70 分过关！</p>
+        </div>
+        <div class="mission-actions">
+          <button id="restart-btn" type="button" class="pill-btn restart-btn" style="display: none;">🔄 重来</button>
+        </div>
+      </div>
+
+      <div class="hud-grid">
+        <div class="hud-stat hud-score">
+          <span class="hud-label">🎯 分数 / 目标</span>
+          <div class="hud-value"><strong id="hud-score">0</strong> <span class="hud-sub">/ <span id="hud-target">70</span></span></div>
+          <div class="mini-bar"><div id="score-bar-fill" class="mini-bar-fill score-fill"></div></div>
+        </div>
+
+        <div class="hud-stat hud-time">
+          <span class="hud-label">⏱️ 剩余时间</span>
+          <div class="hud-value"><strong id="hud-time">25.0</strong><span class="hud-unit">秒</span></div>
+          <div class="mini-bar"><div id="time-bar-fill" class="mini-bar-fill time-fill"></div></div>
+        </div>
+
+        <div class="hud-stat hud-combo">
+          <span class="hud-label">🔥 连击</span>
+          <div class="hud-value">
+            <strong id="hud-combo">0</strong>
+            <span id="hud-mult" class="mult-badge">1×</span>
+          </div>
+        </div>
+
+        <div class="hud-stat hud-rt">
+          <span class="hud-label">⚡ 平均反应</span>
+          <div class="hud-value"><strong id="hud-rt">--</strong><span class="hud-unit">ms</span></div>
+        </div>
+
+        <div class="hud-stat hud-shields">
+          <span class="hud-label">🛡️ 专注护盾</span>
+          <div id="hud-shields" class="shields-row" aria-label="剩余专注护盾"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 主草地地鼠舞台 -->
+    <section class="meadow-stage" id="meadow-stage" aria-label="森林草地游戏区">
+      <div class="meadow-sky-deco" aria-hidden="true">
+        <span class="deco-cloud c1"></span>
+        <span class="deco-cloud c2"></span>
+        <span class="deco-sun"></span>
+      </div>
+
+      <div id="meadow-board" class="meadow-board cols-3" role="group" aria-label="地鼠洞穴阵"></div>
+
+      <!-- 开局准备弹层 -->
+      <div id="ready-overlay" class="stage-overlay">
+        <div class="overlay-card ready-card">
+          <div id="ready-badge" class="ready-badge">🌻 阳光草地 · 第 1 关</div>
+          <h2 id="ready-title" class="overlay-title">晨露初探</h2>
+          <p id="ready-desc" class="overlay-desc"></p>
+          <div id="ready-critters" class="critter-preview-row"></div>
+          <div id="ready-record" class="record-line"></div>
+          <button id="start-btn" type="button" class="primary-btn">▶ 开始挑战 <span class="key-hint-inline">Space</span></button>
+          <p id="ready-tip" class="overlay-tip"></p>
+        </div>
+      </div>
+
+      <!-- 倒计时提示层 -->
+      <div id="countdown-overlay" class="countdown-overlay" hidden>
+        <div id="countdown-text" class="countdown-bubble">准备!</div>
+      </div>
+
+      <!-- 结算反应报告卡 -->
+      <div id="summary-overlay" class="stage-overlay" hidden>
+        <div class="overlay-card summary-card" role="dialog" aria-modal="false" aria-labelledby="summary-title">
+          <div id="summary-stars" class="summary-stars" aria-label="关卡星级"></div>
+          <h2 id="summary-title" class="overlay-title">闯关成功！</h2>
+          <div id="summary-rank" class="rank-pill">闪电反应王 ⚡</div>
+          <p id="summary-headline" class="summary-headline">平均反应 -- ms · 最快 -- ms · 准确率 0%</p>
+
+          <div class="report-grid">
+            <div class="report-tile">
+              <span class="report-label">本局得分</span>
+              <strong id="rep-score" class="report-val">0</strong>
+            </div>
+            <div class="report-tile">
+              <span class="report-label">平均反应</span>
+              <strong id="rep-avg" class="report-val">-- ms</strong>
+            </div>
+            <div class="report-tile">
+              <span class="report-label">最快一击</span>
+              <strong id="rep-best" class="report-val">-- ms</strong>
+            </div>
+            <div class="report-tile">
+              <span class="report-label">准确率</span>
+              <strong id="rep-acc" class="report-val">0%</strong>
+            </div>
+            <div class="report-tile">
+              <span class="report-label">最高连击</span>
+              <strong id="rep-combo" class="report-val">0</strong>
+            </div>
+            <div class="report-tile">
+              <span class="report-label">误点干扰</span>
+              <strong id="rep-false" class="report-val">0 次</strong>
+            </div>
+          </div>
+
+          <p id="summary-advice" class="summary-advice"></p>
+
+          <div class="summary-actions">
+            <button id="retry-btn" type="button" class="secondary-btn">🔄 再来一次</button>
+            <button id="next-btn" type="button" class="primary-btn">下一关 ➔ <span class="key-hint-inline">Enter</span></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 角色图鉴与键盘提示条 -->
+    <section class="legend-card" aria-label="角色图鉴与操作说明">
+      <div id="legend-list" class="legend-list"></div>
+      <div id="keyboard-help" class="keyboard-help">
+        ⌨️ 键盘快捷：<strong>1–9</strong> 或 <strong>QWE / ASD / ZXC</strong>（4×3 支持 <strong>1–9 / 0 / - / =</strong>），<strong>Space / Enter</strong> 开始或下一关
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

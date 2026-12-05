@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>立体图形侦探 - 平面叠加与立体数一数</title>
+  <title>立体图形侦探 - 100关平面叠加与立体数一数</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -11,15 +11,37 @@
     <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
     <h1 class="game-title">立体图形侦探 🔍🧊</h1>
     <div class="top-stats">
-      <span id="total-stars" class="star-badge">⭐ 0 / 72</span>
+      <span id="total-stars" class="star-badge">⭐ 0 / 300</span>
       <button id="mute-btn" class="pill-btn" aria-label="声音开关">🔊 声音</button>
     </div>
   </header>
 
   <main class="container">
-    <!-- 4 大篇章切换 -->
+    <!-- 5 大篇章切换 -->
     <nav id="chapter-strip" class="chapter-strip" aria-label="篇章导航"></nav>
-    <!-- 当前篇章 6 关直选 -->
+
+    <!-- 快捷跳转与上下题切换 -->
+    <div class="quick-nav-bar" aria-label="快捷选关">
+      <button id="prev-level-btn" class="pill-btn nav-arrow-btn" aria-label="上一题">◀ 上一题</button>
+      <div class="jump-group">
+        <label for="jump-input" class="jump-label">跳到第</label>
+        <input
+          id="jump-input"
+          class="jump-input"
+          type="number"
+          min="1"
+          max="100"
+          inputmode="numeric"
+          placeholder="1-100"
+          aria-label="输入题号 1 到 100"
+        >
+        <span class="jump-label">题</span>
+        <button id="jump-btn" class="pill-btn jump-go-btn">🚀 直达</button>
+      </div>
+      <button id="next-level-btn" class="pill-btn nav-arrow-btn" aria-label="下一题">下一题 ▶</button>
+    </div>
+
+    <!-- 当前篇章 20 关直选 -->
     <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
 
     <section class="workspace">
@@ -29,7 +51,7 @@
           <div id="question-text" class="question-text">数一数，图里一共有几个圆形？</div>
           <div class="question-meta">
             <button id="speak-btn" class="pill-btn" aria-label="语音读题">🔊 读题</button>
-            <span id="level-tag" class="level-tag">第 1 / 24 关</span>
+            <span id="level-tag" class="level-tag">第 1 / 100 关</span>
           </div>
         </div>
 

@@ -45,9 +45,9 @@ test('unified game gateway', async (t) => {
   });
 
   await t.test(
-    'all 61 game entries open, including the built cube game',
+    'all 65 game entries open, including the built cube game',
     async () => {
-      assert.equal(games.length, 61);
+      assert.equal(games.length, 65);
       assert.equal(new Set(games.map((game) => game.id)).size, games.length);
       for (const game of games) {
         const response = await fetch(`${base}${game.path}`);
@@ -97,8 +97,12 @@ test('unified game gateway', async (t) => {
       assert.equal((await fetch(`${base}/${game}/`, { method: 'POST' })).status, 405);
     }
   });
-  await t.test('thirty-five new thinking, learning, and puzzle games expose their entry assets', async () => {
+  await t.test('thirty-nine new reaction, thinking, learning, and puzzle games expose their entry assets', async () => {
     for (const game of [
+      'mole-reflex',
+      'stroop-dash',
+      'schulte-sprint',
+      'sky-catcher',
       'area-builder',
       'states-lab',
       'punctuation-theater',
@@ -161,7 +165,7 @@ test('unified game gateway', async (t) => {
     }
   });
   await t.test('audio credit files are served as plain text', async () => {
-    for (const game of ['word-adventure', 'pinyin-adventure', 'poetry-adventure', 'hanzi-blocks', 'tanke', 'shape-counter', 'area-builder', 'states-lab', 'punctuation-theater', 'world-atlas']) {
+    for (const game of ['word-adventure', 'pinyin-adventure', 'poetry-adventure', 'hanzi-blocks', 'tanke', 'shape-counter', 'area-builder', 'states-lab', 'punctuation-theater', 'world-atlas', 'mole-reflex', 'stroop-dash', 'schulte-sprint', 'sky-catcher']) {
       const response = await fetch(`${base}/${game}/audio/CREDITS.txt`);
       assert.equal(response.status, 200, game);
       assert.match(response.headers.get('content-type'), /^text\/plain/);
@@ -250,6 +254,10 @@ test('unified game gateway', async (t) => {
         '/cipher-breaker',
         '/mineral-scale',
         '/wind-sailor',
+        '/mole-reflex',
+        '/stroop-dash',
+        '/schulte-sprint',
+        '/sky-catcher',
         '/area-builder',
         '/states-lab',
         '/punctuation-theater',

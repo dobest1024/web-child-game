@@ -28,6 +28,8 @@ body {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  overscroll-behavior: none;
+  touch-action: manipulation;
 }
 
 .top-bar {
@@ -88,6 +90,12 @@ body {
   padding: 6px 12px;
   border-radius: 10px;
   cursor: pointer;
+  touch-action: manipulation;
+}
+
+.pill-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .pill-btn:hover {
@@ -121,15 +129,16 @@ body {
 
 .chap-btn {
   border: 2px solid transparent;
-  background: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.88);
   color: #334155;
-  padding: 6px 14px;
+  padding: 6px 13px;
   border-radius: 99px;
   font-size: 13px;
   font-weight: 800;
   cursor: pointer;
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
   transition: transform 0.1s;
+  touch-action: manipulation;
 }
 
 .chap-btn:hover {
@@ -142,26 +151,98 @@ body {
   box-shadow: 0 4px 10px rgba(2, 132, 199, 0.25);
 }
 
-.level-strip {
+/* 快捷跳转与上下题条 */
+.quick-nav-bar {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  justify-content: center;
   flex-wrap: wrap;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1.5px solid #bae6fd;
+  border-radius: 14px;
+  padding: 6px 12px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+}
+
+.nav-arrow-btn {
+  background: #f0f9ff;
+  border-color: #7dd3fc;
+  color: #0369a1;
+  padding: 5px 12px;
+}
+
+.nav-arrow-btn:hover:not(:disabled) {
+  background: #e0f2fe;
+}
+
+.jump-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.jump-label {
+  font-size: 13px;
+  font-weight: 800;
+  color: #475569;
+}
+
+.jump-input {
+  width: 72px;
+  height: 32px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  border: 2px solid #94a3b8;
+  background: #fff;
+  color: #0f172a;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  text-align: center;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.jump-input:focus {
+  outline: none;
+  border-color: #0284c7;
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.16);
+}
+
+.jump-go-btn {
+  background: #0284c7;
+  border-color: #0369a1;
+  color: #fff;
+  padding: 5px 12px;
+}
+
+.jump-go-btn:hover {
+  background: #0369a1;
+}
+
+.level-strip {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .lv-pill {
-  min-width: 92px;
-  padding: 6px 10px;
-  border-radius: 12px;
+  padding: 5px 4px;
+  border-radius: 11px;
   border: 2px solid #e2e8f0;
   background: #fff;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  justify-content: center;
+  gap: 1px;
   font-family: inherit;
   transition: transform 0.1s, border-color 0.15s;
+  touch-action: manipulation;
 }
 
 .lv-pill:hover {
@@ -169,21 +250,29 @@ body {
   border-color: #38bdf8;
 }
 
+.lv-pill.solved {
+  background: #f0fdf4;
+  border-color: #86efac;
+}
+
 .lv-pill.active {
   border-color: #0284c7;
-  background: #f0f9ff;
-  box-shadow: 0 4px 10px rgba(2, 132, 199, 0.15);
+  background: #e0f2fe;
+  box-shadow: 0 3px 8px rgba(2, 132, 199, 0.2);
 }
 
 .lv-pill .lv-num {
   font-size: 13px;
   font-weight: 900;
   color: #0f172a;
+  line-height: 1.2;
 }
 
 .lv-pill .lv-stars {
-  font-size: 11px;
+  font-size: 10px;
+  letter-spacing: 0.5px;
   color: #f59e0b;
+  line-height: 1.1;
 }
 
 /* 主游戏双栏区 */
@@ -339,6 +428,7 @@ body {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
+  touch-action: manipulation;
 }
 
 .key-btn {
@@ -353,6 +443,7 @@ body {
   color: #1e293b;
   cursor: pointer;
   transition: transform 0.08s;
+  touch-action: manipulation;
 }
 
 .key-btn:hover {
@@ -390,6 +481,7 @@ body {
   font-size: 18px;
   font-weight: 900;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .submit-btn:active {
@@ -471,9 +563,20 @@ body {
   .workspace {
     grid-template-columns: 1fr;
   }
+  .level-strip {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .quick-nav-bar {
+    justify-content: center;
+    padding: 6px 8px;
+  }
+  .chap-btn {
+    padding: 5px 10px;
+    font-size: 12px;
+  }
   .lv-pill {
-    min-width: 72px;
-    padding: 5px 6px;
+    padding: 5px 2px;
   }
 }
 
