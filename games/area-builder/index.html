@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>面积周长小建筑师 - 网格围栏与几何奥数实验室</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+    <h1 class="game-title">面积周长小建筑师 🏡📐</h1>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge">⭐ 0 / 48</span>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 4 大篇章切换 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章导航"></nav>
+    <!-- 当前篇章 4 关直选 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
+
+    <section class="workspace">
+      <!-- 左侧建筑蓝图网格舞台 -->
+      <div class="stage-card">
+        <div class="question-bar">
+          <div class="question-main">
+            <span id="mascot-badge" class="mascot-badge" aria-hidden="true">🐰</span>
+            <div id="question-text" class="question-text">小兔想要一块面积是 4 的草坪！</div>
+          </div>
+          <div class="question-meta">
+            <button id="speak-btn" class="pill-btn" type="button" aria-label="语音读题">🔊 读题</button>
+            <span id="level-tag" class="level-tag">第 1 / 16 关</span>
+          </div>
+        </div>
+
+        <div class="canvas-frame">
+          <canvas
+            id="grid-canvas"
+            width="600"
+            height="420"
+            tabindex="0"
+            role="application"
+            aria-label="面积与周长建筑网格：点击或拖拽铺草坪，方向键移动光标，空格或回车切换方格，R键重置"
+          ></canvas>
+        </div>
+
+        <div class="stage-tools">
+          <div class="legend-row" aria-label="图例说明">
+            <span class="legend-chip"><i class="swatch grass"></i>草坪(面积1)</span>
+            <span class="legend-chip"><i class="swatch fence"></i>发光栅栏(周长)</span>
+            <span class="legend-chip"><i class="swatch preset"></i>固定地基</span>
+            <span class="legend-chip"><i class="swatch pond"></i>水塘障碍</span>
+          </div>
+          <div class="walk-tools">
+            <span id="walk-counter" class="walk-counter" aria-live="polite"></span>
+            <button id="walk-btn" class="pill-btn" type="button">🚶 巡检栅栏</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右侧实时仪表与控制面板 -->
+      <aside class="dashboard-card">
+        <div class="meters-grid">
+          <div id="area-meter" class="meter-card area">
+            <div class="meter-head">
+              <span class="meter-title">🟩 当前面积</span>
+              <span id="area-badge" class="meter-badge">待达标</span>
+            </div>
+            <div class="meter-values">
+              <strong id="area-now" class="meter-now">0</strong>
+              <span class="meter-divider">/</span>
+              <span id="area-target" class="meter-target">目标 4</span>
+            </div>
+            <div class="meter-track">
+              <div id="area-bar" class="meter-fill area"></div>
+            </div>
+            <div id="area-note" class="meter-note">铺满 1×1 小方格的数量</div>
+          </div>
+
+          <div id="perimeter-meter" class="meter-card perimeter">
+            <div class="meter-head">
+              <span class="meter-title">🚧 当前周长</span>
+              <span id="perim-badge" class="meter-badge">自由观察</span>
+            </div>
+            <div class="meter-values">
+              <strong id="perim-now" class="meter-now">0</strong>
+              <span class="meter-divider">/</span>
+              <span id="perim-target" class="meter-target">自由</span>
+            </div>
+            <div class="meter-track">
+              <div id="perim-bar" class="meter-fill perimeter"></div>
+            </div>
+            <div id="perim-note" class="meter-note">外露发光栅栏的总段数</div>
+          </div>
+        </div>
+
+        <div id="conn-status" class="conn-status" aria-live="polite">
+          🔗 连通状态：点击左侧方格开始铺设草坪
+        </div>
+
+        <button id="check-btn" class="check-btn" type="button">✅ 验收建筑</button>
+
+        <div class="helper-row">
+          <button id="hint-btn" class="helper-btn hint" type="button">💡 提示</button>
+          <button id="demo-btn" class="helper-btn demo" type="button">✨ 演示解法</button>
+          <button id="reset-btn" class="helper-btn reset" type="button">🔄 重置</button>
+        </div>
+
+        <div id="feedback-box" class="feedback-box" aria-live="polite">
+          点击或拖拽格子铺设草坪，观察面积和发光栅栏周长的实时变化吧！
+        </div>
+
+        <div id="next-bar" class="next-bar" style="display: none;">
+          <span id="earned-stars" class="earned-stars">⭐⭐⭐</span>
+          <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+        </div>
+
+        <div class="shortcut-tip">
+          键盘支持：方向键移动 · 空格/回车铺收草坪 · R 键重置
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

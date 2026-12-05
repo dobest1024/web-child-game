@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>标点小剧场 - 中文标点符号趣味剧场</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+    <h1 class="game-title">标点小剧场 🎭✍️</h1>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge">⭐ 0 / 48</span>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 4 大篇章切换 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章导航"></nav>
+    <!-- 当前篇章 4 关直选 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
+
+    <section class="workspace">
+      <!-- 左侧剧场舞台 + 造句标点台 -->
+      <div class="stage-card">
+        <div class="director-bar">
+          <div class="director-copy">
+            <span class="director-label">🎬 导演剧本</span>
+            <p id="scene-prompt" class="scene-prompt">正在布置舞台……</p>
+          </div>
+          <div class="director-meta">
+            <button id="speak-btn" class="pill-btn speak-btn" type="button" aria-label="朗读句子">🔊 朗读句子</button>
+            <span id="level-tag" class="level-tag">第 1 / 16 关</span>
+          </div>
+        </div>
+
+        <div class="canvas-frame">
+          <canvas id="stage-canvas" width="640" height="310" aria-label="标点小剧场漫画舞台"></canvas>
+        </div>
+
+        <!-- 互动填标点句子台 -->
+        <div class="sentence-panel">
+          <div class="sentence-header">
+            <span class="sentence-tip">点选空位或直接按右侧标点卡（数字键 1–9）放入句子：</span>
+            <span id="slot-status" class="slot-status">已放 0 / 1</span>
+          </div>
+          <div id="sentence-board" class="sentence-board" role="group" aria-label="句子标点空位"></div>
+          <div class="action-row">
+            <button id="submit-btn" class="submit-btn" type="button">🎬 开演看效果！</button>
+            <button id="undo-btn" class="secondary-btn" type="button" title="快捷键 Backspace">↩ 撤回</button>
+            <button id="clear-btn" class="secondary-btn warn-btn" type="button">🗑 清空</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右侧标点道具箱 + 语法口诀与演出反馈 -->
+      <aside class="toolbox-card">
+        <div class="toolbox-head">
+          <h2 class="toolbox-title">🎒 标点小演员道具箱</h2>
+          <span class="shortcut-tip">键盘 1–9 选标点 · ⌫ 撤回 · ↵ 开演</span>
+        </div>
+
+        <div id="palette-grid" class="palette-grid" role="group" aria-label="标点卡片选择区"></div>
+
+        <!-- 当前标点小百科口诀卡 -->
+        <div id="rhyme-card" class="rhyme-card" aria-live="polite">
+          <div class="rhyme-top">
+            <span id="rhyme-mark" class="rhyme-mark">。</span>
+            <div>
+              <div id="rhyme-name" class="rhyme-name">句号 · 陈述句尾</div>
+              <div id="rhyme-text" class="rhyme-text">小圆圈，把话完，平平静静说完啦。</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="helper-row">
+          <button id="hint-btn" class="hint-btn" type="button">💡 语法小口诀</button>
+        </div>
+
+        <div id="feedback-box" class="feedback-box" aria-live="polite">
+          放上不同标点，舞台上的小演员会立刻变换表情哦！放好后点“开演看效果”吧！
+        </div>
+
+        <div id="next-bar" class="next-bar" style="display: none;">
+          <button id="next-btn" class="next-btn" type="button">下一幕好戏 ➔</button>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

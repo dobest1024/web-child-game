@@ -313,3 +313,72 @@ textarea { width: 100%; border: 3px solid #E3E8EF; border-radius: 14px; padding:
   .wpage .nodes { gap: 10px; } .whead { font-size: 18px; margin-bottom: 4px; }
   #tankGrid.many .tcard canvas { height: 80px; }
 }
+
+/* ===== 200 关增强版新增 ===== */
+.home-back {
+  position: absolute; top: 18px; left: 22px; text-decoration: none;
+  font-size: 16px; font-weight: 900; color: #26324A; background: rgba(255,255,255,.88);
+  padding: 8px 16px; border-radius: 99px; box-shadow: 0 4px 0 rgba(0,0,0,.12);
+}
+.home-back:hover { background: #fff; transform: translateY(-1px); }
+.sub-badge {
+  font-size: 15px; font-weight: 900; color: #fff; background: rgba(38,50,74,.65);
+  padding: 5px 18px; border-radius: 99px; margin-top: -10px; letter-spacing: .5px;
+}
+#tankGrid.many { max-width: 1180px; max-height: calc(100vh - 210px); overflow-y: auto; padding: 12px 6px 6px; }
+#tankGrid.many .tcard { width: 132px; padding: 8px 8px 10px; }
+#tankGrid.many .tcard canvas { width: 112px; height: 82px; }
+#tankGrid.many .tname { font-size: 20px; }
+#tankGrid.many .tdesc { font-size: 12px; }
+#tankGrid.many .stat { font-size: 12px; }
+#tankGrid.many .tskill { font-size: 12px; padding: 3px 8px; }
+.lv-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  width: min(1100px, 100%); background: rgba(255,255,255,.55); border-radius: 22px; padding: 8px 14px;
+}
+.lv-chapters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.lv-jump { display: flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 900; color: #26324A; }
+.lv-jump input {
+  width: 78px; border: 3px solid #fff; border-radius: 14px; padding: 6px 8px; text-align: center;
+  font-family: inherit; font-size: 17px; font-weight: 900; color: #26324A; background: #fff;
+  box-shadow: inset 0 2px 4px rgba(0,0,0,.08);
+}
+.lv-jump input:focus { outline: 3px solid #FFB82E; }
+.btn.sm2-wide { font-size: 15px; padding: 7px 14px; box-shadow: 0 4px 0 var(--sh); }
+.btn.sm2-wide:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--sh); }
+.lv .lname { font-size: 11px; font-weight: 800; color: #5A6680; max-width: 82px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+.wdot { width: auto; min-width: 44px; height: 38px; padding: 0 11px; border-radius: 99px; font-size: 14px; }
+.all-worlds {
+  width: min(1100px, 100%); max-height: calc(100vh - 235px); overflow-y: auto;
+  display: flex; flex-direction: column; gap: 10px; padding: 4px 4px 10px;
+}
+.aw-row {
+  background: rgba(255,255,255,.78); border-radius: 20px; padding: 10px 14px;
+  border-left: 10px solid var(--wc); display: flex; flex-direction: column; gap: 8px;
+}
+.aw-head { display: flex; align-items: center; gap: 12px; font-size: 16px; font-weight: 900; }
+.aw-head span { font-size: 14px; color: #C98A00; }
+.aw-nodes { display: grid; grid-template-columns: repeat(10, 1fr); gap: 8px; }
+.aw-btn {
+  position: relative; border: none; cursor: pointer; font-family: inherit; border-radius: 14px;
+  background: #fff; box-shadow: 0 4px 0 #E2C9A8; padding: 6px 2px 5px;
+  display: flex; flex-direction: column; align-items: center; gap: 1px; transition: transform .1s;
+}
+.aw-btn:hover { transform: translateY(-2px); }
+.aw-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #E2C9A8; }
+.aw-btn.sel { outline: 3px solid #FFB82E; }
+.aw-btn.k-mini { background: #FFF0F6; box-shadow: 0 4px 0 #F2B8D0; }
+.aw-btn.k-big { background: #FFF6DB; box-shadow: 0 4px 0 #EDCB72; }
+.aw-btn.k-final { background: #FFE3E3; box-shadow: 0 4px 0 #E58C8C; }
+.aw-btn .num { font-size: 19px; font-weight: 900; color: #FF8A3D; line-height: 1.1; }
+.aw-btn .st { font-size: 10px; line-height: 1; }
+.aw-btn .st b { color: #FFC21A; }
+.aw-btn .st i { color: #DCE3EC; font-style: normal; }
+.aw-btn em { position: absolute; top: -7px; right: -4px; font-style: normal; font-size: 14px; }
+#edThemes { max-height: 104px; overflow-y: auto; padding: 2px; }
+@media (max-width: 780px) {
+  .aw-nodes { grid-template-columns: repeat(5, 1fr); }
+  .lv-toolbar { justify-content: center; }
+  .home-back { top: 10px; left: 10px; font-size: 14px; padding: 6px 12px; }
+  .coins.corner { top: 10px; right: 10px; font-size: 16px; padding: 5px 12px; }
+}

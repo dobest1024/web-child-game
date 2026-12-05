@@ -8,7 +8,7 @@
 <meta name="author" content="周逸卿">
 <title>坦克大冒险</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <div class="clouds"><i></i><i></i><i></i></div>
@@ -28,8 +28,10 @@
 
 <!-- 标题 -->
 <section id="scr-title" class="screen">
+  <a class="home-back" href="/" target="_top">‹ 返回大厅</a>
   <div class="coins corner"></div>
   <h1 class="logo"><span style="--c:#FF5D5D;--i:0">坦</span><span style="--c:#FFB82E;--i:1">克</span><span style="--c:#3DD68C;--i:2">大</span><span style="--c:#3EC1F3;--i:3">冒</span><span style="--c:#A97CFF;--i:4">险</span></h1>
+  <div class="sub-badge">✨ 200 关奇幻大远征 · 任意关卡直达 · AI 语音配音 ✨</div>
   <canvas id="tcv" width="1280" height="400"></canvas>
   <button id="btnContinue" class="pill" data-act="continue">▶ 继续冒险</button>
   <div class="row">
@@ -92,8 +94,21 @@
 <section id="scr-levels" class="screen">
   <div class="topbar"><button class="btn round blue" data-act="tanks">🚙</button><h2>选择关卡</h2><span class="pill static" id="lvMode"></span>
     <button class="btn blue sm" data-act="tutorial">🎓 教学</button><span class="coins"></span></div>
+  <div id="lvToolbar" class="lv-toolbar">
+    <div class="lv-chapters">
+      <button class="chip" id="btnChap1" data-act="lvChap1">🌍 第一篇章 (1–100)</button>
+      <button class="chip" id="btnChap2" data-act="lvChap2">🚀 第二篇章 (101–200)</button>
+      <button class="chip" id="btnLvAll" data-act="lvToggleAll">📋 全部 200 关总览</button>
+    </div>
+    <form id="lvJumpForm" class="lv-jump">
+      <label for="lvJumpInput">跳到第</label>
+      <input id="lvJumpInput" type="number" min="1" max="200" inputmode="numeric" placeholder="1-200" aria-label="输入关卡编号">
+      <span>关</span>
+      <button type="submit" class="btn orange sm2-wide">🚀 直达</button>
+    </form>
+  </div>
   <div id="lvWorlds"></div>
-  <div class="hint">😈 小 Boss　👑 大 Boss　🐲 终极 Boss　⭐ 收集　⏱️ 坚持　📦 推箱　🔓 营救　💰 金宝宝　🌙 夜晚　· Q / E 换世界</div>
+  <div class="hint">全部 200 关已开放，点击任意关卡直接开玩 · 😈 小 Boss　👑 大 Boss　🐲 终极 Boss　⭐ 收集　⏱️ 坚持　📦 推箱　🔓 营救　💰 金宝宝　🌙 夜晚　· Q / E 换世界</div>
 </section>
 
 <!-- 商店 -->
@@ -227,25 +242,26 @@
 <section id="scr-end" class="screen overlay">
   <div class="card">
     <div class="bigemoji bounce">🏆</div>
-    <h2 class="wint">你是坦克小英雄！</h2>
-    <p class="tip">打败了魔王机甲，全部 100 关都通过啦！</p>
+    <h2 class="wint">你是星河坦克大英雄！</h2>
+    <p class="tip">打败了超级星河魔王，全部 200 关都通过啦！</p>
     <p id="endStars" class="tip"></p>
     <p class="author">作者：周逸卿</p>
     <button class="btn green" data-act="levels">再去玩玩</button>
   </div>
 </section>
 
-<script src="js/data.js?v=5"></script>
-<script src="js/levels.js?v=5"></script>
-<script src="js/meta.js?v=5"></script>
-<script src="js/audio.js?v=5"></script>
-<script src="js/draw.js?v=5"></script>
-<script src="js/draw2.js?v=5"></script>
-<script src="js/game.js?v=5"></script>
-<script src="js/world.js?v=5"></script>
-<script src="js/boss.js?v=5"></script>
-<script src="js/tutorial.js?v=5"></script>
-<script src="js/editor.js?v=5"></script>
-<script src="js/main.js?v=5"></script>
+<script src="js/data.js?v=6"></script>
+<script src="js/levels.js?v=6"></script>
+<script src="js/meta.js?v=6"></script>
+<script src="js/voice-map.js?v=6"></script>
+<script src="js/audio.js?v=6"></script>
+<script src="js/draw.js?v=6"></script>
+<script src="js/draw2.js?v=6"></script>
+<script src="js/game.js?v=6"></script>
+<script src="js/world.js?v=6"></script>
+<script src="js/boss.js?v=6"></script>
+<script src="js/tutorial.js?v=6"></script>
+<script src="js/editor.js?v=6"></script>
+<script src="js/main.js?v=6"></script>
 </body>
 </html>

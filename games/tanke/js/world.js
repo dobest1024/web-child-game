@@ -77,7 +77,7 @@ function updateWorld(dt) {
   if (g.lightT > 0) g.lightT -= dt;
   // 水流 / 传送带推坦克
   if (g.flow) {
-    const spd = (g.theme === 'factory' ? 110 : 70) * dt;
+    const spd = (isBeltTheme(g.theme) ? 110 : 70) * dt;
     for (const t of g.tanks) {
       if (t.dead || t.jump || t.type === 'boss' || t.fly || t.still || t.rocketT > 0) continue;
       const cx = Math.floor(t.x / C), cy = Math.floor(t.y / C);
@@ -339,7 +339,7 @@ function collectNewTips(g) {
   for (let i = 0; i < g.grid.length; i++) {
     const v = g.grid[i];
     if (v === ICE) has.add('ice'); else if (v === SAND) has.add('sand'); else if (v === JELLY) has.add('jelly');
-    else if (v === FLOW) has.add(g.theme === 'factory' ? 'belt' : 'flow'); else if (v === VINE) has.add('vine');
+    else if (v === FLOW) has.add(isBeltTheme(g.theme) ? 'belt' : 'flow'); else if (v === VINE) has.add('vine');
     else if (v === LAVA) has.add('lava'); else if (v === VENT) has.add('vent'); else if (v === SWITCH) has.add('gate');
     else if (v === HOLE) has.add('hole'); else if (v === BLINK) has.add('blink');
   }

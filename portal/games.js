@@ -1,5 +1,65 @@
 export const games = [
   {
+    id: 'area-builder',
+    title: '面积周长小建筑师',
+    subtitle: '在方格草地上搭花园、围栅栏！亲手探索同面积变周长、缺角平移与避障建造的几何奥秘。',
+    category: '益智解谜',
+    tags: '面积 周长 几何 数学 方格 栅栏 图形 建筑 奥数 益智 空间',
+    path: '/area-builder/',
+    art: 'areabuilder',
+    color: 'mint',
+    label: '新游戏 · 16 关面积与周长',
+    note: '数学 · 面积与周长探秘',
+  },
+  {
+    id: 'states-lab',
+    title: '水滴变形实验室',
+    subtitle: '调节温度与风力，用微观分子放大镜观察冰、水、水蒸气三态变化与大自然水循环！',
+    category: '探索学习',
+    tags: '水的三态 物态变化 科学 物理 冰 水 水蒸气 蒸发 液化 凝华 水循环 实验室 探索',
+    path: '/states-lab/',
+    art: 'stateslab',
+    color: 'blue',
+    label: '新游戏 · 12 关三态与水循环',
+    note: '科学 · 水的三态与物态变化',
+  },
+  {
+    id: 'punctuation-theater',
+    title: '标点小剧场',
+    subtitle: '给台词放上句号、问号、感叹号和引号！看小动物演员表情秒变，玩懂中文标点语境魔法。',
+    category: '探索学习',
+    tags: '标点 语文 句号 问号 感叹号 引号 顿号 逗号 造句 剧场 对话 语境 学习',
+    path: '/punctuation-theater/',
+    art: 'punctuation',
+    color: 'pink',
+    label: '新游戏 · 16 关标点语境剧场',
+    note: '语文 · 中文标点与语境',
+  },
+  {
+    id: 'world-atlas',
+    title: '环游世界大冒险',
+    subtitle: '化身小小航海家！认七大洲四大洋、送动物地标回家，扬帆规划跨洋环球航线！',
+    category: '探索学习',
+    tags: '世界地图 地理 七大洲 四大洋 航海 地标 动物 百科 环球 探索 科普',
+    path: '/world-atlas/',
+    art: 'worldatlas',
+    color: 'sky',
+    label: '新游戏 · 16 关环球地理航线',
+    note: '地理 · 七大洲四大洋与航线',
+  },
+  {
+    id: 'shape-counter',
+    title: '立体图形侦探',
+    subtitle: '数一数重叠的正方形、长方形、圆形、组合九宫格和隐藏的立体方块积木！',
+    category: '益智解谜',
+    tags: '图形 正方形 长方形 圆形 三角形 立体 正方体 圆柱 数一数 空间 几何 数学 奥数',
+    path: '/shape-counter/',
+    art: 'shapecounter',
+    color: 'yellow',
+    label: '新游戏 · 24 关平面与立体',
+    note: '空间 · 图形叠加与立体计数',
+  },
+  {
     id: 'melody-hopper',
     title: '音符跳跃岛',
     subtitle: '听音辨高低，看谱跳荷叶！跟随小青蛙在五线谱上弹奏世界童谣名曲！',
@@ -448,15 +508,15 @@ export const games = [
   {
     id: 'tanke',
     title: '坦克大冒险',
-    subtitle: '驾驶你的小坦克，守护基地，勇闯关卡！',
+    subtitle: '200 关 20 大世界与 80 个可爱 Boss，任意关卡直达，配有 AI 童趣语音！',
     series: '坦克系列',
     category: '动作冒险',
-    tags: '坦克 战斗 闯关 双人',
+    tags: '坦克 战斗 闯关 双人 200关 语音 Boss',
     path: '/tanke/',
     art: 'tank',
     color: 'orange',
-    label: '勇敢出发',
-    note: '操作 · 闯关挑战',
+    label: '200 关 · 任意跳关 · AI 语音',
+    note: '操作 · 200 关大冒险',
   },
   {
     id: 'earth',
@@ -689,7 +749,11 @@ const recentKey = 'lpi:recent';
 export function recentGames() {
   try {
     const ids = JSON.parse(localStorage.getItem(recentKey) || '[]');
-    return ids.map((id) => games.find((game) => game.id === id)).filter(Boolean);
+    if (!Array.isArray(ids)) return [];
+    return [...new Set(ids)]
+      .map((id) => games.find((game) => game.id === id))
+      .filter(Boolean)
+      .slice(0, 4);
   } catch {
     return [];
   }

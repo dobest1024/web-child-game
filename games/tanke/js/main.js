@@ -1,6 +1,17 @@
 'use strict';
 const UNLOCK_ALL = /[?&]unlock=1/.test(location.search);
-const isUnlocked = i => UNLOCK_ALL || i === 0 || (save.stars[i - 1] || 0) > 0 || !!save.skipped[i - 1];
+// 全部 200 关均支持直接点击跳转开玩
+const isUnlocked = i => i >= 0 && i < LEVELS.length;
+function nextProgressLevel() {
+  if (save.lastLevel != null && save.lastLevel >= 0 && save.lastLevel < LEVELS.length) {
+    if ((save.stars[save.lastLevel] || 0) > 0 || save.skipped[save.lastLevel]) {
+      return Math.min(LEVELS.length - 1, save.lastLevel + 1);
+    }
+    return save.lastLevel;
+  }
+  const idx = LEVELS.findIndex((_, i) => !(save.stars[i] > 0) && !save.skipped[i]);
+  return idx >= 0 ? idx : 0;
+}
 const DEV = /[?&]dev=1/.test(location.search);
 const $ = s => document.querySelector(s);
 
@@ -170,6 +181,7 @@ const UI = {
       g.stars === 3 ? '满分三颗星！' : g.lostLives > 0 ? '不丢命可以拿更多星星哦' : '保护好宝宝蛋可以拿更多星星哦';
     $('#winCoins').textContent = '+' + (g.coinsGot + g.reward) + ' 🪙';
     const extra = [];
+    if (cur.type === 'level' && g.li === 99) extra.push('🎉 第一篇章全部通关！继续挑战第 101 关奇幻大远征！');
     if (g.trophy) { const hat = SHOP.hat.find(h => h.id === g.trophy); extra.push('🎩 拿到纪念帽：' + hat.name + '！去商店戴上它吧'); }
     if (g.newTank !== undefined) extra.push('🚙 新坦克：' + PLAYER_TANKS[g.newTank].name + ' 加入啦！');
     if (g.mode === 'gold') extra.unshift('抓到 ' + (g.goldCaught || 0) + ' / ' + g.L.golds + ' 只金宝宝');
@@ -190,7 +202,7 @@ const UI = {
     const total = save.stars.reduce((s, v) => s + (v || 0), 0);
     $('#endStars').textContent = '一共拿到 ' + total + ' / ' + LEVELS.length * 3 + ' 颗星星';
     UI.show('end');
-    say('恭喜你！你是坦克小英雄！');
+    say('恭喜你！两百关全部通关啦！你是真正的星河坦克大英雄！');
   },
 };
 
@@ -252,7 +264,7 @@ function buildTanks() {
     const bar = (label, v, max) => `<div class="stat"><span>${label}</span><i><b style="width:${Math.min(100, (v / max) * 100)}%"></b></i></div>`;
     const taken = two && tankStage === 1 && i === selTanks[0] ? '<em class="taken">1P</em>' : '';
     card.innerHTML = `${taken}<canvas width="200" height="150"></canvas><div class="tname">${d.name}</div><div class="tdesc">${d.desc}</div>` +
-      bar('血量', d.hp + save.up.hp, STAT_MAX.hp + 3) + bar('攻击', d.atk + save.up.atk, STAT_MAX.atk + 2) + bar('防御', d.dfn + 0.4, STAT_MAX.dfn + 0.4) + bar('速度', d.speed * (1 + 0.08 * save.up.spd), STAT_MAX.speed * 1.24) +
+      bar('血量', d.hp + save.up.hp, STAT_MAX.hp + 4) + bar('攻击', d.atk + save.up.atk, STAT_MAX.atk + 3) + bar('防御', d.dfn + 0.4, STAT_MAX.dfn + 0.4) + bar('速度', d.speed * (1 + 0.08 * save.up.spd), STAT_MAX.speed * 1.32) +
       `<div class="tskill">大招：${d.skillName}</div>` + (lock ? `<div class="tlock">🔒<span>打赢第 ${d.unlock} 关解锁</span></div>` : '');
     card.onclick = () => {
       if (lock) { Snd.play('boing'); say('打赢第' + d.unlock + '关就能解锁' + d.name); return; }
@@ -296,13 +308,48 @@ function demoTank(i, x, y, dir, dist, skin) {
   return { kind: 'player', tankIdx: i, x, y, size: 42, dir, dist, moving: false, recoil: 0, flashT: 0, invT: 0, shieldT: 0, hurtT: 0, slowT: 0, helperT: 0, weapon: 'normal', blink: i, skin: skin || Meta.skin(i) };
 }
 
-// ===== 选关：每页一个世界 =====
-let lvPage = 0;
+// ===== 选关：每页一个世界 + 200 关总览与直达 =====
+let lvPage = 0, lvViewAll = false;
 const MODE_ICON = { collect: '⭐', survive: '⏱️', push: '📦', rescue: '🔓', gold: '💰' };
-const worldOpen = w => isUnlocked(w * 10);
+const worldOpen = () => true;
+function levelBadge(L) {
+  const kind = L.boss ? BOSSES[L.boss].kind : '';
+  return kind === 'final' ? '🐲' : kind === 'big' ? '👑' : kind === 'mini' ? '😈' : MODE_ICON[L.mode] || (L.night ? '🌙' : '');
+}
 function buildLevels() {
   lvPage = clamp(Math.floor(selLevel / 10), 0, WORLDS.length - 1);
+  const chap = lvPage < 10 ? 0 : 1;
+  $('#btnChap1').classList.toggle('on', !lvViewAll && chap === 0);
+  $('#btnChap2').classList.toggle('on', !lvViewAll && chap === 1);
+  $('#btnLvAll').classList.toggle('on', lvViewAll);
+  $('#btnLvAll').textContent = lvViewAll ? '🗺️ 返回世界分页' : '📋 全部 200 关总览';
   const box = $('#lvWorlds'); box.innerHTML = '';
+  if (lvViewAll) {
+    const wrap = document.createElement('div'); wrap.className = 'all-worlds';
+    WORLDS.forEach((ww, wi) => {
+      const th = THEMES[ww.theme];
+      const got = save.stars.slice(wi * 10, wi * 10 + 10).reduce((a, v) => a + (v || 0), 0);
+      const row = document.createElement('div'); row.className = 'aw-row';
+      row.style.setProperty('--wc', th.bg[0]);
+      row.innerHTML = `<div class="aw-head"><b>世界 ${wi + 1} · ${ww.name}</b><span>⭐ ${got} / 30</span>${save.owned.hat[ww.trophy] ? '<span>🎩</span>' : ''}</div><div class="aw-nodes"></div>`;
+      const nodes = row.querySelector('.aw-nodes');
+      for (let k = 0; k < 10; k++) {
+        const i = wi * 10 + k, L = LEVELS[i], st = save.stars[i] || 0;
+        const kind = L.boss ? BOSSES[L.boss].kind : '', badge = levelBadge(L);
+        const b = document.createElement('button');
+        b.className = 'aw-btn' + (kind ? ' k-' + kind : '') + (i === selLevel ? ' sel' : '');
+        b.dataset.level = i + 1;
+        b.innerHTML = `${badge ? `<em>${badge}</em>` : ''}<span class="num">${i + 1}</span><span class="st">${'<b>★</b>'.repeat(st)}${'<i>★</i>'.repeat(3 - st)}</span>`;
+        b.title = `第 ${i + 1} 关 · ${L.name}`;
+        b.onclick = () => { Snd.play('click'); startLevel(i); };
+        nodes.appendChild(b);
+      }
+      wrap.appendChild(row);
+    });
+    box.appendChild(wrap);
+    $('#lvMode').textContent = (mode === 2 ? '👫 2 人' : '🙂 1 人') + ' · ' + DIFFS[save.diff].emoji + ' ' + DIFFS[save.diff].name;
+    return;
+  }
   const w = WORLDS[lvPage], th = THEMES[w.theme];
   const got = save.stars.slice(lvPage * 10, lvPage * 10 + 10).reduce((a, v) => a + (v || 0), 0);
   const page = document.createElement('div'); page.className = 'wpage';
@@ -312,41 +359,55 @@ function buildLevels() {
     `<button class="btn round blue sm2 wnav" data-act="lvNext" ${lvPage < WORLDS.length - 1 ? '' : 'disabled'}>▶</button>`;
   const nodes = page.querySelector('.nodes');
   for (let k = 0; k < 10; k++) {
-    const i = lvPage * 10 + k, L = LEVELS[i], open = isUnlocked(i), st = save.stars[i] || 0;
+    const i = lvPage * 10 + k, L = LEVELS[i], st = save.stars[i] || 0;
     const b = document.createElement('button');
-    const kind = L.boss ? BOSSES[L.boss].kind : '';
-    b.className = 'lv' + (open ? '' : ' locked') + (kind ? ' k-' + kind : '') + (i === selLevel ? ' sel' : '');
-    const badge = kind === 'final' ? '🐲' : kind === 'big' ? '👑' : kind === 'mini' ? '😈' : MODE_ICON[L.mode] || (L.night ? '🌙' : '');
+    const kind = L.boss ? BOSSES[L.boss].kind : '', badge = levelBadge(L);
+    b.className = 'lv' + (kind ? ' k-' + kind : '') + (i === selLevel ? ' sel' : '');
+    b.dataset.level = i + 1;
     const skip = save.skipped[i] && !st ? '<i class="skip">↷</i>' : '';
-    b.innerHTML = open
-      ? `${badge ? `<em>${badge}</em>` : ''}${skip}<span class="num">${i + 1}</span><span class="st">${'<b>★</b>'.repeat(st)}${'<i>★</i>'.repeat(3 - st)}</span>`
-      : `<span class="num">🔒</span>`;
-    b.title = L.name;
-    b.onclick = () => { if (!open) { Snd.play('boing'); b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); return; } Snd.play('click'); startLevel(i); };
+    b.innerHTML = `${badge ? `<em>${badge}</em>` : ''}${skip}<span class="num">${i + 1}</span><span class="lname">${L.name}</span><span class="st">${'<b>★</b>'.repeat(st)}${'<i>★</i>'.repeat(3 - st)}</span>`;
+    b.title = `第 ${i + 1} 关 · ${L.name}`;
+    b.onclick = () => { Snd.play('click'); startLevel(i); };
     nodes.appendChild(b);
   }
   box.appendChild(page);
   const dots = document.createElement('div'); dots.className = 'wdots';
-  WORLDS.forEach((ww, wi) => {
+  const startW = chap * 10, endW = Math.min(WORLDS.length, startW + 10);
+  for (let wi = startW; wi < endW; wi++) {
+    const ww = WORLDS[wi];
     const d = document.createElement('button');
-    d.className = 'wdot' + (wi === lvPage ? ' on' : '') + (worldOpen(wi) ? '' : ' locked');
+    d.className = 'wdot' + (wi === lvPage ? ' on' : '');
     d.style.setProperty('--wc', THEMES[ww.theme].bg[0]);
-    d.textContent = worldOpen(wi) ? wi + 1 : '🔒';
-    d.title = ww.name;
-    d.onclick = () => { if (!worldOpen(wi)) { Snd.play('boing'); return; } Snd.play('click'); gotoWorld(wi); };
+    d.textContent = (wi + 1) + ' ' + ww.name.slice(0, 2);
+    d.title = `世界 ${wi + 1} · ${ww.name}（第 ${wi * 10 + 1}–${wi * 10 + 10} 关）`;
+    d.onclick = () => { Snd.play('click'); gotoWorld(wi); };
     dots.appendChild(d);
-  });
+  }
   box.appendChild(dots);
   $('#lvMode').textContent = (mode === 2 ? '👫 2 人' : '🙂 1 人') + ' · ' + DIFFS[save.diff].emoji + ' ' + DIFFS[save.diff].name;
 }
-// 翻到某个世界：选中那个世界里最新能玩的一关
+// 翻到某个世界：选中那个世界里第一关未打过的（全打过则选第 1 关）
 function gotoWorld(w) {
-  if (w < 0 || w >= WORLDS.length || !worldOpen(w)) { Snd.play('boing'); return; }
+  if (w < 0 || w >= WORLDS.length) { Snd.play('boing'); return; }
+  lvViewAll = false;
   let n = w * 10;
-  for (let i = w * 10; i < w * 10 + 10; i++) if (isUnlocked(i)) n = i;
+  for (let i = w * 10; i < w * 10 + 10; i++) if (!(save.stars[i] > 0)) { n = i; break; }
   selLevel = n; buildLevels();
 }
+function jumpToLevelInput() {
+  const inp = $('#lvJumpInput');
+  const num = Math.floor(Number(inp.value));
+  if (!Number.isFinite(num) || num < 1 || num > LEVELS.length) {
+    Snd.play('boing');
+    inp.classList.remove('shake'); void inp.offsetWidth; inp.classList.add('shake');
+    return;
+  }
+  inp.value = '';
+  Snd.play('click');
+  startLevel(num - 1);
+}
 function markLevel() {
+  if (lvViewAll) return;
   if (Math.floor(selLevel / 10) !== lvPage) { buildLevels(); return; }
   document.querySelectorAll('.lv').forEach((el, i) => el.classList.toggle('sel', lvPage * 10 + i === selLevel));
 }
@@ -533,8 +594,7 @@ function buildTitle() {
   document.querySelectorAll('.coins').forEach(el => { el.textContent = coinsHtml(); });
   const cont = $('#btnContinue');
   if (save.lastLevel != null || save.stars.some(v => v > 0)) {
-    let n = 0;
-    for (let i = 0; i < LEVELS.length; i++) if (isUnlocked(i)) n = i;
+    const n = nextProgressLevel();
     cont.style.display = 'inline-block';
     cont.textContent = '▶ 继续冒险：第 ' + (n + 1) + ' 关';
     cont.dataset.level = n;
@@ -587,6 +647,9 @@ document.addEventListener('click', e => {
     case 'shopNext': shopTank = nextTank(shopTank, 1); buildShop(); break;
     case 'lvPrev': gotoWorld(lvPage - 1); break;
     case 'lvNext': gotoWorld(lvPage + 1); break;
+    case 'lvChap1': gotoWorld(lvPage < 10 ? lvPage : 0); break;
+    case 'lvChap2': gotoWorld(lvPage >= 10 ? lvPage : 10); break;
+    case 'lvToggleAll': lvViewAll = !lvViewAll; buildLevels(); break;
     case 'bosses': buildBosses(); UI.show('bosses'); break;
     case 'skip':
       if (canSkip()) { skipLevel(cur.L.li); paused = false; say('先跳过，以后再回来挑战吧'); startLevel(cur.L.li + 1); }
@@ -646,9 +709,10 @@ function copyText(el) {
 }
 function toggleMute() {
   save.muted = !save.muted; persist(); Snd.applyMute();
-  if (save.muted) try { speechSynthesis.cancel(); } catch (e) { /* 忽略 */ }
+  if (save.muted) stopVoice();
   $('#btnMute').textContent = save.muted ? '🔇' : '🔊';
 }
+$('#lvJumpForm').addEventListener('submit', e => { e.preventDefault(); Snd.init(); jumpToLevelInput(); });
 
 // ===== 键盘 =====
 document.addEventListener('keydown', e => {
@@ -718,7 +782,7 @@ function nextTank(i, d) {
   for (let k = 1; k <= PLAYER_TANKS.length; k++) { const j = (i + d * k + PLAYER_TANKS.length * 2) % PLAYER_TANKS.length; if (tankUnlocked(j)) return j; }
   return i;
 }
-for (let i = 0; i < LEVELS.length; i++) if (isUnlocked(i)) selLevel = i;
+selLevel = nextProgressLevel();
 if (DEV) { const errs = checkLevels(); console.log(errs.length ? '关卡自检有问题：\n' + errs.join('\n') : '关卡自检通过（' + LEVELS.length + ' 关）'); }
 $('#btnMute').textContent = save.muted ? '🔇' : '🔊';
 fillItems($('#pauseWeapons'), $('#pauseItems'));

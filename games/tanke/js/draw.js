@@ -554,6 +554,57 @@ function drawHat(c, hat, r, time) {
       c.fillStyle = '#FF5A5F';
       for (const sx of [-1, 1]) { c.beginPath(); c.moveTo(sx * r * 0.25, y + 2); c.quadraticCurveTo(sx * r * 0.75, y - r * 0.2, sx * r * 0.6, y - r * 0.75); c.quadraticCurveTo(sx * r * 0.5, y - r * 0.2, sx * r * 0.05, y + 2); c.closePath(); c.fill(); c.stroke(); }
       break;
+    case 'cloudHalo': {
+      const bob = Math.sin(time * 3) * 1.5;
+      c.fillStyle = '#FFFFFF';
+      for (const [ox, oy, rr2] of [[-0.4, -0.35, 0.3], [0, -0.5, 0.38], [0.4, -0.35, 0.3]]) { circle(c, ox * r, y + oy * r + bob, rr2 * r); c.fill(); c.stroke(); }
+      break;
+    }
+    case 'pandaEars':
+      for (const sx of [-1, 1]) { c.fillStyle = '#26324A'; circle(c, sx * r * 0.62, y - r * 0.08, r * 0.32); c.fill(); c.stroke(); c.fillStyle = '#FFB3C7'; circle(c, sx * r * 0.62, y - r * 0.08, r * 0.13); c.fill(); }
+      break;
+    case 'pirateHat':
+      c.fillStyle = '#2B3445';
+      c.beginPath(); c.moveTo(-r * 0.95, y + 2); c.quadraticCurveTo(0, y - r * 1.25, r * 0.95, y + 2); c.quadraticCurveTo(0, y - r * 0.15, -r * 0.95, y + 2); c.closePath(); c.fill(); c.stroke();
+      c.fillStyle = '#FFD23F'; starPath(c, 0, y - r * 0.42, r * 0.24, r * 0.11, 5, 0); c.fill();
+      break;
+    case 'headphone':
+      c.strokeStyle = '#6C5CE7'; c.lineWidth = 3.5; c.beginPath(); c.arc(0, y + r * 0.35, r * 0.88, Math.PI, 0); c.stroke();
+      c.fillStyle = '#FF6FAE'; c.strokeStyle = OUT; c.lineWidth = 2;
+      for (const sx of [-1, 1]) { rr(c, sx * r * 0.88 - r * 0.2, y + r * 0.12, r * 0.4, r * 0.55, 4); c.fill(); c.stroke(); }
+      break;
+    case 'eggShell':
+      c.fillStyle = '#FFF7E6';
+      c.beginPath(); c.arc(0, y + 2, r * 0.66, Math.PI, 0);
+      c.lineTo(r * 0.4, y - r * 0.18); c.lineTo(r * 0.18, y + 2); c.lineTo(0, y - r * 0.2); c.lineTo(-r * 0.2, y + 2); c.lineTo(-r * 0.42, y - r * 0.18);
+      c.closePath(); c.fill(); c.stroke();
+      c.fillStyle = '#7ED957'; circle(c, -r * 0.2, y - r * 0.32, r * 0.12); c.fill(); circle(c, r * 0.22, y - r * 0.22, r * 0.1); c.fill();
+      break;
+    case 'minerLamp':
+      c.fillStyle = '#FFD23F'; c.beginPath(); c.arc(0, y + 2, r * 0.65, Math.PI, 0); c.closePath(); c.fill(); c.stroke();
+      c.fillStyle = '#7FE3FF'; circle(c, 0, y - r * 0.36, r * 0.24); c.fill(); c.stroke();
+      c.fillStyle = 'rgba(255,255,255,.8)'; circle(c, -r * 0.06, y - r * 0.42, r * 0.08); c.fill();
+      break;
+    case 'chefHat':
+      c.fillStyle = '#FFFFFF';
+      rr(c, -r * 0.52, y - r * 0.36, r * 1.04, r * 0.42, 3); c.fill(); c.stroke();
+      for (const [ox, oy, rr2] of [[-0.36, -0.58, 0.32], [0, -0.74, 0.38], [0.36, -0.58, 0.32]]) { circle(c, ox * r, y + oy * r, rr2 * r); c.fill(); c.stroke(); }
+      break;
+    case 'clockHat':
+      c.fillStyle = '#FF5D5D'; circle(c, -r * 0.45, y - r * 0.72, r * 0.22); c.fill(); c.stroke(); circle(c, r * 0.45, y - r * 0.72, r * 0.22); c.fill(); c.stroke();
+      c.fillStyle = '#FFFDF5'; circle(c, 0, y - r * 0.35, r * 0.48); c.fill(); c.stroke();
+      c.strokeStyle = OUT; c.lineWidth = 2; c.beginPath(); c.moveTo(0, y - r * 0.35); c.lineTo(0, y - r * 0.62); c.moveTo(0, y - r * 0.35); c.lineTo(Math.cos(time * 3) * r * 0.26, y - r * 0.35 + Math.sin(time * 3) * r * 0.26); c.stroke();
+      break;
+    case 'unicornHorn':
+      c.fillStyle = '#FFE14D';
+      c.beginPath(); c.moveTo(-r * 0.24, y + 2); c.lineTo(0, y - r * 1.2); c.lineTo(r * 0.24, y + 2); c.closePath(); c.fill(); c.stroke();
+      c.strokeStyle = '#FF7AB6'; c.lineWidth = 2; c.beginPath(); c.moveTo(-r * 0.16, y - r * 0.25); c.lineTo(r * 0.15, y - r * 0.42); c.moveTo(-r * 0.1, y - r * 0.62); c.lineTo(r * 0.08, y - r * 0.76); c.stroke();
+      break;
+    case 'starCrown':
+      c.fillStyle = `hsl(${(time * 90) % 360},90%,65%)`;
+      c.beginPath(); c.moveTo(-r * 0.7, y + 2); c.lineTo(-r * 0.7, y - r * 0.75); c.lineTo(-r * 0.35, y - r * 0.32); c.lineTo(0, y - r * 1.05); c.lineTo(r * 0.35, y - r * 0.32); c.lineTo(r * 0.7, y - r * 0.75); c.lineTo(r * 0.7, y + 2); c.closePath(); c.fill(); c.stroke();
+      c.fillStyle = '#FFFFFF'; starPath(c, 0, y - r * 0.55, r * 0.22, r * 0.1, 5, time * 2); c.fill();
+      break;
   }
   c.restore();
 }
@@ -686,8 +737,8 @@ function drawBossHead(c, e, bd, time) {
   } else if (bd.deco === 'spikes') {
     c.fillStyle = '#FFB84D';
     for (let i = -2; i <= 2; i++) { c.beginPath(); c.moveTo(i * w * 0.2 - 7, top + 4); c.lineTo(i * w * 0.2, top - 14); c.lineTo(i * w * 0.2 + 7, top + 4); c.closePath(); c.fill(); c.stroke(); }
-  } else if (bd.deco === 'mega') {
-    c.fillStyle = '#FF5A5F';
+  } else if (bd.deco === 'mega' || bd.deco === 'galaxyMega') {
+    c.fillStyle = bd.deco === 'galaxyMega' ? '#38BDF8' : '#FF5A5F';
     for (const sx of [-1, 1]) {
       c.beginPath(); c.moveTo(sx * w * 0.25, top + 4); c.quadraticCurveTo(sx * w * 0.75, top - 6, sx * w * 0.62, top - 30); c.quadraticCurveTo(sx * w * 0.5, top - 8, sx * w * 0.42, top + 6); c.closePath(); c.fill(); c.stroke();
     }
@@ -702,7 +753,7 @@ function drawBossHead(c, e, bd, time) {
     }
   }
   // 头
-  const headColor = bd.deco === 'ghost' ? '#FFFFFF' : bd.deco === 'mega' ? '#9EA3C8' : '#E3E8F0';
+  const headColor = bd.deco === 'ghost' ? '#FFFFFF' : bd.deco === 'mega' ? '#9EA3C8' : bd.deco === 'galaxyMega' ? '#818CF8' : '#E3E8F0';
   c.fillStyle = e.flashT > 0 ? '#FFFFFF' : headColor;
   if (bd.deco === 'ghost') {
     c.beginPath(); c.moveTo(-w / 2, hh / 2);
@@ -736,9 +787,9 @@ function drawBossHead(c, e, bd, time) {
   c.stroke();
   // 头前面的装饰
   c.lineWidth = 2.5; c.strokeStyle = OUT;
-  if (bd.deco === 'crown' || bd.deco === 'mega') {
-    const cw = w * (bd.deco === 'mega' ? 0.5 : 0.7), cy = top - 2;
-    c.fillStyle = '#FFD23F';
+  if (bd.deco === 'crown' || bd.deco === 'mega' || bd.deco === 'galaxyMega') {
+    const cw = w * (bd.deco === 'crown' ? 0.7 : 0.55), cy = top - 2;
+    c.fillStyle = bd.deco === 'galaxyMega' ? `hsl(${(time * 120) % 360},95%,65%)` : '#FFD23F';
     c.beginPath(); c.moveTo(-cw / 2, cy); c.lineTo(-cw / 2, cy - 14); c.lineTo(-cw / 4, cy - 6); c.lineTo(0, cy - 18); c.lineTo(cw / 4, cy - 6); c.lineTo(cw / 2, cy - 14); c.lineTo(cw / 2, cy); c.closePath(); c.fill(); c.stroke();
     c.fillStyle = '#FF4D6D'; circle(c, 0, cy - 6, 3); c.fill();
   } else if (bd.deco === 'helmet') {
@@ -748,9 +799,9 @@ function drawBossHead(c, e, bd, time) {
   } else if (bd.deco === 'ghost') {
     c.fillStyle = 'rgba(255,120,180,.6)'; circle(c, -w * 0.32, my - 2, 4); c.fill(); circle(c, w * 0.32, my - 2, 4); c.fill();
   }
-  if (bd.deco === 'mega') {
+  if (bd.deco === 'mega' || bd.deco === 'galaxyMega') {
     const pulse = 0.6 + 0.4 * Math.sin(time * 6);
-    c.fillStyle = `rgba(255,60,60,${pulse})`; circle(c, 0, hh / 2 + 10, 7); c.fill(); c.stroke();
+    c.fillStyle = bd.deco === 'galaxyMega' ? `rgba(56,189,248,${pulse})` : `rgba(255,60,60,${pulse})`; circle(c, 0, hh / 2 + 10, 7); c.fill(); c.stroke();
   }
 }
 
@@ -1199,6 +1250,10 @@ function renderGame(c, time) {
       c.fillStyle = g.L.tutorial ? '#3DD68C' : g.L.custom ? '#A97CFF' : '#FF8A3D'; c.strokeStyle = '#FFFFFF'; c.lineWidth = 6;
       rr(c, -190, -62, 380, 124, 32); c.fill(); c.stroke();
       const title = g.L.tutorial ? '新手教学' : g.L.custom ? '我的关卡' : '第 ' + (g.li + 1) + ' 关';
+      if (!g.L.tutorial && !g.L.custom) {
+        c.fillStyle = '#FFFFFF'; rr(c, -110, -84, 220, 30, 15); c.fill();
+        txt(c, '世界 ' + (g.world + 1) + ' · ' + WORLDS[g.world].name, 0, -69, 16, '#FF8A3D');
+      }
       txt(c, title, 0, -22, 46, '#FFFFFF', 'center', 'rgba(0,0,0,.15)');
       txt(c, g.L.tutorial ? '跟着提示一步一步来' : g.L.custom ? '自己设计的关卡' : g.L.name + ' · ' + g.diff.emoji + ' ' + g.diff.name, 0, 30, 22, '#FFFFFF');
       const goal = MODE_GOAL[g.mode] ? MODE_GOAL[g.mode](g.L) : g.preWave ? '😈 打完小兵，小 Boss 就要来啦' : '';

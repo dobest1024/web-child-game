@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>立体图形侦探 - 平面叠加与立体数一数</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+    <h1 class="game-title">立体图形侦探 🔍🧊</h1>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge">⭐ 0 / 72</span>
+      <button id="mute-btn" class="pill-btn" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 4 大篇章切换 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章导航"></nav>
+    <!-- 当前篇章 6 关直选 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
+
+    <section class="workspace">
+      <!-- 左侧图形舞台 -->
+      <div class="stage-card">
+        <div class="question-bar">
+          <div id="question-text" class="question-text">数一数，图里一共有几个圆形？</div>
+          <div class="question-meta">
+            <button id="speak-btn" class="pill-btn" aria-label="语音读题">🔊 读题</button>
+            <span id="level-tag" class="level-tag">第 1 / 24 关</span>
+          </div>
+        </div>
+
+        <div class="canvas-frame">
+          <canvas id="stage-canvas" width="600" height="360"></canvas>
+        </div>
+
+        <!-- 立体辅助视角 & 逐个复盘计数栏 -->
+        <div id="tools-3d" class="tools-3d">
+          <div class="tool-group" id="cube-tools" style="display: none;">
+            <button id="xray-btn" class="pill-btn">👁️ X光透视</button>
+            <label for="layer-select">分层查看：</label>
+            <select id="layer-select" class="pill-btn" aria-label="选择展示层数">
+              <option value="0">全部层</option>
+            </select>
+          </div>
+          <div class="tool-group">
+            <button id="replay-btn" class="pill-btn" style="display: none;">✨ 动画再数一遍</button>
+            <span id="replay-counter" class="replay-counter"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右侧答题键盘 -->
+      <aside class="answer-card">
+        <div class="answer-label">请输入你数出来的个数：</div>
+        <div id="answer-display" class="answer-display" aria-live="polite">?</div>
+
+        <div id="keypad" class="keypad" role="group" aria-label="数字键盘">
+          <button class="key-btn" data-key="1">1</button>
+          <button class="key-btn" data-key="2">2</button>
+          <button class="key-btn" data-key="3">3</button>
+          <button class="key-btn" data-key="4">4</button>
+          <button class="key-btn" data-key="5">5</button>
+          <button class="key-btn" data-key="6">6</button>
+          <button class="key-btn" data-key="7">7</button>
+          <button class="key-btn" data-key="8">8</button>
+          <button class="key-btn" data-key="9">9</button>
+          <button class="key-btn clear" data-key="clear">清空</button>
+          <button class="key-btn" data-key="0">0</button>
+          <button class="key-btn action" data-key="back">⌫ 退格</button>
+        </div>
+
+        <button id="submit-btn" class="submit-btn">✅ 提交答案</button>
+
+        <div class="helper-row">
+          <button id="hint-btn" class="hint-btn">💡 给我一个小提示</button>
+        </div>
+
+        <div id="feedback-box" class="feedback-box">仔细观察图形，别漏掉重叠或藏在后面的部分哦！</div>
+
+        <div id="next-bar" class="next-bar" style="display: none;">
+          <button id="next-btn" class="next-btn">下一关 ➔</button>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

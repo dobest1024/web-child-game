@@ -7,10 +7,10 @@ const ED_TOOLS = [['B', '砖墙'], ['S', '铁块'], ['W', '小河'], ['G', '草�
 const ED_MAP_CHARS = new Set(ED_TOOLS.map(t => t[0]).concat(['^', 'v', '<']));
 const ED_LOCKED = { '7,10': 'E', '4,10': 'P', '10,10': 'Q', '0,0': '.', '7,0': '.', '14,0': '.' };
 const ED_ENEMY_TYPES = ['g', 'o', 'b', 'r', 'p', 'h', 'd', 'k', 'f', 'n', 'l', 'z', 'u', 'q'];
-// 玩到了哪个世界（编辑器按这个解锁工具）
-function edWorldReached() { let w = 0; for (let i = 0; i < WORLDS.length; i++) if (isUnlocked(i * 10)) w = i; return w; }
-const edToolOpen = t => (t[2] || 0) <= edWorldReached();
-const edEnemyOpen = t => ED_ENEMY_TYPES.indexOf(t) < 6 || !!save.seen.e[t] || UNLOCK_ALL;
+// 全部世界已开放，编辑器工具和主题默认全部可用
+function edWorldReached() { return WORLDS.length - 1; }
+const edToolOpen = () => true;
+const edEnemyOpen = () => true;
 
 const Editor = {
   slot: 0, theme: 'grass', tool: 'B', map: null, enemies: null, painting: false, msgT: 0, msg: '',

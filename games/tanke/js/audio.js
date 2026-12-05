@@ -81,6 +81,67 @@ const SONGS = {
       80, 0, 79, 77, 0, 75, 0, 77, 79, 0, 75, 0, 72, 0, 0, 0, 80, 79, 77, 75, 74, 72, 71, 74, 72, 0, 0, 0, 67, 0, 71, 0],
     bass: [36, 41, 36, 43, 44, 39, 41, 36],
   },
+  // ===== 世界 11–20 新增 10 首世界背景音乐 =====
+  cloud: {
+    step: 0.2,
+    mel: [76, 0, 79, 0, 83, 0, 88, 0, 86, 0, 83, 0, 79, 0, 0, 0, 77, 0, 81, 0, 84, 0, 88, 0, 86, 0, 84, 0, 81, 0, 0, 0,
+      79, 0, 83, 0, 86, 0, 91, 0, 88, 0, 86, 0, 83, 0, 79, 0, 81, 0, 84, 0, 83, 0, 79, 0, 76, 0, 0, 0, 0, 0, 0, 0],
+    bass: [48, 52, 53, 55, 52, 48, 50, 48],
+  },
+  bamboo: {
+    step: 0.19,
+    mel: [74, 0, 76, 79, 81, 0, 79, 0, 76, 0, 74, 0, 72, 0, 0, 0, 79, 0, 81, 84, 86, 0, 84, 0, 81, 0, 79, 0, 76, 0, 0, 0,
+      81, 0, 84, 0, 86, 0, 81, 0, 79, 0, 76, 0, 74, 0, 72, 0, 74, 0, 76, 79, 81, 0, 79, 76, 74, 0, 0, 0, 0, 0, 0, 0],
+    bass: [50, 48, 45, 50, 48, 50, 45, 50],
+  },
+  pirate: {
+    step: 0.16,
+    mel: [69, 72, 74, 0, 74, 0, 74, 76, 77, 0, 77, 0, 77, 79, 76, 0, 76, 0, 74, 72, 72, 74, 0, 0, 69, 72, 74, 0, 74, 0, 74, 76,
+      77, 0, 77, 0, 77, 79, 81, 0, 79, 77, 76, 0, 74, 0, 72, 0, 74, 0, 77, 0, 76, 0, 74, 72, 74, 0, 0, 0, 69, 0, 0, 0],
+    bass: [50, 50, 53, 53, 48, 48, 50, 45],
+  },
+  music: {
+    step: 0.16,
+    mel: [72, 0, 76, 79, 0, 84, 0, 81, 79, 0, 76, 0, 74, 0, 77, 0, 79, 0, 83, 0, 86, 0, 83, 79, 84, 0, 79, 0, 76, 0, 0, 0,
+      77, 0, 81, 84, 0, 88, 0, 86, 84, 0, 81, 0, 79, 0, 76, 0, 74, 76, 77, 79, 81, 83, 84, 0, 79, 0, 72, 0, 0, 0, 0, 0],
+    bass: [48, 53, 55, 48, 53, 48, 50, 48],
+  },
+  dinosaur: {
+    step: 0.17,
+    mel: [67, 0, 67, 0, 74, 0, 72, 70, 67, 0, 67, 0, 75, 0, 74, 0, 67, 0, 67, 0, 79, 0, 77, 75, 74, 0, 72, 0, 70, 0, 0, 0,
+      72, 0, 75, 0, 79, 0, 77, 75, 74, 0, 70, 0, 67, 0, 0, 0, 70, 0, 72, 0, 74, 0, 70, 0, 67, 0, 62, 0, 67, 0, 0, 0],
+    bass: [43, 43, 46, 48, 43, 46, 45, 43],
+  },
+  crystal: {
+    step: 0.18,
+    mel: [84, 0, 88, 0, 91, 0, 88, 0, 83, 0, 86, 0, 91, 0, 86, 0, 81, 0, 84, 0, 88, 0, 84, 0, 79, 0, 83, 0, 86, 0, 0, 0,
+      81, 0, 84, 0, 89, 0, 84, 0, 83, 0, 86, 0, 91, 0, 86, 0, 88, 0, 86, 0, 84, 0, 83, 0, 84, 0, 0, 0, 0, 0, 0, 0],
+    bass: [48, 47, 45, 43, 41, 43, 48, 48],
+  },
+  kitchen: {
+    step: 0.15,
+    mel: [79, 76, 72, 76, 79, 0, 84, 0, 81, 77, 74, 77, 81, 0, 86, 0, 83, 79, 74, 79, 83, 0, 86, 83, 84, 0, 79, 0, 72, 0, 0, 0,
+      76, 79, 84, 79, 76, 0, 72, 0, 77, 81, 86, 81, 77, 0, 74, 0, 79, 83, 86, 83, 79, 77, 76, 74, 72, 0, 79, 0, 72, 0, 0, 0],
+    bass: [48, 50, 55, 48, 48, 53, 55, 48],
+  },
+  clock: {
+    step: 0.16,
+    mel: [76, 0, 79, 0, 76, 0, 72, 0, 74, 0, 77, 0, 74, 0, 71, 0, 72, 0, 76, 0, 79, 0, 84, 0, 83, 0, 79, 0, 76, 0, 74, 0,
+      76, 0, 81, 0, 79, 0, 76, 0, 74, 0, 79, 0, 77, 0, 74, 0, 72, 74, 76, 77, 79, 0, 74, 0, 72, 0, 0, 0, 67, 0, 0, 0],
+    bass: [48, 55, 45, 52, 41, 48, 43, 48],
+  },
+  aurora: {
+    step: 0.22,
+    mel: [81, 0, 0, 84, 0, 88, 0, 0, 86, 0, 84, 0, 81, 0, 0, 0, 79, 0, 0, 83, 0, 86, 0, 0, 84, 0, 83, 0, 79, 0, 0, 0,
+      77, 0, 81, 0, 84, 0, 88, 0, 86, 0, 84, 0, 83, 0, 79, 0, 81, 0, 84, 0, 88, 0, 91, 0, 88, 0, 0, 0, 0, 0, 0, 0],
+    bass: [45, 43, 41, 43, 45, 41, 43, 45],
+  },
+  rainbow: {
+    step: 0.15,
+    mel: [72, 76, 79, 84, 0, 84, 83, 84, 86, 0, 84, 83, 81, 0, 79, 0, 77, 81, 84, 88, 0, 86, 84, 81, 79, 0, 83, 0, 84, 0, 0, 0,
+      88, 0, 86, 84, 81, 0, 84, 0, 86, 0, 84, 83, 79, 0, 83, 0, 84, 0, 79, 0, 76, 0, 79, 0, 84, 0, 88, 0, 84, 0, 0, 0],
+    bass: [48, 55, 53, 48, 53, 55, 48, 48],
+  },
 };
 
 const Snd = {
@@ -189,7 +250,30 @@ const Snd = {
   },
 };
 
-function say(txt) {
+// ===== 中文语音配音（优先使用 Gemini TTS 预生成音频，自动回退浏览器朗读）=====
+let voiceEl = null;
+function duckMusic(on) {
+  if (Snd.mus && Snd.ac) {
+    try { Snd.mus.gain.setTargetAtTime(on ? 0.06 : 0.14, Snd.ac.currentTime, 0.04); }
+    catch (e) { Snd.mus.gain.value = on ? 0.06 : 0.14; }
+  }
+}
+function stopVoice() {
+  if (voiceEl) {
+    try { voiceEl.pause(); voiceEl.currentTime = 0; } catch (e) { /* 忽略 */ }
+  }
+  duckMusic(false);
+  try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* 忽略 */ }
+}
+function resolveVoiceSrc(txt) {
+  if (typeof VOICE_MAP === 'undefined' || !VOICE_MAP) return null;
+  if (VOICE_MAP[txt]) return VOICE_MAP[txt];
+  if (txt.endsWith('来啦！') && VOICE_MAP.__boss_appear__) return VOICE_MAP.__boss_appear__;
+  if (txt.startsWith('打败') && txt.endsWith('太棒了！') && VOICE_MAP.__boss_win__) return VOICE_MAP.__boss_win__;
+  if (txt.endsWith('得救啦！') && VOICE_MAP.__friend_saved__) return VOICE_MAP.__friend_saved__;
+  return null;
+}
+function sayFallback(txt) {
   if (save.muted) return;
   try {
     const s = window.speechSynthesis;
@@ -199,4 +283,23 @@ function say(txt) {
     u.lang = 'zh-CN'; u.rate = 1.05; u.pitch = 1.4; u.volume = 0.9;
     s.speak(u);
   } catch (e) { /* 不支持语音就算了 */ }
+}
+function say(txt) {
+  if (save.muted || !txt) return;
+  const src = resolveVoiceSrc(txt);
+  if (src && typeof Audio !== 'undefined') {
+    try {
+      stopVoice();
+      if (!voiceEl) voiceEl = new Audio();
+      voiceEl.src = src;
+      voiceEl.volume = 0.95;
+      voiceEl.onended = () => duckMusic(false);
+      voiceEl.onerror = () => { duckMusic(false); sayFallback(txt); };
+      duckMusic(true);
+      const p = voiceEl.play();
+      if (p && p.catch) p.catch(() => { duckMusic(false); });
+      return;
+    } catch (e) { duckMusic(false); }
+  }
+  sayFallback(txt);
 }

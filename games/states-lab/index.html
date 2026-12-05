@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>水滴变形实验室 - 水的三态变化与水循环</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+    <h1 class="game-title">水滴变形实验室 💧🔬</h1>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge">⭐ 0 / 36</span>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 3 大篇章导航 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章导航"></nav>
+    <!-- 当前篇章 4 关直选 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
+
+    <section class="workspace">
+      <!-- 左侧实验舞台 -->
+      <div class="stage-card">
+        <div class="question-bar">
+          <div id="question-text" class="question-text">正在加载实验任务...</div>
+          <div class="question-meta">
+            <button id="speak-btn" class="pill-btn" type="button" aria-label="语音读题">🔊 读题</button>
+            <span id="level-tag" class="level-tag">第 1 / 12 关</span>
+          </div>
+        </div>
+
+        <div class="canvas-frame">
+          <canvas id="stage-canvas" width="640" height="380" role="img" aria-label="水滴三态变化与微观水分子实验画布"></canvas>
+        </div>
+
+        <div class="stage-tools">
+          <button id="micro-toggle-btn" class="pill-btn active" type="button" aria-pressed="true">🔬 微观水分子放大镜：开</button>
+          <div class="status-pills">
+            <span id="state-badge" class="status-pill state-liquid">💧 液态（水）</span>
+            <span id="transition-badge" class="status-pill muted-pill">尚未发生物态变化</span>
+            <span id="evap-badge" class="status-pill evap-pill" hidden>蒸发速度：0.00</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右侧实验控制台 -->
+      <aside class="control-card">
+        <div class="controls-header">
+          <h2 class="panel-title">🎛️ 实验调节台</h2>
+          <span class="shortcut-tip">←/→ 调温 · Enter 验证</span>
+        </div>
+
+        <div class="controls-stack">
+          <!-- 主温度控制 -->
+          <div id="ctrl-temp" class="control-group">
+            <div class="ctrl-label-row">
+              <label id="temp-label" for="temp-slider" class="ctrl-label">🌡️ 烧杯温度</label>
+              <span id="temp-value" class="ctrl-val temp-val">20℃</span>
+            </div>
+            <div class="slider-row">
+              <button id="temp-dec" class="step-btn" type="button" aria-label="降低温度 5 度">-5℃</button>
+              <input id="temp-slider" class="lab-slider" type="range" min="-20" max="120" step="1" value="20">
+              <button id="temp-inc" class="step-btn" type="button" aria-label="升高温度 5 度">+5℃</button>
+            </div>
+            <div id="temp-presets" class="preset-row">
+              <button id="preset-ice" class="preset-btn ice" type="button">🧊 冰块降温</button>
+              <button id="preset-room" class="preset-btn" type="button">💧 常温 25℃</button>
+              <button id="preset-fire" class="preset-btn fire" type="button">🔥 酒精灯加热</button>
+            </div>
+          </div>
+
+          <!-- 次温度控制（高空 / 冷玻璃盖 / 可乐罐 / 室外气温） -->
+          <div id="ctrl-sky" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <label id="sky-label" for="sky-slider" class="ctrl-label">❄️ 高空温度</label>
+              <span id="sky-value" class="ctrl-val sky-val">20℃</span>
+            </div>
+            <div class="slider-row">
+              <button id="sky-dec" class="step-btn" type="button" aria-label="降低冷面或高空温度 5 度">-5℃</button>
+              <input id="sky-slider" class="lab-slider sky-slider" type="range" min="-20" max="45" step="1" value="20">
+              <button id="sky-inc" class="step-btn" type="button" aria-label="升高冷面或高空温度 5 度">+5℃</button>
+            </div>
+          </div>
+
+          <!-- 风力控制 -->
+          <div id="ctrl-wind" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🌬️ 空气流动（风力）</span>
+              <span id="wind-value" class="ctrl-val wind-val">0 级 无风</span>
+            </div>
+            <div id="wind-buttons" class="seg-group" role="group" aria-label="选择风力档位">
+              <button class="seg-btn" type="button" data-wind="0">0 无风</button>
+              <button class="seg-btn" type="button" data-wind="1">1 微风</button>
+              <button class="seg-btn" type="button" data-wind="2">2 和风</button>
+              <button class="seg-btn" type="button" data-wind="3">3 强风</button>
+            </div>
+          </div>
+
+          <!-- 展开面积控制 -->
+          <div id="ctrl-area" class="control-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">📐 展开面积</span>
+              <span id="area-value" class="ctrl-val area-val">叠成团（小）</span>
+            </div>
+            <div id="area-buttons" class="seg-group three" role="group" aria-label="选择展开面积">
+              <button class="seg-btn" type="button" data-area="1">叠成团</button>
+              <button class="seg-btn" type="button" data-area="2">半展开</button>
+              <button class="seg-btn" type="button" data-area="3">完全展开</button>
+            </div>
+          </div>
+
+          <!-- 生活侦探科学原理选择 -->
+          <div id="ctrl-choice" class="control-group choice-group" hidden>
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🔎 选出正确的科学原理</span>
+            </div>
+            <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学原理解释选项"></div>
+          </div>
+        </div>
+
+        <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
+
+        <div class="helper-row">
+          <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
+          <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
+        </div>
+
+        <div id="feedback-box" class="feedback-box" aria-live="polite">
+          动手调节实验装置，观察宏观现象与右侧微观水分子放大镜的变化吧！
+        </div>
+
+        <!-- 过关后展示的科学小卡片 -->
+        <section id="science-card" class="science-card" hidden aria-live="polite">
+          <div class="science-card-head">
+            <span class="science-badge">📘 科学小卡片</span>
+            <strong id="science-title" class="science-title"></strong>
+          </div>
+          <p id="science-body" class="science-body"></p>
+          <div id="science-formula" class="science-formula"></div>
+          <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+        </section>
+      </aside>
+    </section>
+  </main>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

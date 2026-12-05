@@ -29,6 +29,11 @@ const staticGames = new Set([
   'earth',
   'edu-game',
   'fanyingnengli',
+  'area-builder',
+  'states-lab',
+  'punctuation-theater',
+  'world-atlas',
+  'shape-counter',
   'melody-hopper',
   'cipher-breaker',
   'mineral-scale',
@@ -121,13 +126,13 @@ export function createGateway({ root, crownPort }) {
           hostname: '127.0.0.1',
           port: crownPort,
           method: req.method,
-          path: route.startsWith('/huang/')
-            ? req.url.slice('/huang'.length)
-            : req.url,
+          path: `${(route.startsWith('/huang/') ? route.slice('/huang'.length) : route)
+            .split('/').map(encodeURIComponent).join('/')}${url.search}`,
           headers: req.headers,
         },
         (response) => {
           res.writeHead(response.statusCode, response.headers);
+          response.on('error', () => res.destroy());
           response.pipe(res);
         },
       );
@@ -136,6 +141,8 @@ export function createGateway({ root, crownPort }) {
           reply(res, 502, '对战服务暂时不可用，请稍后重试。');
         else res.destroy();
       });
+      req.on('aborted', () => upstream.destroy());
+      res.on('close', () => upstream.destroy());
       req.pipe(upstream);
       return;
     }
@@ -194,15 +201,21 @@ export function createGateway({ root, crownPort }) {
     }
   });
   server.on('upgrade', (req, socket, head) => {
-    if (new URL(req.url, 'http://localhost').pathname !== '/ws')
-      return socket.destroy();
+    let url;
+    try {
+      url = new URL(req.url, 'http://localhost');
+    } catch {
+      return socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+    }
+    if (url.pathname !== '/ws') return socket.destroy();
     const upstream = http.request({
       hostname: '127.0.0.1',
       port: crownPort,
-      path: req.url,
+      path: `${url.pathname}${url.search}`,
       headers: req.headers,
     });
     upstream.on('upgrade', (response, peer, peerHead) => {
+      if (socket.destroyed) return peer.destroy();
       socket.write(
         `HTTP/1.1 ${response.statusCode} ${response.statusMessage}\r\n`,
       );
@@ -225,6 +238,7 @@ export function createGateway({ root, crownPort }) {
     });
     upstream.on('error', () => socket.destroy());
     socket.on('error', () => upstream.destroy());
+    socket.on('close', () => upstream.destroy());
     upstream.end();
   });
   return server;

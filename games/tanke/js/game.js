@@ -543,9 +543,24 @@ function useSkill(p) {
       }
       Snd.play('pup');
       break;
+    case 'clones':
+      p.cloneT = Math.max(p.cloneT, 12);
+      p.shieldT = Math.max(p.shieldT, 4);
+      g.turrets.push({ x: clamp(p.x - DX[p.dir] * 36, 30, MAP_W - 30), y: clamp(p.y - DY[p.dir] * 36, 30, MAP_H - 30), life: 12, cd: 0.4, kind: 'turret', owner: p, aim: a });
+      burstStars(p.x, p.y, 18, ['#2EE6D6', '#FFFFFF', '#FFE14D'], 200);
+      Snd.play('spawn');
+      break;
+    case 'rainbowStorm':
+      for (let i = 0; i < 12; i++) {
+        const ang = a + (i * Math.PI * 2) / 12;
+        g.bullets.push({ x: p.x + Math.cos(ang) * 24, y: p.y + Math.sin(ang) * 24, vx: Math.cos(ang) * 440, vy: Math.sin(ang) * 440, r: 10, player: true, owner: p, helper: true, dmg: p.atk * 2, kind: 'rainbow', pierce: true, hitSet: new Set(), freeze: 1.5, boom: 44, color: `hsl(${i * 30},95%,62%)` });
+      }
+      p.magnetT = Math.max(p.magnetT, 6);
+      g.shake = Math.max(g.shake, 8);
+      break;
   }
-  // 镜子怪看到你放大招会裂开
-  for (const e of g.tanks) if (e.type === 'boss' && !e.dead && e.key === 'mirror') { e.weakT = 3; addText(e.x, e.y - e.size / 2 - 16, '裂开啦！', '#FFE14D', 20); }
+  // 镜子怪和棱镜魔方看到你放大招会裂开
+  for (const e of g.tanks) if (e.type === 'boss' && !e.dead && (e.key === 'mirror' || e.key === 'prismBot')) { e.weakT = 3; addText(e.x, e.y - e.size / 2 - 16, '裂开啦！', '#FFE14D', 20); }
 }
 function laserBeam(p) {
   const g = G, dx = DX[p.dir], dy = DY[p.dir];
@@ -700,10 +715,12 @@ function killEnemy(e, chain) {
   if (big && !e.bd.child) {
     Meta.unlock('boss1');
     if (e.bd.kind !== 'mini') Meta.unlock('bossBig');
-    if (e.bd.kind === 'final') Meta.unlock('final');
+    if (e.key === 'mega') Meta.unlock('final');
+    if (e.key === 'galaxyMega') Meta.unlock('final200');
     save.bossKills[e.key] = (save.bossKills[e.key] || 0) + 1;
     Meta.stat('bosses');
-    if (BOSS_LIST.every(k => save.bossKills[k])) Meta.unlock('bossAll');
+    if (BOSS_LIST.filter(k => save.bossKills[k]).length >= 40) Meta.unlock('bossAll');
+    if (BOSS_LIST.every(k => save.bossKills[k])) Meta.unlock('bossAll80');
   }
   burstStars(e.x, e.y, big ? 50 : 14, ['#FFE14D', '#FF7AB6', '#7CF29A', '#7FD6FF', '#FFFFFF'], big ? 340 : 200);
   poof(e.x, e.y, big ? 16 : 6);
@@ -1255,12 +1272,15 @@ function win() {
     if (g.diff.id === 'hero') Meta.unlock('hero');
     if (g.bossKeys.length > 1) Meta.unlock('twin');
     if (L.n >= 50 && save.stars[49] > 0) Meta.unlock('world5');
+    if (L.n >= 150 && save.stars[149] > 0) Meta.unlock('world15');
     if (g.mode === 'survive') { Meta.stat('survived'); }
-    if (g.mode === 'push') { save.pushWins[L.n] = 1; if (LEVELS.filter(x => x.mode === 'push').every(x => save.pushWins[x.n])) Meta.unlock('pushAll'); }
+    if (g.mode === 'push') { save.pushWins[L.n] = 1; if (Object.keys(save.pushWins).length >= 5) Meta.unlock('pushAll'); }
     if (L.night && g.lostLives === 0) Meta.unlock('nightOwl');
     for (const p of g.players) save.tankWins[PLAYER_TANKS[p.tankIdx].id] = 1;
-    if (PLAYER_TANKS.every(t => save.tankWins[t.id])) Meta.unlock('allTanks');
-    if (WORLDS.every(w => save.owned.hat[w.trophy])) Meta.unlock('trophy10');
+    if (PLAYER_TANKS.slice(0, 7).every(t => save.tankWins[t.id])) Meta.unlock('allTanks');
+    if (PLAYER_TANKS.every(t => save.tankWins[t.id])) Meta.unlock('allTanks9');
+    if (WORLDS.filter(w => save.owned.hat[w.trophy]).length >= 10) Meta.unlock('trophy10');
+    if (WORLDS.every(w => save.owned.hat[w.trophy])) Meta.unlock('trophy20');
     PLAYER_TANKS.forEach((t, i) => { if (!before[i] && tankUnlocked(i)) { g.newTank = i; Meta.unlock(t.id); } });
     Meta.checkStars();
   }

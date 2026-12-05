@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>环游世界大冒险 - 七大洲四大洋与环球航线</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+    <h1 class="game-title">🌍 环游世界大冒险</h1>
+    <div class="top-stats">
+      <span id="total-stars" class="stat-badge star-badge">⭐ 0 / 48</span>
+      <button id="atlas-btn" class="pill-btn atlas-btn" type="button" aria-label="打开世界百科图鉴">📚 百科卡 <span id="card-count">0/16</span></button>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 3 大篇章导航 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="探索篇章导航"></nav>
+    <!-- 当前篇章关卡直选 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
+
+    <section class="workspace">
+      <!-- 左侧：航海世界地图舞台 -->
+      <div class="stage-card">
+        <div class="question-bar">
+          <div class="question-left">
+            <span id="mission-badge" class="mission-badge">🧭 探索定位</span>
+            <p id="question-text" class="question-text">正在展开世界航海图...</p>
+          </div>
+          <div class="question-meta">
+            <button id="speak-btn" class="pill-btn speak-btn" type="button" aria-label="语音读题">🔊 读题</button>
+            <span id="level-tag" class="level-tag">第 1 / 16 关</span>
+          </div>
+        </div>
+
+        <div class="canvas-frame">
+          <canvas
+            id="world-canvas"
+            width="900"
+            height="480"
+            tabindex="0"
+            role="application"
+            aria-label="世界航海交互地图：直接点击大洲或大洋作答，也可使用左右方向键切换区域并按回车确认"
+          ></canvas>
+          <div id="map-toast" class="map-toast" aria-live="polite"></div>
+        </div>
+
+        <div class="map-toolbar">
+          <div class="toolbar-group">
+            <button id="toggle-labels-btn" class="pill-btn" type="button" aria-pressed="false">🏷️ 显示名称标签</button>
+            <button id="hint-btn" class="pill-btn hint-pill" type="button">💡 航海提示</button>
+            <button id="reset-route-btn" class="pill-btn" type="button" style="display: none;">🔄 重置航线</button>
+            <button id="replay-voyage-btn" class="pill-btn replay-pill" type="button" style="display: none;">⛵ 再看航行</button>
+          </div>
+          <div class="toolbar-status" id="hover-status">直接点击地图，或用右侧快捷按钮作答</div>
+        </div>
+      </div>
+
+      <!-- 右侧：任务控制与快捷定位面板 -->
+      <aside class="side-panel">
+        <!-- 任务焦点卡（根据篇章变化：定位指南 / 动物地标卡 / 船长航线单） -->
+        <div id="mission-focus" class="mission-focus"></div>
+
+        <!-- 实时鼓励与地理反馈 -->
+        <div id="feedback-box" class="feedback-box" role="status" aria-live="polite">
+          点击地图上的大洲或大洋开始探索吧！
+        </div>
+
+        <!-- 通关操作条 -->
+        <div id="next-bar" class="next-bar" style="display: none;">
+          <button id="open-card-btn" class="pill-btn card-review-btn" type="button">🃏 查看百科卡</button>
+          <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+        </div>
+
+        <!-- 无障碍快捷按钮区（支持键盘 Tab/Enter 及手机端精准点选） -->
+        <div class="quick-pad">
+          <div class="quick-group">
+            <div class="quick-title">🗺️ 七大洲快捷定位</div>
+            <div id="continent-buttons" class="region-grid" role="group" aria-label="七大洲快捷按钮"></div>
+          </div>
+          <div class="quick-group">
+            <div class="quick-title">🌊 四大洋快捷定位</div>
+            <div id="ocean-buttons" class="region-grid ocean-grid" role="group" aria-label="四大洋快捷按钮"></div>
+          </div>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <!-- 过关解锁：世界百科知识卡弹窗 -->
+  <div id="card-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="card-modal-title" hidden>
+    <div class="modal-card knowledge-card">
+      <div class="card-ribbon">✨ 世界百科知识卡已收录 ✨</div>
+      <div class="card-header-row">
+        <div id="card-emoji" class="card-emoji">🐼</div>
+        <div class="card-title-wrap">
+          <h2 id="card-modal-title" class="card-modal-title">亚洲 · 世界第一大洲</h2>
+          <div id="card-stars" class="card-stars">⭐⭐⭐ 完美探索！</div>
+        </div>
+      </div>
+      <p id="card-summary" class="card-summary"></p>
+      <ul id="card-facts" class="card-facts"></ul>
+      <div class="modal-actions">
+        <button id="card-stay-btn" class="pill-btn" type="button">🗺️ 留在本关看地图</button>
+        <button id="card-next-btn" class="next-btn" type="button">下一关出发 ➔</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 收集图鉴弹窗：浏览全部 16 张百科知识卡 -->
+  <div id="atlas-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="atlas-modal-title" hidden>
+    <div class="modal-card atlas-gallery-card">
+      <div class="gallery-header">
+        <div>
+          <h2 id="atlas-modal-title" class="card-modal-title">📚 我的世界百科图鉴</h2>
+          <p id="atlas-progress-text" class="gallery-subtitle">已点亮 0 / 16 张知识卡</p>
+        </div>
+        <button id="close-atlas-btn" class="pill-btn" type="button" aria-label="关闭百科图鉴">✕ 关闭</button>
+      </div>
+      <div id="atlas-grid" class="atlas-grid"></div>
+    </div>
+  </div>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

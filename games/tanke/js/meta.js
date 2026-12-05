@@ -7,7 +7,7 @@ function defaultSave() {
     owned: { hat: {}, paint: {}, sticker: {} }, skins: {}, up: { hp: 0, atk: 0, spd: 0, energy: 0 },
     ach: {}, stats: { kills: 0, pups: 0, skills: 0, coins: 0, pushes: 0, portals: 0, jumps: 0, bosses: 0, rescued: 0, collected: 0, survived: 0, mirrored: 0 },
     tutorialDone: false, custom: [null, null, null], lastLevel: null,
-    ver: 3, skipped: [], seen: { e: {}, t: {}, p: {} }, bossKills: {}, tankWins: {}, pushWins: {},
+    ver: 4, skipped: [], seen: { e: {}, t: {}, p: {} }, bossKills: {}, tankWins: {}, pushWins: {},
   };
 }
 // 把缺的字段补上（兼容老存档）
@@ -21,8 +21,8 @@ function fillSave(s) {
   const num = (v, lo, hi, def) => { v = Math.floor(Number(v)); return Number.isFinite(v) ? clamp(v, lo, hi) : def; };
   if (!Array.isArray(s.tanks)) s.tanks = d.tanks;
   if (typeof s.tank === 'number' && !s._migrated) { s.tanks[0] = s.tank; s._migrated = true; }
-  // v2 → v3：第 1–20 关的星星原样对应新的第 1–20 关
-  if (!s.ver || s.ver < 3) s.ver = 3;
+  // v2/v3 → v4：老存档的星星原样保留，自动扩充至 200 关
+  if (!s.ver || s.ver < 4) s.ver = 4;
   s.stars = s.stars.slice(0, LEVELS.length).map(v => num(v, 0, 3, 0));
   const tankOk = i => !PLAYER_TANKS[i].unlock || (s.stars[PLAYER_TANKS[i].unlock - 1] || 0) > 0;
   const tk = (v, def) => { const i = num(v, 0, PLAYER_TANKS.length - 1, def); return tankOk(i) ? i : def; };
@@ -104,7 +104,9 @@ const Meta = {
     if (total >= 30) this.unlock('stars30');
     if (total >= 60) this.unlock('stars60');
     if (total >= 150) this.unlock('stars150');
-    if (total >= LEVELS.length * 3) this.unlock('stars300');
+    if (total >= 300) this.unlock('stars300');
+    if (total >= 450) this.unlock('stars450');
+    if (total >= LEVELS.length * 3) this.unlock('stars600');
   },
   unlock(id) {
     if (save.ach[id]) return;

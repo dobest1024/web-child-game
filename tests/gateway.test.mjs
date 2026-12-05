@@ -1,9 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { createGateway } from '../server/gateway.mjs';
 import { games } from '../portal/games.js';
+
+function rawRequest(port, request) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(port, '127.0.0.1', () => socket.end(request));
+    let response = '';
+    socket.setTimeout(3000, () => socket.destroy(new Error('request timed out')));
+    socket.on('data', (chunk) => { response += chunk; });
+    socket.on('error', reject);
+    socket.on('close', () => resolve(response));
+  });
+}
 
 test('unified game gateway', async (t) => {
   const upstream = http.createServer((req, res) => {
@@ -31,9 +45,9 @@ test('unified game gateway', async (t) => {
   });
 
   await t.test(
-    'all 56 game entries open, including the built cube game',
+    'all 61 game entries open, including the built cube game',
     async () => {
-      assert.equal(games.length, 56);
+      assert.equal(games.length, 61);
       assert.equal(new Set(games.map((game) => game.id)).size, games.length);
       for (const game of games) {
         const response = await fetch(`${base}${game.path}`);
@@ -83,8 +97,13 @@ test('unified game gateway', async (t) => {
       assert.equal((await fetch(`${base}/${game}/`, { method: 'POST' })).status, 405);
     }
   });
-  await t.test('thirty new thinking, learning, and puzzle games expose their entry assets', async () => {
+  await t.test('thirty-five new thinking, learning, and puzzle games expose their entry assets', async () => {
     for (const game of [
+      'area-builder',
+      'states-lab',
+      'punctuation-theater',
+      'world-atlas',
+      'shape-counter',
       'melody-hopper',
       'cipher-breaker',
       'mineral-scale',
@@ -142,7 +161,7 @@ test('unified game gateway', async (t) => {
     }
   });
   await t.test('audio credit files are served as plain text', async () => {
-    for (const game of ['word-adventure', 'pinyin-adventure', 'poetry-adventure', 'hanzi-blocks']) {
+    for (const game of ['word-adventure', 'pinyin-adventure', 'poetry-adventure', 'hanzi-blocks', 'tanke', 'shape-counter', 'area-builder', 'states-lab', 'punctuation-theater', 'world-atlas']) {
       const response = await fetch(`${base}/${game}/audio/CREDITS.txt`);
       assert.equal(response.status, 200, game);
       assert.match(response.headers.get('content-type'), /^text\/plain/);
@@ -174,8 +193,18 @@ test('unified game gateway', async (t) => {
         (await (await fetch(`${base}/huang/?room=ABC123`)).json()).path,
         '/?room=ABC123',
       );
+      assert.equal(
+        (await (await fetch(`${base}/%68uang/?room=ABC123`)).json()).path,
+        '/?room=ABC123',
+      );
     },
   );
+  await t.test('malformed upgrade URLs are rejected without stopping the gateway', async () => {
+    const response = await rawRequest(gateway.address().port,
+      'GET http://[ HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
+    assert.match(response, /^HTTP\/1.1 400/);
+    assert.equal((await fetch(`${base}/`)).status, 200);
+  });
   await t.test(
     'invitation links return through the portal player',
     async () => {
@@ -221,6 +250,11 @@ test('unified game gateway', async (t) => {
         '/cipher-breaker',
         '/mineral-scale',
         '/wind-sailor',
+        '/area-builder',
+        '/states-lab',
+        '/punctuation-theater',
+        '/world-atlas',
+        '/shape-counter',
         '/number-slide',
         '/tangram',
         '/one-stroke',
@@ -258,4 +292,57 @@ test('unified game gateway', async (t) => {
       assert.equal((await fetch(`${base}/`, { method: 'POST' })).status, 405);
     },
   );
+});
+
+test('cancelled HTTP requests close the pending upstream connection', async (t) => {
+  let received;
+  const pending = new Promise((resolve) => { received = resolve; });
+  const upstream = http.createServer((req, res) => received(res));
+  await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  const gateway = createGateway({ root: process.cwd(), crownPort: upstream.address().port });
+  await new Promise((resolve) => gateway.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    gateway.closeAllConnections();
+    upstream.closeAllConnections();
+    gateway.close();
+    upstream.close();
+  });
+  const request = http.get(`http://127.0.0.1:${gateway.address().port}/api/pending`);
+  request.on('error', () => {});
+  const response = await pending;
+  const closed = once(response, 'close', { signal: AbortSignal.timeout(3000) });
+  request.destroy();
+  await closed;
+});
+
+test('failed startup reports a nonzero exit status', async () => {
+  const child = spawn(process.execPath, ['server/start.mjs'], {
+    cwd: fileURLToPath(new URL('../', import.meta.url)),
+    env: { ...process.env, PORT: 'invalid' },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  const [code] = await once(child, 'exit', { signal: AbortSignal.timeout(15000) });
+  assert.equal(code, 1, stderr);
+  assert.match(stderr, /port/);
+});
+
+test('Crown service rejects malformed HTTP and upgrade URLs and remains healthy', async (t) => {
+  const reserve = net.createServer();
+  await new Promise((resolve) => reserve.listen(0, '127.0.0.1', resolve));
+  const port = reserve.address().port;
+  await new Promise((resolve) => reserve.close(resolve));
+  const child = spawn(process.execPath, ['server/local.js'], {
+    cwd: fileURLToPath(new URL('../games/huang/', import.meta.url)),
+    env: { ...process.env, PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(() => child.kill('SIGTERM'));
+  await once(child.stdout, 'data', { signal: AbortSignal.timeout(5000) });
+  for (const headers of ['Connection: close', 'Connection: Upgrade\r\nUpgrade: websocket']) {
+    const response = await rawRequest(port, `GET http://[ HTTP/1.1\r\nHost: localhost\r\n${headers}\r\n\r\n`);
+    assert.match(response, /^HTTP\/1.1 400/);
+  }
+  assert.equal((await fetch(`http://127.0.0.1:${port}/health`)).status, 200);
 });

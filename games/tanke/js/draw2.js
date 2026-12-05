@@ -28,6 +28,47 @@ function groundDeco(c, theme, R, x, y, th) {
       if (R() < 0.2) { c.fillStyle = '#C77BDB'; circle(c, x, y, 2.5); c.fill(); }
       else { c.strokeStyle = 'rgba(120,100,160,.25)'; c.lineWidth = 1.5; c.strokeRect(x - 6, y - 4, 12, 8); }
       break;
+    case 'cloud':
+      c.fillStyle = 'rgba(255,255,255,.75)';
+      circle(c, x - 4, y, 4); c.fill(); circle(c, x, y - 2, 5); c.fill(); circle(c, x + 4, y, 4); c.fill();
+      break;
+    case 'bamboo':
+      if (R() < 0.35) { c.fillStyle = '#52B788'; c.save(); c.translate(x, y); c.rotate(R() * 6); c.beginPath(); c.ellipse(0, 0, 6, 2, 0, 0, Math.PI * 2); c.fill(); c.restore(); }
+      else { c.strokeStyle = 'rgba(60,130,65,.3)'; c.lineWidth = 2; c.beginPath(); c.moveTo(x - 5, y); c.lineTo(x + 5, y); c.stroke(); }
+      break;
+    case 'pirate':
+      if (R() < 0.25) { c.fillStyle = '#FFE066'; circle(c, x, y, 2.5); c.fill(); }
+      else { c.strokeStyle = 'rgba(180,135,70,.35)'; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, 4, 0, Math.PI); c.stroke(); }
+      break;
+    case 'music':
+      c.fillStyle = pickR(R, ['#F06595', '#845EF7', '#4DABF7', '#FFD43B']);
+      circle(c, x, y, 2.6); c.fill();
+      c.fillRect(x + 1.8, y - 7, 1.5, 7);
+      break;
+    case 'dinosaur':
+      c.fillStyle = 'rgba(130,150,75,.45)';
+      circle(c, x, y, 3); c.fill(); circle(c, x - 3, y - 3.5, 1.4); c.fill(); circle(c, x, y - 4.5, 1.4); c.fill(); circle(c, x + 3, y - 3.5, 1.4); c.fill();
+      break;
+    case 'crystal':
+      c.fillStyle = pickR(R, ['rgba(129,140,248,.45)', 'rgba(56,189,248,.45)', 'rgba(244,114,182,.4)']);
+      c.beginPath(); c.moveTo(x, y - 5); c.lineTo(x + 3.5, y); c.lineTo(x, y + 5); c.lineTo(x - 3.5, y); c.closePath(); c.fill();
+      break;
+    case 'kitchen':
+      c.fillStyle = R() < 0.5 ? 'rgba(244,145,92,.25)' : 'rgba(255,255,255,.55)';
+      c.fillRect(x - 4, y - 4, 8, 8);
+      break;
+    case 'clock':
+      c.strokeStyle = 'rgba(140,105,65,.3)'; c.lineWidth = 1.5;
+      circle(c, x, y, 4); c.stroke();
+      break;
+    case 'aurora':
+      c.fillStyle = pickR(R, ['rgba(78,205,196,.6)', 'rgba(167,139,250,.6)', 'rgba(255,255,255,.75)']);
+      if (R() < 0.25) { starPath(c, x, y, 3.5, 1.4, 4, 0); c.fill(); } else { circle(c, x, y, 1 + R() * 1.4); c.fill(); }
+      break;
+    case 'rainbow':
+      c.fillStyle = pickR(R, ['#FF8787', '#FFD43B', '#69DB7C', '#74C0FC', '#DA77F2']);
+      starPath(c, x, y, 3.2, 1.5, 5, R() * 3); c.fill();
+      break;
   }
 }
 
@@ -51,7 +92,7 @@ function drawCellNew(c, g, v, x, y, px, py, time) {
       return true;
     }
     case FLOW: {
-      const d = g.flow[y * GW + x], belt = g.theme === 'factory';
+      const d = g.flow[y * GW + x], belt = isBeltTheme(g.theme);
       c.fillStyle = belt ? '#7A8396' : 'rgba(70,170,240,.32)'; c.fillRect(px, py, C, C);
       if (belt) { c.fillStyle = '#5E6779'; for (let i = 0; i < 2; i++) c.fillRect(px + (DY[d] ? 0 : i * 12), py + (DY[d] ? i * 12 : 0), DY[d] ? C : 2, DY[d] ? 2 : C); }
       const k = ((time * (belt ? 1.6 : 1)) % 1) * C;
@@ -179,6 +220,33 @@ function drawGem(c, x, y, kind, time) {
     c.beginPath(); c.moveTo(18, -7); c.lineTo(9, 0); c.lineTo(18, 7); c.closePath(); c.fill(); c.stroke();
     c.fillStyle = '#FFE14D'; circle(c, 0, 0, 10); c.fill(); c.stroke();
     c.strokeStyle = '#FF6FAE'; c.lineWidth = 2; c.beginPath(); c.arc(0, 0, 5, 0, 4.5); c.stroke();
+  } else if (kind === 'feather') {
+    c.rotate(-0.4 + Math.sin(time * 3 + x) * 0.15);
+    c.fillStyle = '#FFFFFF'; c.beginPath(); c.ellipse(0, 0, 14, 7, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+    c.strokeStyle = '#7FD6FF'; c.lineWidth = 2; c.beginPath(); c.moveTo(-12, 0); c.lineTo(14, 0); c.stroke();
+  } else if (kind === 'bamboo') {
+    c.fillStyle = '#7ED957'; c.beginPath(); c.moveTo(-9, 12); c.lineTo(0, -14); c.lineTo(9, 12); c.closePath(); c.fill(); c.stroke();
+    c.strokeStyle = '#3B8A34'; c.lineWidth = 2; c.beginPath(); c.moveTo(-5, 4); c.lineTo(5, 4); c.moveTo(-3, -3); c.lineTo(3, -3); c.stroke();
+  } else if (kind === 'coinGem') {
+    c.fillStyle = '#FFD23F'; circle(c, 0, 0, 12); c.fill(); c.stroke();
+    c.fillStyle = '#FF7A59'; starPath(c, 0, 0, 6, 3, 4, 0); c.fill();
+  } else if (kind === 'note') {
+    c.fillStyle = '#FF6FAE'; circle(c, -4, 7, 6); c.fill(); c.stroke();
+    c.fillRect(0, -12, 4, 19); c.strokeRect(0, -12, 4, 19);
+    c.beginPath(); c.moveTo(4, -12); c.quadraticCurveTo(14, -8, 12, 0); c.lineTo(4, -5); c.closePath(); c.fill(); c.stroke();
+  } else if (kind === 'amber') {
+    c.fillStyle = '#FF9F43'; c.beginPath(); c.ellipse(0, 0, 11, 13, 0.2, 0, Math.PI * 2); c.fill(); c.stroke();
+    c.fillStyle = '#FFE88A'; circle(c, -3, -4, 3.5); c.fill();
+  } else if (kind === 'crystal') {
+    c.fillStyle = '#7FE3FF'; c.beginPath(); c.moveTo(0, -15); c.lineTo(10, 0); c.lineTo(0, 15); c.lineTo(-10, 0); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = '#FFFFFF'; c.beginPath(); c.moveTo(0, -10); c.lineTo(4, 0); c.lineTo(0, 4); c.lineTo(-4, 0); c.closePath(); c.fill();
+  } else if (kind === 'donut') {
+    c.fillStyle = '#FDBA74'; circle(c, 0, 0, 13); c.fill(); c.stroke();
+    c.fillStyle = '#FF6FAE'; circle(c, 0, 0, 10); c.fill();
+    c.fillStyle = '#FFF4DC'; circle(c, 0, 0, 4.5); c.fill(); c.stroke();
+  } else if (kind === 'crown') {
+    c.fillStyle = `hsl(${(time * 90) % 360},90%,65%)`;
+    c.beginPath(); c.moveTo(-13, 9); c.lineTo(-13, -6); c.lineTo(-5, 0); c.lineTo(0, -11); c.lineTo(5, 0); c.lineTo(13, -6); c.lineTo(13, 9); c.closePath(); c.fill(); c.stroke();
   } else {
     c.rotate(Math.sin(time * 2 + x) * 0.2);
     c.fillStyle = '#FFE14D'; starPath(c, 0, 0, 15, 7, 5, 0); c.fill(); c.stroke();
@@ -206,15 +274,23 @@ function drawCage(c, k, time) {
 }
 // 小伙伴：小动物头像
 function drawFriend(c, x, y, name, time, scared) {
-  const col = { 小兔子: ['#FFFFFF', '#FFB3C7'], 小企鹅: ['#3B4A6B', '#FFFFFF'], 小骆驼: ['#E3B46A', '#C98A3E'], 小熊软糖: ['#FF8A5C', '#FFC2A6'], 小海龟: ['#5ED6A8', '#2E9E74'], 小松鼠: ['#C9824A', '#FFE0C2'], 小恐龙: ['#7ED957', '#3E9B2A'], 玩具熊: ['#C9935A', '#FFE0C2'], 小外星人: ['#9AE6B4', '#3E9A6A'], 小精灵: ['#FFE88A', '#FFB3E6'] }[name] || ['#FFFFFF', '#FFB3C7'];
+  const col = {
+    小兔子: ['#FFFFFF', '#FFB3C7'], 小企鹅: ['#3B4A6B', '#FFFFFF'], 小骆驼: ['#E3B46A', '#C98A3E'], 小熊软糖: ['#FF8A5C', '#FFC2A6'], 小海龟: ['#5ED6A8', '#2E9E74'],
+    小松鼠: ['#C9824A', '#FFE0C2'], 小恐龙: ['#7ED957', '#3E9B2A'], 玩具熊: ['#C9935A', '#FFE0C2'], 小外星人: ['#9AE6B4', '#3E9A6A'], 小精灵: ['#FFE88A', '#FFB3E6'],
+    小云朵: ['#FFFFFF', '#BDEBFF'], 小熊猫: ['#FFFFFF', '#26324A'], 小鹦鹉: ['#FF6B6B', '#FFE14D'], 小音符: ['#FF8AD8', '#FFE14D'], 小翼龙: ['#6AD49B', '#FFE88A'],
+    小鼹鼠: ['#A17C6B', '#FFD1C1'], 小布丁: ['#FFE88A', '#D97706'], 小猫头鹰: ['#C49B66', '#FFF3D6'], 小独角兽: ['#FFFFFF', '#FF9AD5'], 小彩虹龙: ['#7FE3FF', '#FFE14D'],
+  }[name] || ['#FFFFFF', '#FFB3C7'];
   const bob = Math.sin(time * 6) * 1.5;
   c.save(); c.translate(x, y + bob);
   c.strokeStyle = OUT; c.lineWidth = 2;
   c.fillStyle = col[0];
   if (name === '小兔子') { c.beginPath(); c.ellipse(-5, -14, 3.5, 8, -0.2, 0, Math.PI * 2); c.fill(); c.stroke(); c.beginPath(); c.ellipse(5, -14, 3.5, 8, 0.2, 0, Math.PI * 2); c.fill(); c.stroke(); }
-  else if (name === '小熊软糖' || name === '玩具熊' || name === '小松鼠') { circle(c, -9, -9, 4.5); c.fill(); c.stroke(); circle(c, 9, -9, 4.5); c.fill(); c.stroke(); }
+  else if (name === '小熊软糖' || name === '玩具熊' || name === '小松鼠' || name === '小鼹鼠') { circle(c, -9, -9, 4.5); c.fill(); c.stroke(); circle(c, 9, -9, 4.5); c.fill(); c.stroke(); }
+  else if (name === '小熊猫') { c.fillStyle = '#26324A'; circle(c, -9, -9, 4.8); c.fill(); c.stroke(); circle(c, 9, -9, 4.8); c.fill(); c.stroke(); c.fillStyle = col[0]; }
   else if (name === '小外星人') { c.beginPath(); c.moveTo(-5, -10); c.lineTo(-8, -18); c.moveTo(5, -10); c.lineTo(8, -18); c.stroke(); circle(c, -8, -19, 2); c.fill(); circle(c, 8, -19, 2); c.fill(); }
-  else if (name === '小精灵') { c.fillStyle = 'rgba(200,240,255,.8)'; c.beginPath(); c.ellipse(-12, -2, 6, 9, -0.5, 0, Math.PI * 2); c.fill(); c.beginPath(); c.ellipse(12, -2, 6, 9, 0.5, 0, Math.PI * 2); c.fill(); c.fillStyle = col[0]; }
+  else if (name === '小精灵' || name === '小鹦鹉' || name === '小翼龙' || name === '小彩虹龙') { c.fillStyle = name === '小精灵' ? 'rgba(200,240,255,.8)' : col[1]; c.beginPath(); c.ellipse(-12, -2, 6, 9, -0.5, 0, Math.PI * 2); c.fill(); c.beginPath(); c.ellipse(12, -2, 6, 9, 0.5, 0, Math.PI * 2); c.fill(); c.fillStyle = col[0]; }
+  else if (name === '小独角兽') { c.fillStyle = '#FFE14D'; c.beginPath(); c.moveTo(-3, -10); c.lineTo(0, -20); c.lineTo(3, -10); c.closePath(); c.fill(); c.stroke(); c.fillStyle = col[0]; }
+  else if (name === '小猫头鹰') { c.beginPath(); c.moveTo(-9, -7); c.lineTo(-11, -15); c.lineTo(-4, -10); c.closePath(); c.fill(); c.stroke(); c.beginPath(); c.moveTo(9, -7); c.lineTo(11, -15); c.lineTo(4, -10); c.closePath(); c.fill(); c.stroke(); }
   circle(c, 0, 0, 11); c.fill(); c.stroke();
   c.fillStyle = col[1]; c.beginPath(); c.ellipse(0, 4, 6, 4, 0, 0, Math.PI * 2); c.fill();
   c.fillStyle = OUT; circle(c, -4, -2, 1.8); c.fill(); circle(c, 4, -2, 1.8); c.fill();
@@ -588,6 +664,115 @@ function drawBossDeco(c, e, bd, time, back) {
     case 'mirror':
       if (back) { c.strokeStyle = '#FFD23F'; c.lineWidth = 6; c.beginPath(); c.ellipse(0, 0, s * 0.5, s * 0.58, 0, 0, Math.PI * 2); c.stroke(); }
       else { const k = (time * 0.7) % 1; c.fillStyle = 'rgba(255,255,255,.6)'; c.beginPath(); c.moveTo(-w / 2 + k * w, top); c.lineTo(-w / 2 + k * w + 6, top); c.lineTo(-w / 2 + k * w - 6, top + hh); c.lineTo(-w / 2 + k * w - 12, top + hh); c.closePath(); c.fill(); if (e.weakT > 0) { c.strokeStyle = OUT; c.lineWidth = 1.5; c.beginPath(); c.moveTo(-w * 0.3, top); c.lineTo(-w * 0.05, top + hh * 0.4); c.lineTo(w * 0.15, top + hh * 0.2); c.lineTo(w * 0.35, top + hh); c.stroke(); } }
+      break;
+    // ===== 世界 11–20 新增 Boss 装饰 =====
+    case 'cloud':
+      if (back) { c.fillStyle = '#FFFFFF'; for (const [ox, oy, rr2] of [[-0.45, -0.1, 0.24], [0.45, -0.1, 0.24], [0, -0.45, 0.28]]) { circle(c, ox * s, oy * s, rr2 * s); c.fill(); c.stroke(); } }
+      break;
+    case 'wind':
+      if (back) { c.save(); c.rotate(time * 4); c.strokeStyle = '#38BDF8'; c.lineWidth = 4; for (let i = 0; i < 3; i++) { c.beginPath(); c.arc(0, 0, s * 0.52 + i * 5, i * 2.1, i * 2.1 + 1.8); c.stroke(); } c.restore(); }
+      break;
+    case 'bird': case 'phoenix': {
+      const flap = Math.sin(time * 8) * 8;
+      if (back) {
+        c.fillStyle = bd.deco === 'phoenix' ? '#F472B6' : bd.body;
+        for (const sx of [-1, 1]) { c.beginPath(); c.moveTo(sx * s * 0.35, 0); c.quadraticCurveTo(sx * s * 0.78, -22 + flap, sx * s * 0.68, 12 + flap * 0.5); c.closePath(); c.fill(); c.stroke(); }
+      } else {
+        c.fillStyle = '#FFE14D'; c.beginPath(); c.moveTo(-6, top + hh * 0.58); c.lineTo(6, top + hh * 0.58); c.lineTo(0, top + hh * 0.58 + 12); c.closePath(); c.fill(); c.stroke();
+      }
+      break;
+    }
+    case 'bamboo':
+      if (!back) { c.fillStyle = '#52B788'; c.beginPath(); c.moveTo(-w * 0.55, top + 3); c.lineTo(0, top - 24); c.lineTo(w * 0.55, top + 3); c.closePath(); c.fill(); c.stroke(); }
+      break;
+    case 'monkey':
+      if (back) for (const sx of [-1, 1]) { c.fillStyle = bd.body; circle(c, sx * w * 0.58, top + hh * 0.3, 10); c.fill(); c.stroke(); c.fillStyle = '#FFE0C2'; circle(c, sx * w * 0.58, top + hh * 0.3, 5); c.fill(); }
+      else { c.fillStyle = '#FFD23F'; c.strokeStyle = '#D97706'; c.lineWidth = 3; c.beginPath(); c.ellipse(0, top - 2, w * 0.42, 5, 0, 0, Math.PI * 2); c.stroke(); }
+      break;
+    case 'panda':
+      if (back) for (const sx of [-1, 1]) { c.fillStyle = '#26324A'; circle(c, sx * w * 0.48, top + 2, 13); c.fill(); c.stroke(); }
+      else { c.fillStyle = '#FF5D5D'; c.fillRect(-w * 0.48, top - 2, w * 0.96, 6); }
+      break;
+    case 'pirate':
+      if (!back) {
+        c.fillStyle = '#2B3445'; c.beginPath(); c.moveTo(-w * 0.72, top + 4); c.quadraticCurveTo(0, top - 34, w * 0.72, top + 4); c.closePath(); c.fill(); c.stroke();
+        c.fillStyle = '#FFD23F'; starPath(c, 0, top - 11, 7, 3.2, 5, 0); c.fill();
+      }
+      break;
+    case 'drum':
+      if (back) { c.fillStyle = '#FFD23F'; rr(c, -s * 0.55, -s * 0.3, s * 1.1, s * 0.6, 10); c.fill(); c.stroke(); }
+      else { for (const sx of [-1, 1]) { c.strokeStyle = '#8B5A2B'; c.lineWidth = 4; c.beginPath(); c.moveTo(sx * w * 0.35, top); c.lineTo(sx * w * 0.6, top - 18); c.stroke(); c.fillStyle = '#FFFFFF'; circle(c, sx * w * 0.6, top - 18, 5); c.fill(); c.stroke(); } }
+      break;
+    case 'piano':
+      if (!back) {
+        c.fillStyle = '#FFFFFF'; rr(c, -w * 0.55, top - 14, w * 1.1, 16, 4); c.fill(); c.stroke();
+        c.fillStyle = '#26324A'; for (let i = -2; i <= 2; i++) if (i !== 0) c.fillRect(i * (w * 0.19) - 3, top - 14, 6, 10);
+      }
+      break;
+    case 'trumpet':
+      if (!back) { c.fillStyle = '#FFD23F'; c.beginPath(); c.moveTo(-8, top + 2); c.lineTo(-18, top - 22); c.lineTo(18, top - 22); c.lineTo(8, top + 2); c.closePath(); c.fill(); c.stroke(); }
+      break;
+    case 'dj':
+      if (!back) {
+        c.strokeStyle = '#2EE6D6'; c.lineWidth = 5; c.beginPath(); c.arc(0, top + 12, w * 0.62, Math.PI, 0); c.stroke();
+        c.fillStyle = '#FF6FAE'; for (const sx of [-1, 1]) { rr(c, sx * w * 0.62 - 7, top + 2, 14, 22, 5); c.fill(); c.stroke(); }
+      }
+      break;
+    case 'trex':
+      if (!back) {
+        c.fillStyle = '#FFE14D';
+        for (const [ox, oy] of [[-w * 0.32, -16], [0, -22], [w * 0.32, -16]]) { c.beginPath(); c.moveTo(ox - 5, top + 4); c.lineTo(ox, top + oy); c.lineTo(ox + 5, top + 4); c.closePath(); c.fill(); c.stroke(); }
+      }
+      break;
+    case 'bat':
+      if (back) {
+        const fl = Math.sin(time * 9) * 6;
+        c.fillStyle = bd.dark;
+        for (const sx of [-1, 1]) { c.beginPath(); c.moveTo(sx * s * 0.3, 0); c.lineTo(sx * s * 0.78, -16 + fl); c.lineTo(sx * s * 0.62, 12 + fl); c.lineTo(sx * s * 0.45, 4); c.closePath(); c.fill(); c.stroke(); }
+      }
+      break;
+    case 'prism': case 'crystal':
+      if (back) {
+        c.fillStyle = bd.deco === 'prism' ? '#7FE3FF' : '#A5B4FC';
+        for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2 + time * 0.6; c.beginPath(); c.moveTo(Math.cos(a) * s * 0.38, Math.sin(a) * s * 0.38); c.lineTo(Math.cos(a + 0.15) * s * 0.62, Math.sin(a + 0.15) * s * 0.62); c.lineTo(Math.cos(a - 0.15) * s * 0.62, Math.sin(a - 0.15) * s * 0.62); c.closePath(); c.fill(); c.stroke(); }
+      }
+      break;
+    case 'toaster':
+      if (!back) { c.fillStyle = '#D97706'; rr(c, -w * 0.35, top - 16, w * 0.7, 18, 6); c.fill(); c.stroke(); }
+      break;
+    case 'pizza':
+      if (back) { c.fillStyle = '#F59E0B'; circle(c, 0, 0, s * 0.56); c.fill(); c.stroke(); c.fillStyle = '#FDE047'; circle(c, 0, 0, s * 0.48); c.fill(); c.fillStyle = '#EF4444'; for (let i = 0; i < 5; i++) { const a = i * 1.25 + time; circle(c, Math.cos(a) * s * 0.32, Math.sin(a) * s * 0.32, 5); c.fill(); } }
+      break;
+    case 'chef':
+      if (!back) {
+        c.fillStyle = '#FFFFFF'; rr(c, -w * 0.4, top - 14, w * 0.8, 16, 4); c.fill(); c.stroke();
+        for (const [ox, oy, rr2] of [[-0.28, -22, 11], [0, -28, 13], [0.28, -22, 11]]) { circle(c, ox * w, top + oy, rr2); c.fill(); c.stroke(); }
+      }
+      break;
+    case 'gear':
+      if (back) { c.save(); c.rotate(time * 2); c.fillStyle = '#FACC15'; c.beginPath(); for (let i = 0; i < 16; i++) { const a = (i * Math.PI) / 8, r = i % 2 ? s * 0.5 : s * 0.62; c.lineTo(Math.cos(a) * r, Math.sin(a) * r); } c.closePath(); c.fill(); c.stroke(); c.restore(); }
+      break;
+    case 'bell':
+      if (!back) { c.fillStyle = '#F59E0B'; c.beginPath(); c.arc(0, top - 4, w * 0.42, Math.PI, 0); c.lineTo(w * 0.52, top + 6); c.lineTo(-w * 0.52, top + 6); c.closePath(); c.fill(); c.stroke(); }
+      break;
+    case 'clock':
+      if (!back) {
+        c.fillStyle = '#FF5D5D'; circle(c, -w * 0.38, top - 18, 9); c.fill(); c.stroke(); circle(c, w * 0.38, top - 18, 9); c.fill(); c.stroke();
+        c.fillStyle = '#FFFDF5'; circle(c, 0, top - 8, 14); c.fill(); c.stroke();
+        c.strokeStyle = OUT; c.lineWidth = 2; c.beginPath(); c.moveTo(0, top - 8); c.lineTo(0, top - 16); c.moveTo(0, top - 8); c.lineTo(Math.cos(time * 4) * 8, top - 8 + Math.sin(time * 4) * 8); c.stroke();
+      }
+      break;
+    case 'comet':
+      if (back) { c.fillStyle = '#38BDF8'; for (let i = 0; i < 4; i++) { const a = time * 3 + i * 1.57; starPath(c, Math.cos(a) * s * 0.56, Math.sin(a) * s * 0.56, 7, 3, 4, a); c.fill(); } }
+      break;
+    case 'galaxyMega':
+      if (back) {
+        c.save(); c.rotate(time * 1.2);
+        c.strokeStyle = `hsl(${(time * 100) % 360},90%,68%)`; c.lineWidth = 5;
+        c.beginPath(); c.ellipse(0, 0, s * 0.72, s * 0.24, 0.35, 0, Math.PI * 2); c.stroke();
+        c.beginPath(); c.ellipse(0, 0, s * 0.72, s * 0.24, -0.35, 0, Math.PI * 2); c.stroke();
+        c.restore();
+      }
       break;
   }
 }

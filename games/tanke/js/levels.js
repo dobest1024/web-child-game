@@ -1,5 +1,5 @@
 'use strict';
-// ===== 100 关（数据来自 docs/02-100关设计.md 第 8 节）=====
+// ===== 200 关（1–100 关经典冒险 + 101–200 关奇幻大远征）=====
 // 每行：关号|名字|类型|玩法|Boss|敌人|同屏|难度D|特别标记
 // 类型 n 普通 / mini 小Boss / big 大Boss / final 终极；玩法 kill / collectN / surviveN / pushN / rescueN / goldK/N
 // 敌人 'g6o3' = 6 个小绿 + 3 个快快；'∞goh' = 不限数量，从这几种里抽
@@ -104,6 +104,106 @@ const LEVEL_TABLE = `
 98|城堡大决战|n|kill||o3b2r2p2h2k2f2n2z2q1|6|10|mixAll,meteor
 99|魔王卫队|mini|kill|knight+mirror|q3z3u3|4|10|
 100|魔王机甲|final|kill|mega|h3r3z3q3|3|10|
+101|云端大门|n|kill||g4o4u3k2r2|5|6|
+102|云朵小怪|mini|kill|cloudGhost|u3o3k2|4|7|
+103|收集云羽|n|collect10||u4o4k3f2h2|5|7|
+104|彩虹弹簧道|n|kill||u3k3b3r3p2|5|7|portals2
+105|彩虹骑士|big|kill|rainbowKnight|u3k3r2|3|8|
+106|救救小云朵|n|rescue4||u3o4k3f3h2|5|7|
+107|天空金宝宝|n|gold8/12||o6u3|3|5|
+108|旋风小精灵|mini|kill|windFairy|u3f3o3|4|8|
+109|守卫云宫|n|survive85||∞oufkz|5|8|
+110|雷电大鸟|big|kill|thunderBird|u4r3z2|3|9|
+111|竹笋小侠|mini|kill|bambooBot|n3d3o2|4|7|plain
+112|竹林小径|n|kill||g4o4n3d3h2|5|6|
+113|竹林推箱|n|push3||n3d3h3k2|5|7|
+114|顽皮小猴|mini|kill|monkeyKing|o3k3n2|4|8|
+115|翠竹长龙|big|kill|bambooDragon|n3h3d3|3|8|
+116|竹海摘笋|n|collect12||n4d3f3k3h2|5|7|
+117|竹林双侠|mini|kill|bambooBot+monkeyKing|n3d3k3|4|9|
+118|救救小熊猫|n|rescue5||n3d3f3h3r2|5|8|
+119|月夜竹影|n|kill||o4n4d3k3f2|5|8|night
+120|功夫熊猫王|big|kill|pandaMaster|h4n3z3|3|9|
+121|扬帆起航|n|kill||o4f4r3h2k2|5|6|
+122|寻找宝藏币|n|collect12||f4o4r3k3h2|5|7|
+123|鹦鹉大副|mini|kill|parrotBot|u3f3o2|4|8|
+124|海盗船甲板|n|kill||f4r3p3z3h2|5|8|flowLoop
+125|巨爪海怪|big|kill|krakenBot|f4k3r3|3|9|
+126|炮塔巨蟹|mini|kill|cannonCrab|f3r3k2|4|8|
+127|救救小鹦鹉|n|rescue4||f4r3u3k3h2|5|8|
+128|藏宝金宝宝|n|gold8/12||o6f3|3|5|
+129|海盗双将|mini|kill|parrotBot+cannonCrab|f3r3u3|4|9|
+130|黄金海盗船|big|kill|pirateShip|f4r3z3|3|9|
+131|弹跳琴键|n|kill||o4k4p3b2h2|5|6|
+132|大鼓咚咚|mini|kill|drumBot|k3p3h2|4|8|
+133|收集小音符|n|collect12||k4p3o4f2z2|5|7|
+134|节拍推箱|n|push3||k3p3h3z2|5|7|
+135|钢琴公主|big|kill|pianoQueen|k3p3n3|3|9|
+136|星光音乐会|n|survive85||∞okpuz|5|8|night
+137|救救小音符|n|rescue5||k4p3o3z3h2|5|8|
+138|喇叭嘟嘟|mini|kill|trumpetBot|o3l3k2|4|8|
+139|交响大乱斗|n|kill||o3k3p3l3z3h2|6|9|
+140|节奏DJ王|big|kill|djBot|k4u3z3|3|9|
+141|翼龙飞飞|mini|kill|pteroBot|u3d3o2|4|8|plain
+142|史前丛林|n|kill||d4l3h3r3o3|5|7|
+143|琥珀大搜寻|n|collect12||d4l3u3h3k2|5|8|
+144|剑龙甲甲|mini|kill|stegoBot|h3d3l2|4|8|
+145|熔岩暴龙|big|kill|volcanoDino|l4h3d3|3|9|meteor
+146|救救小翼龙|n|rescue5||d4u3l3h3r2|5|8|
+147|恐龙双煞|mini|kill|pteroBot+stegoBot|u3d3l3|4|9|
+148|恐龙谷坚持|n|survive90||∞odluh|6|9|ventsMany
+149|白垩纪星雨|n|kill||d3l3u3r3h3z2|6|9|meteor
+150|机甲三角龙|big|kill|trexKing|z4d3l3|3|10|
+151|水晶洞口|n|kill||k4z3b3n3o3|5|7|
+152|矿洞采晶|n|collect14||k4z3u3n3f2|5|8|night
+153|晶翼蝙蝠|mini|kill|batBot|n3u3k2|4|8|night
+154|矿洞金宝宝|n|gold9/13||o6n3|3|5|
+155|钻头鼹鼠王|big|kill|moleKing|d4z3r3|3|9|
+156|棱镜魔方|mini|kill|prismBot|z3k3q2|4|9|
+157|救救小鼹鼠|n|rescue5||d3k3z3n3u3|5|9|
+158|晶洞迷宫|n|kill||k3z3n3u3l3q2|6|9|maze
+159|暗夜晶双子|mini|kill|batBot+prismBot|n3z3k3|4|10|night
+160|水晶巨龙|big|kill|crystalGolem|u4z3q3|3|10|
+161|热气厨房|n|kill||o4l3b3h3k2|5|7|
+162|烤面包机|mini|kill|toasterBot|l3k3o2|4|8|
+163|甜甜圈派对|n|collect14||o4b3l3k3p2|5|8|
+164|厨房推箱|n|push3||z3l3b3h3|5|8|
+165|圣代冰王|big|kill|icecreamKing|b4p3k3|3|9|
+166|救救小布丁|n|rescue5||b3l3k3z3f3|5|9|
+167|美味坚持战|n|survive95||∞oblkz|6|9|
+168|披萨飞盘|mini|kill|pizzaBot|o3k3l3|4|9|
+169|冰火料理台|n|kill||b3l3k3z3r3q2|6|10|iceHalf
+170|超级大厨神|big|kill|chefBot|l4z3k3|3|10|
+171|齿轮转转|mini|kill|gearBot|z3k3o2|4|9|plain
+172|发条走廊|n|kill||z4k3r3u3q2|5|8|
+173|零件大收集|n|collect15||z4k3u3q3l2|6|9|
+174|叮当大钟|mini|kill|bellBot|z3h3r3|4|9|
+175|钟摆巨人|big|kill|pendulumBot|z4q3r3|3|10|
+176|钟楼推箱|n|push3||z3q2n3h3|5|8|
+177|钟楼双宝|mini|kill|gearBot+bellBot|z3k3q3|4|10|
+178|救救猫头鹰|n|rescue5||z4n3u3q3k2|6|9|night
+179|分秒必争|n|survive100||∞ozquk|6|10|
+180|时间钟表王|big|kill|clockKing|z4q3u3|3|11|
+181|极光初现|n|kill||b4u4z3n3q2|5|8|
+182|极光摘星|n|collect15||u4b3n3z3q3|6|9|
+183|彗星拖尾|mini|kill|cometBot|u3b3l2|4|10|meteor
+184|星海金宝宝|n|gold9/14||o6u4|3|6|
+185|星海巨鲸|big|kill|starWhale|u4f3q3|3|10|
+186|星云法师|mini|kill|nebulaBot|q3u3n3|4|10|
+187|救救独角兽|n|rescue5||u4b3z3q3l2|6|10|
+188|极夜流星雨|n|survive100||∞ouzbq|6|10|night,meteor
+189|极光双星|mini|kill|cometBot+nebulaBot|u3q3b3|4|11|meteor
+190|极光凤凰|big|kill|auroraPhoenix|u4l3q3|3|11|
+191|彩虹迎宾道|n|kill||o3k3u3z3q3l2|6|9|mixOBT
+192|彩虹大将|mini|kill|prismKnight|z3k3q3|4|11|
+193|救救彩虹龙|n|rescue6||q3u3z3n3l3f2|6|10|mixVF
+194|收集小皇冠|n|collect16||q3z3u3k3l3d2|6|10|mixYB
+195|双核守护神|big|kill|megaTwin|u4z3l3q3|3|11|meteor
+196|终极推箱阵|n|push3||q3z3n3h3|5|9|mixYB
+197|全明星大联欢|n|kill||o2b2r2p2h2k2f2n2l2z2u2q2|6|11|mixAll
+198|幻影大巫师|mini|kill|voidWizard|q3n3u3|4|12|
+199|星河倒计时|n|survive105||∞ouzlnkq|6|12|meteor
+200|超级星河魔王|final|kill|galaxyMega|h3r3z3u3q3|3|12|
 `;
 
 // 每种敌人在哪一关第一次出现（自检用）
@@ -288,7 +388,17 @@ function addTerrain(m, L, R, arena, reserved) {
     else if (world === 6) { swap('W', 'L', 1); put('F', 2); }
     else if (world === 7) { flows(1); put('X', 2); }
     else if (world === 9) put('N', 1);
-    if (L.bosses && L.bosses[0] === 'crane') put('X', 2);
+    else if (world === 10) { patch('I', 1); put('J', 1); }
+    else if (world === 11) swap('B', 'V', 0.5);
+    else if (world === 12) { flows(1); put('X', 2); }
+    else if (world === 13) { put('Y', 1); put('J', 1); }
+    else if (world === 14) { patch('Z', 1); put('F', 2); }
+    else if (world === 15) { put('Y', 1); holes(); }
+    else if (world === 16) { flows(1); put('F', 1); put('X', 2); }
+    else if (world === 17) { flows(1); put('N', 1); }
+    else if (world === 18) { patch('I', 1); holes(); }
+    else if (world === 19) { put('N', 1); put('Y', 1); }
+    if (L.bosses && (L.bosses[0] === 'crane' || L.bosses[0] === 'chefBot')) put('X', 2);
     return;
   }
   if (F.basic) return;
@@ -316,7 +426,8 @@ function addTerrain(m, L, R, arena, reserved) {
       break;
     case 7: flows(2); gates(); mix([pick2(R, ['Y', 'X', 'F'])].filter(k => !(pushMode && k === 'X'))); break;
     case 8: holes(); if (R() < 0.5) holes(); mix([pick2(R, ['O', 'L', 'flow'])]); break;
-    case 9: {
+    case 9:
+    case 19: {
       put('N', 2 + Math.floor(R() * 2));
       let keys = ['I', 'Z', 'J', 'Y', 'O', 'flow', 'V', 'L', 'F', 'H'];
       if (F.mixVF) keys = ['V', 'F'];
@@ -327,6 +438,15 @@ function addTerrain(m, L, R, arena, reserved) {
       mix(keys);
       break;
     }
+    case 10: patch('I', 2); put('J', 2); portals(F.portals2 ? 2 : 1); break;
+    case 11: swap('B', 'V', 0.5); flows(1); if (!pushMode) put('X', 1); break;
+    case 12: if (F.flowLoop) flowLoop(); else flows(2); put('F', 1); if (!pushMode) put('X', 2); break;
+    case 13: put('Y', 2); put('J', 2); gates(); break;
+    case 14: patch('Z', 2); swap('B', 'V', 0.35); put('F', F.ventsMany ? 4 : 2); break;
+    case 15: put('Y', 2); holes(); mix([R() < 0.5 ? 'O' : 'I']); break;
+    case 16: flows(2); patch('I', F.iceHalf ? 4 : 2, F.iceHalf); put('F', 2); break;
+    case 17: put('N', 2); flows(2); gates(); break;
+    case 18: patch('I', 2); holes(); portals(1); break;
   }
 }
 function pick2(R, a) { return a[Math.floor(R() * a.length)]; }
@@ -399,7 +519,7 @@ function checkLevels() {
   const errs = [];
   for (const L of LEVELS) {
     const n = L.n;
-    const exp = n === 100 ? 'final' : n % 5 === 0 ? 'big' : n % 3 === 0 ? 'mini' : 'normal';
+    const exp = (n === 100 || n === 200) ? 'final' : n % 5 === 0 ? 'big' : n % 3 === 0 ? 'mini' : 'normal';
     if (L.type !== exp) errs.push(n + ' 类型应为 ' + exp);
     for (const ch of L.enemies + (L.pool || '')) if (!ENEMIES[ch]) errs.push(n + ' 没有敌人 ' + ch); else if (ENEMY_INTRO[ch] > n) errs.push(n + ' 敌人 ' + ch + ' 出现太早');
     if (L.bosses) for (const b of L.bosses) if (!BOSSES[b]) errs.push(n + ' 没有 Boss ' + b);
