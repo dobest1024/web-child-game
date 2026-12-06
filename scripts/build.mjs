@@ -4,10 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const vite = `${root}games/cube-game/node_modules/vite/bin/vite.js`;
-if (
-  !existsSync(vite) ||
-  !existsSync(`${root}games/huang/node_modules/ws/package.json`)
-) {
+if (!existsSync(vite)) {
   console.error('请先运行 npm run setup 安装游戏依赖。');
   process.exit(1);
 }

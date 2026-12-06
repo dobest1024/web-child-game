@@ -1,0 +1,984 @@
+/* 森林斗兽棋 (jungle-chess) - 绘本森林木质棋盘主题样式 */
+
+:root {
+  --meadow-top: #f2f8ea;
+  --meadow-mid: #e5f2d9;
+  --meadow-bottom: #d6eac6;
+  --forest-deep: #1b4332;
+  --forest-mid: #2d6a4f;
+  --forest-soft: #4c7c63;
+  --wood-dark: #6b4226;
+  --wood-mid: #9c6638;
+  --wood-light: #d7a86e;
+  --paper-card: #fffdf7;
+  --paper-border: #d7e3cb;
+  --red-team: #d93829;
+  --red-soft: #fff1ef;
+  --red-border: #f5b4ac;
+  --blue-team: #1f66c1;
+  --blue-soft: #eef5ff;
+  --blue-border: #b3cff7;
+  --gold: #d97706;
+  --gold-bright: #f59e0b;
+  --gold-soft: #fef6df;
+  --river: #2c98cc;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
+body {
+  font-family: var(--font);
+  background: radial-gradient(circle at 12% 8%, #f8fced 0%, transparent 45%),
+    linear-gradient(175deg, var(--meadow-top) 0%, var(--meadow-mid) 52%, var(--meadow-bottom) 100%);
+  color: var(--forest-deep);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+a {
+  font-family: inherit;
+  touch-action: manipulation;
+}
+
+button:focus-visible,
+a:focus-visible,
+canvas:focus-visible {
+  outline: 3px solid var(--gold-bright);
+  outline-offset: 2px;
+}
+
+/* 顶部导航栏 */
+.top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px;
+  background: rgba(255, 253, 247, 0.94);
+  border-bottom: 2px solid #c9dec0;
+  box-shadow: 0 2px 10px rgba(27, 67, 50, 0.08);
+  flex-wrap: wrap;
+}
+
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--forest-deep);
+  background: #e9f5e1;
+  border: 1.5px solid #b5d6a7;
+  padding: 6px 12px;
+  border-radius: 12px;
+  white-space: nowrap;
+  transition: background 0.15s, transform 0.12s;
+}
+
+.back-link:hover {
+  background: #d7ecc9;
+  transform: translateX(-2px);
+}
+
+.game-title {
+  font-size: 20px;
+  font-weight: 900;
+  color: var(--forest-deep);
+  letter-spacing: 0.4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.progress-badge {
+  background: var(--gold-soft);
+  border: 1.5px solid #f4cc75;
+  color: #9a5404;
+  font-size: 13px;
+  font-weight: 800;
+  padding: 5px 11px;
+  border-radius: 99px;
+  white-space: nowrap;
+}
+
+.pill-btn {
+  background: #f2f7ee;
+  border: 1.5px solid #c1d8b6;
+  color: var(--forest-deep);
+  font-size: 13px;
+  font-weight: 800;
+  padding: 6px 11px;
+  border-radius: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, transform 0.1s;
+}
+
+.pill-btn:hover {
+  background: #e2efda;
+}
+
+.pill-btn.speak-btn {
+  background: #fff7e6;
+  border-color: #f3c97c;
+  color: #964e04;
+}
+
+.pill-btn.speak-btn:hover {
+  background: #ffebc7;
+}
+
+.pill-btn.muted {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #64748b;
+}
+
+/* 主容器 */
+.app-shell {
+  flex: 1;
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 12px 14px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 模式切换 Tabs */
+.mode-tabs {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
+.mode-tab {
+  border: 2px solid #bdd7b0;
+  background: var(--paper-card);
+  color: var(--forest-mid);
+  font-size: 15px;
+  font-weight: 900;
+  padding: 8px 20px;
+  border-radius: 99px;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(27, 67, 50, 0.07);
+  transition: background 0.15s, color 0.15s, transform 0.12s, border-color 0.15s;
+}
+
+.mode-tab:hover {
+  transform: translateY(-1px);
+  border-color: var(--forest-mid);
+}
+
+.mode-tab.active {
+  background: linear-gradient(135deg, #2d6a4f 0%, #1b4332 100%);
+  color: #fffef9;
+  border-color: transparent;
+  box-shadow: 0 5px 14px rgba(27, 67, 50, 0.24);
+}
+
+/* 食物链图例条 */
+.food-chain-bar {
+  background: var(--paper-card);
+  border: 1.5px solid var(--paper-border);
+  border-radius: 14px;
+  padding: 7px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-shadow: 0 2px 8px rgba(27, 67, 50, 0.05);
+}
+
+.chain-label {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #ffffff;
+  background: var(--wood-mid);
+  padding: 3px 9px;
+  border-radius: 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.chain-items {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.chain-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: #f5f9f0;
+  border: 1.5px solid #cfe0c4;
+  color: var(--forest-deep);
+  border-radius: 99px;
+  padding: 3px 8px;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, transform 0.1s;
+}
+
+.chain-chip:hover,
+.chain-chip.selected {
+  background: #fef3c7;
+  border-color: var(--gold-bright);
+  color: #92400e;
+  transform: translateY(-1px);
+}
+
+.chain-chip .rank-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--forest-mid);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.chain-chip.special-loop {
+  background: #fff5e6;
+  border-color: #f3c278;
+  color: #9a4706;
+}
+
+.chain-arrow {
+  color: #84a58c;
+  font-size: 12px;
+  font-weight: 900;
+  user-select: none;
+}
+
+/* 主双栏工作区 */
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(300px, 0.88fr);
+  gap: 14px;
+  align-items: start;
+}
+
+/* 左侧木框棋盘舞台 */
+.board-stage {
+  display: flex;
+  justify-content: center;
+}
+
+.board-frame {
+  width: 100%;
+  max-width: min(446px, calc((100vh - 215px) * 7 / 9));
+  min-width: 280px;
+  background: linear-gradient(155deg, #b57b45 0%, #8b5629 52%, #6d411d 100%);
+  border: 3px solid #593315;
+  border-radius: 22px;
+  padding: 10px 12px;
+  box-shadow: 0 14px 32px rgba(45, 29, 14, 0.24), inset 0 2px 2px rgba(255, 232, 198, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.board-side-tag {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #fffaf0;
+  padding: 3px 8px;
+  border-radius: 10px;
+  background: rgba(34, 20, 10, 0.28);
+}
+
+.dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.6);
+}
+
+.blue-dot {
+  background: #3b82f6;
+}
+
+.red-dot {
+  background: #ef4444;
+}
+
+.count-pill {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 900;
+  background: rgba(255, 255, 255, 0.18);
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+
+.canvas-wrap {
+  width: 100%;
+  aspect-ratio: 7 / 9;
+  border-radius: 13px;
+  overflow: hidden;
+  background: #6da356;
+  box-shadow: inset 0 0 0 2px rgba(45, 28, 12, 0.35), 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+#board-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 右侧控制台面板 */
+.side-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.panel-block {
+  background: var(--paper-card);
+  border: 1.5px solid var(--paper-border);
+  border-radius: 18px;
+  padding: 13px;
+  box-shadow: 0 4px 14px rgba(27, 67, 50, 0.07);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.panel-title {
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--forest-deep);
+}
+
+.mini-pill {
+  font-size: 12px;
+  font-weight: 800;
+  background: #eaf4e3;
+  color: var(--forest-mid);
+  padding: 3px 9px;
+  border-radius: 99px;
+  white-space: nowrap;
+}
+
+/* 7 关教学直选网格 */
+.lesson-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.lesson-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  background: #f5f9f1;
+  border: 1.5px solid #d1e2c7;
+  color: var(--forest-deep);
+  padding: 7px 9px;
+  border-radius: 12px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 800;
+  transition: background 0.15s, border-color 0.15s, transform 0.1s;
+  min-width: 0;
+}
+
+.lesson-btn:hover {
+  background: #e9f3e2;
+  border-color: #9cc491;
+}
+
+.lesson-btn.active {
+  background: #235c42;
+  border-color: #194530;
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(27, 67, 50, 0.22);
+}
+
+.lesson-btn.done:not(.active) {
+  background: #eff9eb;
+  border-color: #84cc6c;
+}
+
+.lesson-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(45, 106, 79, 0.14);
+  color: var(--forest-deep);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+
+.lesson-btn.active .lesson-num {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.lesson-btn.done .lesson-num {
+  background: #16a34a;
+  color: #ffffff;
+}
+
+.lesson-btn-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 教练任务卡 */
+.coach-card {
+  background: #f8fbf4;
+  border: 1.5px solid #cfe3c4;
+  border-radius: 14px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.coach-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.coach-tag {
+  font-size: 11.5px;
+  font-weight: 900;
+  color: #964e04;
+  background: #fef3c7;
+  border: 1px solid #f7cf79;
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+
+.coach-title {
+  font-size: 15px;
+  font-weight: 900;
+  color: var(--forest-deep);
+}
+
+.coach-text {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #2c4a3b;
+  font-weight: 600;
+}
+
+/* 过关规则锦囊卡 */
+.explain-card {
+  background: linear-gradient(155deg, #fffbeb 0%, #fef3c7 100%);
+  border: 2px solid #f59e0b;
+  border-radius: 15px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.explain-badge {
+  font-size: 13px;
+  font-weight: 900;
+  color: #92400e;
+}
+
+.explain-text {
+  font-size: 13.5px;
+  line-height: 1.58;
+  color: #451a03;
+  font-weight: 600;
+}
+
+.explain-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 对战模式控件 */
+.seg-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.seg-btn {
+  background: #f3f8ef;
+  border: 1.5px solid #cadcc0;
+  color: var(--forest-deep);
+  font-size: 13.5px;
+  font-weight: 800;
+  padding: 8px 10px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.seg-btn.active {
+  background: #235c42;
+  border-color: #194530;
+  color: #ffffff;
+}
+
+.diff-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.diff-label {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--forest-soft);
+}
+
+.diff-btns {
+  display: flex;
+  gap: 6px;
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.diff-btn {
+  background: #f4f8f1;
+  border: 1.5px solid #cfe0c6;
+  color: var(--forest-deep);
+  font-size: 12.5px;
+  font-weight: 800;
+  padding: 6px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.diff-btn.active {
+  background: #f59e0b;
+  border-color: #d97706;
+  color: #ffffff;
+}
+
+/* 红蓝回合卡片 */
+.turn-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.turn-card {
+  border-radius: 13px;
+  padding: 9px 10px;
+  border: 2px solid transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color 0.18s, box-shadow 0.18s, transform 0.18s;
+}
+
+.turn-card.red {
+  background: var(--red-soft);
+  border-color: var(--red-border);
+}
+
+.turn-card.blue {
+  background: var(--blue-soft);
+  border-color: var(--blue-border);
+}
+
+.turn-card.red.active {
+  border-color: var(--red-team);
+  box-shadow: 0 0 0 3px rgba(217, 56, 41, 0.16);
+}
+
+.turn-card.blue.active {
+  border-color: var(--blue-team);
+  box-shadow: 0 0 0 3px rgba(31, 102, 193, 0.16);
+}
+
+.turn-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.team-chip {
+  font-size: 12px;
+  font-weight: 900;
+  color: #ffffff;
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+
+.team-chip.red {
+  background: var(--red-team);
+}
+
+.team-chip.blue {
+  background: var(--blue-team);
+}
+
+.role-tag {
+  font-size: 12px;
+  font-weight: 800;
+  color: #475569;
+}
+
+.captured-row {
+  font-size: 12px;
+  font-weight: 700;
+  color: #52675a;
+  min-height: 20px;
+  line-height: 1.4;
+  word-break: break-all;
+}
+
+/* 状态反馈条 */
+.status-banner {
+  background: var(--paper-card);
+  border: 1.5px solid #c7ddc0;
+  border-left: 5px solid var(--forest-mid);
+  border-radius: 13px;
+  padding: 10px 12px;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--forest-deep);
+}
+
+.status-banner.success {
+  background: #f0fdf4;
+  border-color: #86efac;
+  border-left-color: #16a34a;
+  color: #14532d;
+}
+
+.status-banner.warn {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  border-left-color: #d97706;
+  color: #78350f;
+}
+
+/* 通用操作栏 */
+.action-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.action-btn {
+  background: var(--paper-card);
+  border: 1.5px solid #bfd7b5;
+  color: var(--forest-deep);
+  font-size: 14px;
+  font-weight: 800;
+  padding: 9px 10px;
+  border-radius: 12px;
+  cursor: pointer;
+  box-shadow: 0 2px 5px rgba(27, 67, 50, 0.06);
+  transition: background 0.15s, transform 0.1s;
+}
+
+.action-btn:hover:not(:disabled) {
+  background: #e9f5e2;
+  transform: translateY(-1px);
+}
+
+.action-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.action-btn.hint-action {
+  background: #fffbeb;
+  border-color: #f3c669;
+  color: #92400e;
+}
+
+.action-btn.hint-action:hover:not(:disabled) {
+  background: #fef3c7;
+}
+
+/* 按钮通用样式 */
+.btn-primary {
+  background: linear-gradient(135deg, #2d6a4f 0%, #1b4332 100%);
+  color: #ffffff;
+  border: none;
+  padding: 9px 18px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 900;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(27, 67, 50, 0.22);
+  transition: transform 0.12s, opacity 0.15s;
+}
+
+.btn-primary:hover {
+  transform: translateY(-1px);
+  opacity: 0.94;
+}
+
+.btn-secondary {
+  background: #ffffff;
+  color: var(--forest-deep);
+  border: 1.5px solid #b6d1ab;
+  padding: 9px 16px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.btn-secondary:hover {
+  background: #f1f8ec;
+}
+
+/* 规则速查卡 */
+.tips-card {
+  background: rgba(255, 253, 247, 0.85);
+  border: 1.5px solid var(--paper-border);
+  border-radius: 15px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tips-title {
+  font-size: 13.5px;
+  font-weight: 900;
+  color: var(--forest-mid);
+}
+
+.tips-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: #365343;
+}
+
+.kbd-tip {
+  margin-top: 3px;
+  padding-top: 6px;
+  border-top: 1px dashed #cde0c4;
+  font-size: 11.5px;
+  color: #617d6c;
+  font-weight: 700;
+}
+
+/* 结算弹窗 */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(16, 36, 26, 0.56);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 100;
+}
+
+.modal-card {
+  background: var(--paper-card);
+  border: 3px solid #8eb885;
+  border-radius: 22px;
+  padding: 24px 22px;
+  max-width: 390px;
+  width: 100%;
+  text-align: center;
+  box-shadow: 0 20px 44px rgba(16, 36, 26, 0.35);
+}
+
+.modal-emblem {
+  font-size: 46px;
+  line-height: 1.1;
+  margin-bottom: 8px;
+}
+
+.modal-title {
+  font-size: 22px;
+  font-weight: 900;
+  color: var(--forest-deep);
+  margin-bottom: 6px;
+}
+
+.modal-subtitle {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--forest-soft);
+  margin-bottom: 18px;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* 移动端适配（保证 390x844 零横向溢出、棋盘舒适清晰） */
+@media (max-width: 860px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .board-frame {
+    max-width: 430px;
+  }
+}
+
+@media (max-width: 480px) {
+  .top-bar {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .game-title {
+    font-size: 17px;
+  }
+
+  .back-link,
+  .pill-btn,
+  .progress-badge {
+    font-size: 12px;
+    padding: 5px 8px;
+  }
+
+  .app-shell {
+    padding: 8px 10px 16px;
+    gap: 8px;
+  }
+
+  .mode-tab {
+    font-size: 13.5px;
+    padding: 7px 14px;
+    flex: 1;
+  }
+
+  .food-chain-bar {
+    padding: 6px 8px;
+    gap: 6px;
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .chain-chip {
+    padding: 2.5px 6px;
+    font-size: 11.5px;
+  }
+
+  .chain-chip .rank-num {
+    width: 15px;
+    height: 15px;
+    font-size: 10px;
+  }
+
+  .board-frame {
+    padding: 7px 8px;
+    border-radius: 16px;
+  }
+
+  .board-side-tag {
+    font-size: 12px;
+  }
+
+  .panel-block {
+    padding: 10px;
+  }
+
+  .lesson-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .lesson-btn {
+    padding: 6px 7px;
+    font-size: 12px;
+  }
+
+  .action-btn {
+    font-size: 13px;
+    padding: 8px 6px;
+  }
+
+  .kbd-tip {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

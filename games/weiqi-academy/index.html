@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>围棋小博士 - 9×9 围棋互动教学、吃子大战与对弈</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23e5b363' stroke='%235c3415' stroke-width='4'/%3E%3Cpath d='M18 12v40M32 12v40M46 12v40M12 18h40M12 32h40M12 46h40' stroke='%233b2410' stroke-width='2'/%3E%3Ccircle cx='25' cy='25' r='10' fill='%2318181b'/%3E%3Ccircle cx='22' cy='22' r='3' fill='%2371717a'/%3E%3Ccircle cx='39' cy='39' r='10' fill='%23fafaf9' stroke='%23a8a29e' stroke-width='1.5'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link" title="返回游戏大厅">‹ 返回大厅</a>
+    <h1 class="game-title">⚫⚪ 围棋小博士</h1>
+    <div class="top-actions">
+      <span id="progress-badge" class="progress-badge" title="互动教学通关进度">🎓 0 / 8 关</span>
+      <button id="btn-mute" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 三大模式切换 -->
+    <nav class="mode-tabs" role="tablist" aria-label="游戏模式切换">
+      <button id="tab-lesson" class="mode-tab active" type="button" role="tab" aria-selected="true" data-mode="lesson">
+        🎓 互动教学 (8 关)
+      </button>
+      <button id="tab-capture" class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="capture">
+        ⚔️ 吃子大战
+      </button>
+      <button id="tab-standard" class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="standard">
+        🏁 9×9 标准对弈
+      </button>
+    </nav>
+
+    <section class="workspace">
+      <!-- 左侧：棋盘主舞台 -->
+      <div class="board-column">
+        <!-- 教学模式顶部任务条 -->
+        <div id="lesson-banner" class="lesson-banner">
+          <div class="lesson-banner-head">
+            <span id="lesson-step-badge" class="concept-badge">第 1 / 8 关 · 气与提子</span>
+            <span id="lesson-stars-view" class="lesson-stars-view">☆☆☆</span>
+          </div>
+          <p id="lesson-goal-text" class="lesson-goal-text">正在布置棋盘...</p>
+        </div>
+
+        <!-- 对战模式顶部双方计分条 -->
+        <div id="battle-banner" class="battle-banner" hidden>
+          <div id="card-black" class="player-card active">
+            <div class="stone-dot black" aria-hidden="true"></div>
+            <div class="player-meta">
+              <div class="player-name" id="label-black">黑棋（我方）</div>
+              <div class="player-sub" id="sub-black">先手落子</div>
+            </div>
+            <div class="player-score" id="score-black">0</div>
+          </div>
+          <div class="vs-pill" id="turn-pill">黑方回合</div>
+          <div id="card-white" class="player-card">
+            <div class="stone-dot white" aria-hidden="true"></div>
+            <div class="player-meta">
+              <div class="player-name" id="label-white">白棋（AI）</div>
+              <div class="player-sub" id="sub-white">入门萌新</div>
+            </div>
+            <div class="player-score" id="score-white">0</div>
+          </div>
+        </div>
+
+        <!-- 9×9 榧木棋盘画布 -->
+        <div class="goban-frame">
+          <canvas
+            id="goban-canvas"
+            width="540"
+            height="540"
+            tabindex="0"
+            role="application"
+            aria-label="9×9 围棋棋盘，可用点击或方向键加回车落子"
+          ></canvas>
+          <div id="board-toast" class="board-toast" aria-live="polite" hidden></div>
+        </div>
+
+        <!-- 棋盘下方常用操作栏 -->
+        <div class="action-bar">
+          <button id="btn-liberties" class="action-btn active" type="button" aria-pressed="true" title="快捷键 L">
+            👁️ 显示气数
+          </button>
+          <button id="btn-undo" class="action-btn" type="button" title="快捷键 Z">
+            ↩️ 悔棋
+          </button>
+          <button id="btn-pass" class="action-btn" type="button" title="快捷键 P" hidden>
+            ⏭️ 虚着
+          </button>
+          <button id="btn-hint" class="action-btn" type="button" title="快捷键 H">
+            💡 提示
+          </button>
+          <button id="btn-speak" class="action-btn" type="button" title="语音朗读当前提示">
+            🔊 朗读
+          </button>
+          <button id="btn-restart" class="action-btn" type="button" title="重新开始本关/本局">
+            ↺ 重开
+          </button>
+        </div>
+      </div>
+
+      <!-- 右侧：关卡目录 / 对战控制 / 围棋小锦囊 -->
+      <aside class="side-column">
+        <!-- 教学模式侧边栏 -->
+        <section id="panel-lesson" class="side-card">
+          <div class="card-head">
+            <h2 class="panel-title">📚 8 关互动入门课</h2>
+            <span class="mini-note">全部开放，随时挑战</span>
+          </div>
+          <div id="lesson-grid" class="lesson-grid" role="list" aria-label="围棋教学关卡列表"></div>
+
+          <div id="lesson-feedback" class="feedback-box" aria-live="polite">
+            开启「显示气数」可以一眼看出每块棋还剩几口气！红字「1」代表危险被叫吃哦。
+          </div>
+
+          <section id="explain-card" class="explain-card" hidden aria-live="polite">
+            <div class="explain-head">
+              <span class="explain-badge">🏆 闯关成功 · 围棋小锦囊</span>
+              <strong id="explain-title" class="explain-title"></strong>
+            </div>
+            <p id="explain-body" class="explain-body"></p>
+            <div class="explain-actions">
+              <button id="btn-next-lesson" class="btn-primary" type="button">下一关 ➔</button>
+              <button id="btn-replay-lesson" class="btn-secondary" type="button">再练一次</button>
+            </div>
+          </section>
+        </section>
+
+        <!-- 对战模式侧边栏（吃子大战 & 9×9 标准对弈共用） -->
+        <section id="panel-battle" class="side-card" hidden>
+          <div class="card-head">
+            <h2 id="battle-panel-title" class="panel-title">⚔️ 吃子大战设置</h2>
+            <span id="battle-record-badge" class="mini-note">已胜 0 局</span>
+          </div>
+
+          <!-- 对手类型 -->
+          <div class="setting-group">
+            <div class="setting-label">🎮 对战对手</div>
+            <div class="seg-row three" role="group" aria-label="选择对战对手">
+              <button class="seg-btn active" type="button" data-opponent="ai-1">🤖 入门萌新</button>
+              <button class="seg-btn" type="button" data-opponent="ai-2">🧠 进阶棋手</button>
+              <button class="seg-btn" type="button" data-opponent="pvp">👥 双人同屏</button>
+            </div>
+          </div>
+
+          <!-- 吃子目标（仅吃子大战显示） -->
+          <div id="capture-target-group" class="setting-group">
+            <div class="setting-label">🎯 获胜目标</div>
+            <div class="seg-row two" role="group" aria-label="选择吃子目标">
+              <button class="seg-btn active" type="button" data-target="3">先吃 3 子胜</button>
+              <button class="seg-btn" type="button" data-target="5">先吃 5 子胜</button>
+            </div>
+          </div>
+
+          <!-- 吃子进度条（仅吃子大战显示） -->
+          <div id="capture-progress-box" class="capture-box">
+            <div class="cap-row">
+              <span class="cap-label">⚫ 黑棋提子</span>
+              <div class="cap-track"><div id="cap-bar-black" class="cap-fill black" style="width: 0%"></div></div>
+              <strong id="cap-num-black" class="cap-val">0 / 3</strong>
+            </div>
+            <div class="cap-row">
+              <span class="cap-label">⚪ 白棋提子</span>
+              <div class="cap-track"><div id="cap-bar-white" class="cap-fill white" style="width: 0%"></div></div>
+              <strong id="cap-num-white" class="cap-val">0 / 3</strong>
+            </div>
+          </div>
+
+          <!-- 9×9 标准对弈形势与点目（仅标准模式显示） -->
+          <div id="standard-info-box" class="standard-box" hidden>
+            <div class="stat-grid">
+              <div class="stat-tile">
+                <span class="stat-k">⚫ 黑棋提子</span>
+                <strong id="std-cap-black" class="stat-v">0 颗</strong>
+              </div>
+              <div class="stat-tile">
+                <span class="stat-k">⚪ 白棋提子</span>
+                <strong id="std-cap-white" class="stat-v">0 颗</strong>
+              </div>
+              <div class="stat-tile">
+                <span class="stat-k">⚖️ 贴目规则</span>
+                <strong class="stat-v">白贴 5.5 目</strong>
+              </div>
+              <div class="stat-tile">
+                <span class="stat-k">👣 当前手数</span>
+                <strong id="std-move-count" class="stat-v">第 0 手</strong>
+              </div>
+            </div>
+            <div class="standard-tools">
+              <button id="btn-territory-toggle" class="btn-secondary" type="button">🗺️ 预览地盘</button>
+              <button id="btn-score-now" class="btn-primary" type="button">📊 结束点目</button>
+            </div>
+          </div>
+
+          <div id="battle-feedback" class="feedback-box" aria-live="polite">
+            黑棋先手！点击棋盘交叉点落子，率先提掉对方 3 颗棋子就能赢！
+          </div>
+
+          <div class="tips-card">
+            <div class="tips-title">💡 小博士对弈秘籍</div>
+            <ul class="tips-list" id="battle-tips-list">
+              <li>亮起红字 <strong>1</strong> 代表只剩 1 口气（叫吃），赶紧吃掉或连回救命！</li>
+              <li>方向键移动光标，回车/空格落子；按 <strong>Z</strong> 悔棋，<strong>P</strong> 虚着。</li>
+            </ul>
+          </div>
+        </section>
+      </aside>
+    </section>
+  </main>
+
+  <!-- 胜负结算弹窗 -->
+  <div id="result-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-title" hidden>
+    <div class="modal-card">
+      <div id="modal-emoji" class="modal-emoji" aria-hidden="true">🏆</div>
+      <h2 id="modal-title" class="modal-title">棋局结束！</h2>
+      <p id="modal-summary" class="modal-summary"></p>
+      <div id="modal-breakdown" class="modal-breakdown" hidden></div>
+      <div class="modal-actions">
+        <button id="btn-modal-inspect" class="btn-secondary" type="button">👀 查看棋盘</button>
+        <button id="btn-modal-again" class="btn-primary" type="button">再战一局 ➔</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

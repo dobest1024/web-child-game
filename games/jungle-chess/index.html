@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>森林斗兽棋（动物棋） - 互动教学与双人/AI策略对战</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%232d6a4f'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle'%3E%F0%9F%A6%81%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link" title="返回游戏大厅">‹ 返回大厅</a>
+    <h1 class="game-title">🦁 森林斗兽棋</h1>
+    <div class="top-actions">
+      <span id="progress-badge" class="progress-badge" title="教学闯关进度">🎓 0 / 7 关</span>
+      <button id="btn-speak" class="pill-btn speak-btn" type="button" title="朗读当前提示">🔊 朗读</button>
+      <button id="btn-mute" class="pill-btn" type="button" aria-pressed="false" title="静音开关">🔈 音效开</button>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <!-- 模式切换标签：互动教学 vs 对战模式 -->
+    <nav class="mode-tabs" role="tablist" aria-label="游戏模式切换">
+      <button id="tab-lesson" class="mode-tab active" type="button" role="tab" aria-selected="true">
+        🎓 互动教学 (7 关)
+      </button>
+      <button id="tab-battle" class="mode-tab" type="button" role="tab" aria-selected="false">
+        ⚔️ 对战模式
+      </button>
+    </nav>
+
+    <!-- 丛林食物链图例条（可点击查看动物规则） -->
+    <section class="food-chain-bar" aria-label="丛林食物链顺序">
+      <span class="chain-label">食物链</span>
+      <div id="food-chain-list" class="chain-items" role="group" aria-label="点击动物查看规则"></div>
+    </section>
+
+    <!-- 主工作区：左侧 7x9 故事书棋盘画布 + 右侧互动教学/对战控制台 -->
+    <section class="workspace">
+      <div class="board-stage">
+        <div class="board-frame">
+          <div class="board-side-tag blue-tag">
+            <span class="dot blue-dot"></span>
+            <span id="blue-side-label">蓝队营地（上方）</span>
+            <span id="blue-count" class="count-pill">8 子</span>
+          </div>
+
+          <div class="canvas-wrap">
+            <canvas
+              id="board-canvas"
+              width="560"
+              height="720"
+              tabindex="0"
+              role="application"
+              aria-label="森林斗兽棋 7乘9 棋盘，支持点击与方向键回车操作"
+            ></canvas>
+          </div>
+
+          <div class="board-side-tag red-tag">
+            <span class="dot red-dot"></span>
+            <span id="red-side-label">红队营地（下方 · 先手）</span>
+            <span id="red-count" class="count-pill">8 子</span>
+          </div>
+        </div>
+      </div>
+
+      <aside class="side-panel">
+        <!-- 教学模式控制区 -->
+        <section id="lesson-panel" class="panel-block">
+          <div class="panel-head">
+            <h2 class="panel-title">📖 选择教学关卡</h2>
+            <span id="lesson-status-pill" class="mini-pill">全部已解锁</span>
+          </div>
+          <div id="lesson-grid" class="lesson-grid" role="group" aria-label="7关教学直选"></div>
+
+          <div class="coach-card" id="lesson-coach-card">
+            <div class="coach-head">
+              <span id="lesson-badge" class="coach-tag">第 1 关 · 强吃弱</span>
+              <strong id="lesson-title" class="coach-title">丛林食物链</strong>
+            </div>
+            <p id="lesson-prompt" class="coach-text">正在布置森林棋盘...</p>
+          </div>
+
+          <!-- 过关后显示的规则锦囊卡 -->
+          <section id="explain-card" class="explain-card" hidden aria-live="polite">
+            <div class="explain-head">
+              <span class="explain-badge">🏆 过关啦！规则小锦囊</span>
+            </div>
+            <p id="explain-text" class="explain-text"></p>
+            <div class="explain-actions">
+              <button id="btn-next-lesson" class="btn-primary" type="button">下一关 ➔</button>
+              <button id="btn-go-battle" class="btn-secondary" type="button" hidden>⚔️ 进入对战模式</button>
+            </div>
+          </section>
+        </section>
+
+        <!-- 对战模式控制区 -->
+        <section id="battle-panel" class="panel-block" hidden>
+          <div class="panel-head">
+            <h2 class="panel-title">⚔️ 森林大对决</h2>
+            <span id="battle-record" class="mini-pill">胜 0 · 负 0</span>
+          </div>
+
+          <div class="seg-row" role="group" aria-label="对手类型">
+            <button id="btn-mode-ai" class="seg-btn active" type="button">🤖 人机对战</button>
+            <button id="btn-mode-pvp" class="seg-btn" type="button">👨‍👩‍👧 亲子双人同屏</button>
+          </div>
+
+          <div id="diff-row" class="diff-row" role="group" aria-label="电脑难度">
+            <span class="diff-label">电脑难度</span>
+            <div class="diff-btns">
+              <button class="diff-btn" type="button" data-diff="1">🌱 萌新</button>
+              <button class="diff-btn active" type="button" data-diff="2">🦊 进阶</button>
+              <button class="diff-btn" type="button" data-diff="3">🦁 高手</button>
+            </div>
+          </div>
+
+          <div class="turn-cards">
+            <div id="turn-card-red" class="turn-card red active">
+              <div class="turn-card-top">
+                <span class="team-chip red">红队</span>
+                <span id="red-role-tag" class="role-tag">你</span>
+              </div>
+              <div class="captured-row" id="red-captured" aria-label="红队吃掉的蓝方动物">尚未吃子</div>
+            </div>
+            <div id="turn-card-blue" class="turn-card blue">
+              <div class="turn-card-top">
+                <span class="team-chip blue">蓝队</span>
+                <span id="blue-role-tag" class="role-tag">电脑 · 进阶</span>
+              </div>
+              <div class="captured-row" id="blue-captured" aria-label="蓝队吃掉的红方动物">尚未吃子</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 实时解说与反馈条 -->
+        <div id="status-banner" class="status-banner" aria-live="polite">
+          点击棋盘上的红方棋子查看发光走法，跟着提示完成教学挑战吧！
+        </div>
+
+        <!-- 通用操作工具栏：悔棋 / 提示 / 重开 -->
+        <div class="action-bar">
+          <button id="btn-undo" class="action-btn" type="button" title="快捷键 Z">↩️ 悔棋</button>
+          <button id="btn-hint" class="action-btn hint-action" type="button" title="快捷键 H">💡 提示</button>
+          <button id="btn-restart" class="action-btn" type="button">🔄 重开</button>
+        </div>
+
+        <!-- 简明规则速查与键盘说明 -->
+        <section class="tips-card" aria-label="规则速查">
+          <div class="tips-title">🌿 丛林四大秘籍</div>
+          <ul class="tips-list">
+            <li><strong>鼠吃象</strong>：小鼠(1)可吃大象(8)，大象不能吃小鼠</li>
+            <li><strong>小鼠游泳</strong>：只有小鼠可入河，河中不能直接吃岸上象</li>
+            <li><strong>狮虎跳河</strong>：狮(7)虎(6)可跳河，河里有小鼠就会挡住</li>
+            <li><strong>陷阱与兽穴</strong>：敌进我方陷阱力量归 0；占领敌方兽穴即胜！</li>
+          </ul>
+          <div class="kbd-tip">键盘：方向键移动光标 · Enter/空格选子落子 · Z 悔棋 · H 提示</div>
+        </section>
+      </aside>
+    </section>
+  </main>
+
+  <!-- 对战结算弹窗 -->
+  <div id="victory-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div id="modal-emblem" class="modal-emblem">🏆</div>
+      <h2 id="modal-title" class="modal-title">红队大获全胜！</h2>
+      <p id="modal-subtitle" class="modal-subtitle">成功攻占对方兽穴！</p>
+      <div class="modal-actions">
+        <button id="btn-modal-again" class="btn-primary" type="button">🔄 再战一局</button>
+        <button id="btn-modal-close" class="btn-secondary" type="button">🔍 查看棋盘</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

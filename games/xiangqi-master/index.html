@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>中国象棋大师 - 互动教学与楚河汉界对战</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='29' fill='%23f9e6c1' stroke='%23b91c1c' stroke-width='4'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-size='34' font-weight='bold' fill='%23b91c1c'%3E%E5%B8%85%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link" title="返回游戏大厅">‹ 返回大厅</a>
+    <h1 class="game-title">🏯 中国象棋大师</h1>
+    <div class="top-stats">
+      <span id="progress-badge" class="stat-badge" title="已通关教学数">🎓 0 / 8 关</span>
+      <span id="wins-badge" class="stat-badge wins-badge" title="人机胜场">🏆 0 胜</span>
+      <button id="btn-mute" class="icon-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <!-- 顶部两大模式切换 -->
+    <nav class="mode-tabs" role="tablist" aria-label="游戏模式切换">
+      <button id="tab-lessons" class="mode-tab active" type="button" role="tab" aria-selected="true" data-mode="lessons">
+        🎓 互动教学 (8 关)
+      </button>
+      <button id="tab-battle" class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="battle">
+        ⚔️ 对战模式
+      </button>
+    </nav>
+
+    <section class="workspace">
+      <!-- 左侧：楚河汉界棋盘舞台 -->
+      <div class="board-column">
+        <div class="board-status-bar">
+          <div class="turn-indicator" id="turn-indicator">
+            <span class="turn-disc red" id="turn-disc" aria-hidden="true">帅</span>
+            <span id="turn-text">轮到红方出手</span>
+          </div>
+          <div class="status-meta">
+            <span id="check-pill" class="check-pill" hidden>⚠️ 将军！</span>
+            <span id="step-badge" class="step-badge">限 1 步</span>
+          </div>
+        </div>
+
+        <div class="board-frame" id="board-frame">
+          <canvas
+            id="board-canvas"
+            width="540"
+            height="600"
+            tabindex="0"
+            role="application"
+            aria-label="中国象棋九路十线棋盘，点击选子落子，支持方向键移动光标、回车或空格确认、Z 悔棋"
+          ></canvas>
+        </div>
+
+        <div class="action-bar">
+          <button id="btn-undo" class="action-btn" type="button" title="悔棋 (快捷键 Z)">↩️ 悔棋</button>
+          <button id="btn-hint" class="action-btn hint-btn" type="button" title="查看走法提示 (快捷键 H)">💡 走法提示</button>
+          <button id="btn-restart" class="action-btn" type="button" title="重新开始 (快捷键 R)">🔄 重开</button>
+          <button id="btn-speak" class="action-btn" type="button" title="语音朗读当前提示">🔊 朗读</button>
+        </div>
+      </div>
+
+      <!-- 右侧：教学闯关面板 / 对战面板 / 棋子口诀 -->
+      <aside class="side-column">
+        <!-- 模式一：互动教学 (8 关) -->
+        <section id="lesson-panel" class="panel-card" aria-label="互动教学闯关">
+          <div class="panel-head">
+            <h2 class="panel-title">🎓 互动教学闯关</h2>
+            <span class="panel-sub">全部开放 · 随时点选</span>
+          </div>
+
+          <div id="lesson-grid" class="lesson-grid" role="list" aria-label="8 关教学目录"></div>
+
+          <div class="mission-box">
+            <div class="mission-meta">
+              <span id="lesson-category" class="tag-pill">基础棋子</span>
+              <span id="lesson-budget" class="budget-pill">目标：1 步通关</span>
+            </div>
+            <h3 id="lesson-title" class="mission-title">第 1 关：车与炮的威力</h3>
+            <p id="lesson-goal" class="mission-goal">加载教学棋局中...</p>
+          </div>
+
+          <div id="lesson-feedback" class="feedback-box" aria-live="polite">
+            点击红方棋子，绿色圆点会标出所有合法落点哦！
+          </div>
+
+          <div id="explain-card" class="explain-card" hidden aria-live="polite">
+            <div class="explain-head">
+              <span class="explain-badge">🎉 闯关成功</span>
+              <strong>妙招解析</strong>
+            </div>
+            <p id="explain-text" class="explain-text"></p>
+            <div class="explain-actions">
+              <button id="btn-next-lesson" class="primary-btn" type="button">下一关 ➔</button>
+              <button id="btn-go-battle" class="secondary-btn" type="button" hidden>去对战模式实战 ⚔️</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 模式二：对战模式（人机 3 难度 / 双人同屏） -->
+        <section id="battle-panel" class="panel-card" hidden aria-label="楚河汉界对战模式">
+          <div class="panel-head">
+            <h2 class="panel-title">⚔️ 楚河汉界对战</h2>
+            <span class="panel-sub">红先黑后 · 完整象棋规则</span>
+          </div>
+
+          <div class="control-block">
+            <div class="control-label">对战方式</div>
+            <div class="seg-row two" role="group" aria-label="选择对战方式">
+              <button id="btn-vs-ai" class="seg-btn active" type="button" data-battle-type="ai">🤖 人机对战</button>
+              <button id="btn-vs-local" class="seg-btn" type="button" data-battle-type="local">👥 双人同屏</button>
+            </div>
+          </div>
+
+          <div class="control-block" id="difficulty-block">
+            <div class="control-label">电脑棋力</div>
+            <div class="seg-row three" role="group" aria-label="选择电脑棋力">
+              <button class="seg-btn" type="button" data-diff="1">🌱 入门萌新</button>
+              <button class="seg-btn active" type="button" data-diff="2">⚡ 进阶棋手</button>
+              <button class="seg-btn" type="button" data-diff="3">👑 聪明大师</button>
+            </div>
+          </div>
+
+          <div class="fighters-grid">
+            <div id="card-red" class="fighter-card red active">
+              <div class="fighter-top">
+                <span class="mini-piece red">帅</span>
+                <div>
+                  <div class="fighter-name" id="red-name">红方 · 小棋手</div>
+                  <div class="fighter-sub" id="red-count">剩余 16 子</div>
+                </div>
+              </div>
+              <div class="captured-row" id="red-captured" aria-label="红方吃掉的黑棋"></div>
+            </div>
+
+            <div id="card-black" class="fighter-card black">
+              <div class="fighter-top">
+                <span class="mini-piece black">将</span>
+                <div>
+                  <div class="fighter-name" id="black-name">黑方 · 进阶棋手</div>
+                  <div class="fighter-sub" id="black-count">剩余 16 子</div>
+                </div>
+              </div>
+              <div class="captured-row" id="black-captured" aria-label="黑方吃掉的红棋"></div>
+            </div>
+          </div>
+
+          <div id="battle-feedback" class="feedback-box" aria-live="polite">
+            红方先走！试试「炮二平五」当头炮开局吧！
+          </div>
+
+          <div class="move-log-box">
+            <div class="move-log-head">
+              <span>📜 对局棋谱</span>
+              <span id="move-count-label">第 0 回合</span>
+            </div>
+            <ol id="move-log" class="move-log-list"></ol>
+          </div>
+        </section>
+
+        <!-- 棋子走法口诀速查卡（教学与对战随时查阅） -->
+        <details class="cheat-sheet" id="cheat-sheet">
+          <summary class="cheat-summary">
+            <span>📖 象棋走法口诀速查</span>
+            <span class="cheat-hint">点开 / 收起</span>
+          </summary>
+          <div id="cheat-list" class="cheat-list"></div>
+          <div class="kbd-tip">键盘操作：方向键移位 · Enter/空格 选子落子 · Z 悔棋 · H 提示</div>
+        </details>
+      </aside>
+    </section>
+  </main>
+
+  <!-- 对战结算弹窗 -->
+  <div id="result-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <button id="modal-close" class="modal-close" type="button" aria-label="关闭弹窗">✕</button>
+      <div id="modal-emblem" class="modal-emblem" aria-hidden="true">🏆</div>
+      <h2 id="modal-title" class="modal-title">红方绝杀获胜！</h2>
+      <p id="modal-desc" class="modal-desc">漂亮的一局！</p>
+      <div class="modal-actions">
+        <button id="btn-play-again" class="primary-btn" type="button">🔄 再战一局</button>
+        <button id="btn-modal-lessons" class="secondary-btn" type="button">🎓 回教学练杀法</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

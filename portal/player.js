@@ -144,8 +144,6 @@ async function initPlayer() {
   title.textContent = game.title;
   document.title = `${game.title} · 小小游乐岛`;
   const source = new URL(game.path, location.origin);
-  if (game.id === 'crown' && params.has('room'))
-    source.searchParams.set('room', params.get('room'));
   const open = document.querySelector('#open-game');
   open.href = source.href;
   open.hidden = false;

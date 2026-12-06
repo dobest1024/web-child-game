@@ -53,6 +53,10 @@ const staticGames = new Set([
   'fraction-pizza',
   'laser-mirror',
   'animal-ludo',
+  'xiangqi-master',
+  'weiqi-academy',
+  'chess-kingdom',
+  'jungle-chess',
   'circuit-lab',
   'paper-cut',
   'cube-unfold',
@@ -80,14 +84,12 @@ const staticGames = new Set([
   'word-adventure',
   'zhili',
 ]);
-const crownRoutes =
-  /^\/(api\/|src\/|shared\/|public\/|vendor\/|style\.css$|health$)/;
 const reply = (res, code, text) => {
   res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end(text);
 };
 
-export function createGateway({ root, crownPort }) {
+export function createGateway({ root }) {
   const server = http.createServer(async (req, res) => {
     let url, route;
     try {
@@ -105,46 +107,9 @@ export function createGateway({ root, crownPort }) {
     ) {
       return reply(res, 404, '页面不存在');
     }
-    // Existing Crown Gorge invitation links use the origin root.
-    if (route === '/' && url.searchParams.has('room')) {
-      res.writeHead(302, {
-        Location: `/play.html?game=crown&room=${encodeURIComponent(url.searchParams.get('room'))}`,
-      });
-      return res.end();
-    }
-    if (
-      route === '/huang' ||
-      route === '/cube-game' ||
-      staticGames.has(route.slice(1))
-    ) {
+    if (route === '/cube-game' || staticGames.has(route.slice(1))) {
       res.writeHead(302, { Location: `${url.pathname}/${url.search}` });
       return res.end();
-    }
-    if (route.startsWith('/huang/') || crownRoutes.test(route)) {
-      const upstream = http.request(
-        {
-          hostname: '127.0.0.1',
-          port: crownPort,
-          method: req.method,
-          path: `${(route.startsWith('/huang/') ? route.slice('/huang'.length) : route)
-            .split('/').map(encodeURIComponent).join('/')}${url.search}`,
-          headers: req.headers,
-        },
-        (response) => {
-          res.writeHead(response.statusCode, response.headers);
-          response.on('error', () => res.destroy());
-          response.pipe(res);
-        },
-      );
-      upstream.on('error', () => {
-        if (!res.headersSent)
-          reply(res, 502, '对战服务暂时不可用，请稍后重试。');
-        else res.destroy();
-      });
-      req.on('aborted', () => upstream.destroy());
-      res.on('close', () => upstream.destroy());
-      req.pipe(upstream);
-      return;
     }
     if (!['GET', 'HEAD'].includes(req.method))
       return reply(res, 405, '不支持的请求方式');
@@ -200,46 +165,14 @@ export function createGateway({ root, crownPort }) {
       reply(res, 404, '页面不存在');
     }
   });
-  server.on('upgrade', (req, socket, head) => {
-    let url;
+  server.on('upgrade', (req, socket) => {
+    socket.on('error', () => socket.destroy());
     try {
-      url = new URL(req.url, 'http://localhost');
+      new URL(req.url, 'http://localhost');
     } catch {
       return socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
     }
-    if (url.pathname !== '/ws') return socket.destroy();
-    const upstream = http.request({
-      hostname: '127.0.0.1',
-      port: crownPort,
-      path: `${url.pathname}${url.search}`,
-      headers: req.headers,
-    });
-    upstream.on('upgrade', (response, peer, peerHead) => {
-      if (socket.destroyed) return peer.destroy();
-      socket.write(
-        `HTTP/1.1 ${response.statusCode} ${response.statusMessage}\r\n`,
-      );
-      for (let i = 0; i < response.rawHeaders.length; i += 2)
-        socket.write(
-          `${response.rawHeaders[i]}: ${response.rawHeaders[i + 1]}\r\n`,
-        );
-      socket.write('\r\n');
-      if (peerHead.length) socket.write(peerHead);
-      if (head.length) peer.write(head);
-      peer.on('error', () => socket.destroy());
-      socket.on('error', () => peer.destroy());
-      socket.on('close', () => peer.destroy());
-      peer.on('close', () => socket.destroy());
-      socket.pipe(peer).pipe(socket);
-    });
-    upstream.on('response', (response) => {
-      response.resume();
-      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
-    });
-    upstream.on('error', () => socket.destroy());
-    socket.on('error', () => upstream.destroy());
-    socket.on('close', () => upstream.destroy());
-    upstream.end();
+    socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
   });
   return server;
 }

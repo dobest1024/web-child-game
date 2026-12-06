@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>国际象棋王国 - 互动教学与AI对战</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231f6f4a'/%3E%3Cpath d='M12 46h40l-4-24-10 10-6-16-6 16-10-10-4 24z' fill='%23fbbf24' stroke='%23472c17' stroke-width='3' stroke-linejoin='round'/%3E%3Crect x='14' y='48' width='36' height='6' rx='3' fill='%23f6ecd6' stroke='%23472c17' stroke-width='2.5'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link" title="返回游戏大厅">‹ 返回大厅</a>
+    <h1 class="game-title">👑 国际象棋王国</h1>
+    <div class="top-actions">
+      <span id="progress-badge" class="progress-badge" aria-label="教学进度">⭐ 0 / 8 课</span>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 双模式切换标签 -->
+    <nav class="mode-tabs" role="tablist" aria-label="游戏模式切换">
+      <button id="tab-lessons" class="mode-tab active" type="button" role="tab" aria-selected="true">
+        🎓 互动教学 (8 关)
+      </button>
+      <button id="tab-battle" class="mode-tab" type="button" role="tab" aria-selected="false">
+        ⚔️ 对战模式
+      </button>
+    </nav>
+
+    <section class="workspace">
+      <!-- 左侧棋盘主舞台 -->
+      <div class="stage-column">
+        <!-- 对战顶部双方信息条（仅对战模式展示） -->
+        <div id="battle-players-bar" class="players-strip" hidden>
+          <div id="card-black" class="player-pill">
+            <div class="player-meta">
+              <span class="side-dot black" aria-hidden="true"></span>
+              <div>
+                <div id="black-name" class="player-name">🤖 萌新电脑 (黑)</div>
+                <div id="black-captured" class="captured-row" aria-label="黑方吃子"></div>
+              </div>
+            </div>
+            <span id="black-adv" class="adv-tag" hidden></span>
+          </div>
+
+          <div id="card-white" class="player-pill active">
+            <div class="player-meta">
+              <span class="side-dot white" aria-hidden="true"></span>
+              <div>
+                <div id="white-name" class="player-name">👑 小棋手 (白)</div>
+                <div id="white-captured" class="captured-row" aria-label="白方吃子"></div>
+              </div>
+            </div>
+            <span id="white-adv" class="adv-tag" hidden></span>
+          </div>
+        </div>
+
+        <!-- 状态横幅 -->
+        <div class="status-banner-row">
+          <div id="status-banner" class="status-banner" aria-live="polite">
+            🎓 第 1 课：车与象出击 · 白棋先行
+          </div>
+          <button id="flip-btn" class="mini-pill-btn" type="button" title="翻转棋盘视角" hidden>
+            🔄 翻转
+          </button>
+        </div>
+
+        <!-- 8x8 翡翠奶白木框画布棋盘 -->
+        <div class="board-shell" id="board-shell">
+          <canvas
+            id="chess-canvas"
+            width="560"
+            height="560"
+            tabindex="0"
+            role="application"
+            aria-label="8乘8国际象棋棋盘，可用鼠标点击拖拽，或使用方向键与回车键走棋"
+          ></canvas>
+        </div>
+
+        <!-- 快捷操作工具栏 -->
+        <div class="action-bar" role="toolbar" aria-label="常用棋局操作">
+          <button id="undo-btn" class="tool-btn" type="button" title="悔棋 (快捷键 Z)">↩️ 悔棋</button>
+          <button id="hint-btn" class="tool-btn hint" type="button" title="提示一步好棋 (快捷键 H)">💡 提示</button>
+          <button id="restart-btn" class="tool-btn" type="button" title="重新开始本局">🔄 重开</button>
+          <button id="speak-btn" class="tool-btn speak" type="button" title="语音朗读当前提示">🔊 朗读</button>
+        </div>
+
+        <p class="kbd-tip">键盘支持：方向键移动光标 · Enter/空格 选子或落子 · Z 悔棋 · H 提示</p>
+      </div>
+
+      <!-- 右侧教学 / 对战控制面板 -->
+      <aside class="side-column">
+        <!-- 互动教学面板 -->
+        <section id="lesson-panel" class="panel-card" aria-label="互动教学面板">
+          <div class="panel-head">
+            <h2 class="panel-title">🎓 互动教学闯关</h2>
+            <span id="lesson-counter" class="badge-tag">第 1 / 8 课</span>
+          </div>
+
+          <div id="lesson-grid" class="lesson-grid" role="list" aria-label="8 关教学直选"></div>
+
+          <div class="mission-box">
+            <div class="mission-head">
+              <span id="lesson-badge" class="mission-badge">直线与斜线</span>
+              <strong id="lesson-title" class="mission-title">第 1 课：车与象出击</strong>
+            </div>
+            <p id="lesson-goal" class="mission-goal">
+              车走直线，象走斜线！分别用白车和白象吃掉棋盘上的两个黑兵吧。
+            </p>
+          </div>
+
+          <div id="coach-feedback" class="coach-box" aria-live="polite">
+            👆 点击棋盘上的白棋，金色圆点就是它可以走的合法位置哦！
+          </div>
+
+          <!-- 过关庆祝卡 -->
+          <div id="lesson-win-card" class="win-card" hidden aria-live="polite">
+            <div class="win-card-title">🏆 闯关成功！</div>
+            <p id="lesson-explain" class="win-card-body"></p>
+            <button id="next-lesson-btn" class="primary-btn" type="button">下一课 ➔</button>
+          </div>
+        </section>
+
+        <!-- 对战控制面板 -->
+        <section id="battle-panel" class="panel-card" aria-label="对战设置面板" hidden>
+          <div class="panel-head">
+            <h2 class="panel-title">⚔️ 实战对弈台</h2>
+            <span id="battle-stats-badge" class="badge-tag">胜场 0</span>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label">选择对手</div>
+            <div class="seg-row two" role="group" aria-label="对战方式">
+              <button id="vs-ai-btn" class="seg-btn active" type="button">🤖 人机对战</button>
+              <button id="vs-pvp-btn" class="seg-btn" type="button">👥 双人同屏</button>
+            </div>
+          </div>
+
+          <div id="ai-diff-group" class="setting-group">
+            <div class="setting-label">电脑难度</div>
+            <div class="seg-row three" role="group" aria-label="人机难度">
+              <button class="seg-btn diff-btn active" type="button" data-diff="1">🌱 萌新</button>
+              <button class="seg-btn diff-btn" type="button" data-diff="2">⚔️ 进阶</button>
+              <button class="seg-btn diff-btn" type="button" data-diff="3">👑 大师</button>
+            </div>
+          </div>
+
+          <div id="battle-feedback" class="coach-box" aria-live="polite">
+            ♟️ 白棋先行！试试先把中心小兵往前推两格（如 e2 → e4）占领中心吧！
+          </div>
+
+          <div class="history-section">
+            <div class="setting-label">走棋记录</div>
+            <ol id="move-history-list" class="move-history" aria-label="走棋历史记录"></ol>
+          </div>
+        </section>
+
+        <!-- 棋子走法速查卡（教学与对战均可随时展开查看） -->
+        <details id="cheat-sheet" class="panel-card cheat-sheet">
+          <summary class="cheat-summary">
+            <span>📖 棋子走法速查卡（6 大棋子 + 特殊规则）</span>
+            <span class="cheat-arrow" aria-hidden="true">▾</span>
+          </summary>
+          <div id="piece-guide-list" class="piece-guide-list"></div>
+          <div class="special-rules-box">
+            <div><strong>🏰 王车易位：</strong>王与未动过的车之间无阻挡、且王未受将也不经过攻击格时，点王向车走 2 格即可！</div>
+            <div><strong>🌟 底线升变：</strong>小兵冲到对方底线，立刻变身皇后、车、象或马！</div>
+            <div><strong>⚡ 吃过路兵：</strong>对方小兵首次冲 2 格停在你小兵身旁，下一步可斜前方吃掉它！</div>
+          </div>
+        </details>
+      </aside>
+    </section>
+  </main>
+
+  <!-- 底线升变选择弹窗 -->
+  <div id="promo-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="promo-title">
+    <div class="modal-card promo-card">
+      <div id="promo-title" class="modal-title">✨ 小兵冲到底线啦！</div>
+      <p class="modal-desc">请选择你想升变的新棋子（快捷键 1–4）：</p>
+      <div id="promo-options" class="promo-grid"></div>
+      <button id="promo-cancel-btn" class="ghost-btn" type="button">取消</button>
+    </div>
+  </div>
+
+  <!-- 对局结束结算弹窗 -->
+  <div id="gameover-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="gameover-title">
+    <div class="modal-card">
+      <div id="gameover-title" class="modal-title">🏆 对局结束！</div>
+      <p id="gameover-desc" class="modal-desc">精彩的一局！</p>
+      <div class="modal-actions">
+        <button id="gameover-rematch-btn" class="primary-btn" type="button">再战一局 ⚔️</button>
+        <button id="gameover-review-btn" class="ghost-btn" type="button">看看棋盘</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>
