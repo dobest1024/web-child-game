@@ -25,10 +25,10 @@ async function copyPublic(source, target) {
     else if (entry.isFile() && publicExtensions.has(path.extname(entry.name))) await cp(from, to);
   }
 }
-for (const game of ['earth', 'edu-game', 'fanyingnengli', 'mole-reflex', 'stroop-dash', 'schulte-sprint', 'sky-catcher', 'area-builder', 'buoyancy-lab', 'magnet-lab', 'lever-pulley-lab', 'acid-base-lab', 'sound-wave-lab', 'plant-greenhouse', 'pendulum-friction-lab', 'heat-transfer-lab', 'shadow-eclipse-lab', 'dissolve-filter-lab', 'states-lab', 'punctuation-theater', 'world-atlas', 'shape-counter', 'mineral-scale', 'wind-sailor', 'traffic-jam', 'fraction-pizza', 'laser-mirror', 'animal-ludo', 'xiangqi-master', 'weiqi-academy', 'chess-kingdom', 'jungle-chess', 'circuit-lab', 'paper-cut', 'cube-unfold', 'rhythm-kitchen', 'gear-lab', 'pet-reversi', 'balance-scale', 'idiom-quest', 'maze-treasure', 'number-slide', 'one-stroke', 'tangram', 'zoo-2048', 'hanzi-blocks', 'little-shop', 'little-railway', 'robot-rescue', 'potion-shop', 'water-rescue', 'math-defense', 'mini-game', 'pinyin-adventure', 'poetry-adventure', 'tanke', 'word-adventure', 'zhili']) {
+for (const game of ['earth', 'edu-game', 'fanyingnengli', 'mole-reflex', 'stroop-dash', 'schulte-sprint', 'sky-catcher', 'area-builder', 'buoyancy-lab', 'magnet-lab', 'lever-pulley-lab', 'acid-base-lab', 'sound-wave-lab', 'plant-greenhouse', 'pendulum-friction-lab', 'heat-transfer-lab', 'shadow-eclipse-lab', 'dissolve-filter-lab', 'states-lab', 'punctuation-theater', 'world-atlas', 'shape-counter', 'mineral-scale', 'wind-sailor', 'traffic-jam', 'fraction-pizza', 'laser-mirror', 'animal-ludo', 'xiangqi-master', 'weiqi-academy', 'chess-kingdom', 'jungle-chess', 'gomoku-adventure', 'circuit-lab', 'paper-cut', 'cube-unfold', 'rhythm-kitchen', 'gear-lab', 'pet-reversi', 'balance-scale', 'idiom-quest', 'maze-treasure', 'number-slide', 'one-stroke', 'tangram', 'zoo-2048', 'hanzi-blocks', 'little-shop', 'little-railway', 'robot-rescue', 'potion-shop', 'water-rescue', 'math-defense', 'mini-game', 'pinyin-adventure', 'poetry-adventure', 'tanke', 'word-adventure', 'zhili']) {
   await copyPublic(path.join(root, 'games', game), path.join(output, game));
 }
 await cp(path.join(root, '.cache/cube-game'), path.join(output, 'cube-game'), { recursive: true });
 // The original voice manifest uses /audio, shared by all Cube Island lessons.
 await cp(path.join(root, '.cache/cube-game/audio'), path.join(output, 'audio'), { recursive: true });
-console.log(`Static preview ready: ${output} (59 games)`);
+console.log(`Static preview ready: ${output} (60 games)`);

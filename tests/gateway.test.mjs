@@ -30,9 +30,9 @@ test('unified game gateway', async (t) => {
   });
 
   await t.test(
-    'all 59 game entries open, including the built cube game',
+    'all 60 game entries open, including the built cube game',
     async () => {
-      assert.equal(games.length, 59);
+      assert.equal(games.length, 60);
       assert.equal(new Set(games.map((game) => game.id)).size, games.length);
       for (const game of games) {
         const response = await fetch(`${base}${game.path}`);
@@ -81,7 +81,7 @@ test('unified game gateway', async (t) => {
       assert.equal((await fetch(`${base}/${game}/`, { method: 'POST' })).status, 405);
     }
   });
-  await t.test('forty-two reaction, science, thinking, learning, board, and puzzle games expose their entry assets', async () => {
+  await t.test('forty-three reaction, science, thinking, learning, board, and puzzle games expose their entry assets', async () => {
     for (const game of [
       'mole-reflex',
       'stroop-dash',
@@ -118,6 +118,7 @@ test('unified game gateway', async (t) => {
       'weiqi-academy',
       'chess-kingdom',
       'jungle-chess',
+      'gomoku-adventure',
       'number-slide',
       'tangram',
       'one-stroke',
@@ -151,7 +152,7 @@ test('unified game gateway', async (t) => {
     }
   });
   await t.test('audio credit files are served as plain text', async () => {
-    for (const game of ['word-adventure', 'pinyin-adventure', 'poetry-adventure', 'hanzi-blocks', 'tanke', 'shape-counter', 'area-builder', 'buoyancy-lab', 'magnet-lab', 'lever-pulley-lab', 'acid-base-lab', 'sound-wave-lab', 'plant-greenhouse', 'circuit-lab', 'laser-mirror', 'pendulum-friction-lab', 'heat-transfer-lab', 'shadow-eclipse-lab', 'dissolve-filter-lab', 'states-lab', 'punctuation-theater', 'world-atlas', 'mole-reflex', 'stroop-dash', 'schulte-sprint', 'sky-catcher', 'xiangqi-master', 'weiqi-academy', 'chess-kingdom', 'jungle-chess']) {
+    for (const game of ['word-adventure', 'pinyin-adventure', 'poetry-adventure', 'hanzi-blocks', 'tanke', 'shape-counter', 'area-builder', 'buoyancy-lab', 'magnet-lab', 'lever-pulley-lab', 'acid-base-lab', 'sound-wave-lab', 'plant-greenhouse', 'circuit-lab', 'laser-mirror', 'pendulum-friction-lab', 'heat-transfer-lab', 'shadow-eclipse-lab', 'dissolve-filter-lab', 'states-lab', 'punctuation-theater', 'world-atlas', 'mole-reflex', 'stroop-dash', 'schulte-sprint', 'sky-catcher', 'xiangqi-master', 'weiqi-academy', 'chess-kingdom', 'jungle-chess', 'gomoku-adventure']) {
       const response = await fetch(`${base}/${game}/audio/CREDITS.txt`);
       assert.equal(response.status, 200, game);
       assert.match(response.headers.get('content-type'), /^text\/plain/);
@@ -192,6 +193,7 @@ test('unified game gateway', async (t) => {
         '/weiqi-academy',
         '/chess-kingdom',
         '/jungle-chess',
+        '/gomoku-adventure',
         '/circuit-lab',
         '/paper-cut',
         '/cube-unfold',

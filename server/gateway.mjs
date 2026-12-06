@@ -57,6 +57,7 @@ const staticGames = new Set([
   'weiqi-academy',
   'chess-kingdom',
   'jungle-chess',
+  'gomoku-adventure',
   'circuit-lab',
   'paper-cut',
   'cube-unfold',

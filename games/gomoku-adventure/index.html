@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>萌宠魔法五子棋 - 奇幻闯关、必杀教学与魔法对战</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%23ff8a3d'/%3E%3Cstop offset='100%25' stop-color='%23f43f5e'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='30' fill='url(%23g)' stroke='%23fde047' stroke-width='3'/%3E%3Ctext x='32' y='44' font-size='33' text-anchor='middle'%3E%F0%9F%A6%8A%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-world="forest">
+  <header class="top-bar">
+    <div class="top-left">
+      <a href="/" target="_top" class="back-link" title="返回游戏大厅">‹ 返回大厅</a>
+      <h1 class="game-title">🦊 萌宠魔法五子棋</h1>
+    </div>
+    <div class="top-actions">
+      <span id="stars-badge" class="stat-pill star-pill" title="奇幻冒险已收集星星">⭐ 0 / 36</span>
+      <span id="lesson-badge-top" class="stat-pill lesson-pill" title="必杀技课堂通关进度">🎓 0 / 6</span>
+      <button id="btn-threat" class="pill-btn threat-btn active" type="button" aria-pressed="true" title="开关棋盘威胁警报圈">🛡️ 威胁提示</button>
+      <button id="btn-speak" class="pill-btn speak-btn" type="button" title="语音播报当前提示">🔊 语音</button>
+      <button id="btn-mute" class="pill-btn" type="button" aria-pressed="false" title="静音开关">🔈 音效开</button>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <!-- 三大玩法模式切换 -->
+    <nav class="mode-tabs" role="tablist" aria-label="游戏模式切换">
+      <button id="tab-adventure" class="mode-tab active" type="button" role="tab" aria-selected="true" data-mode="adventure">
+        🗺️ 奇幻冒险 (12关)
+      </button>
+      <button id="tab-lesson" class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="lesson">
+        🎓 必杀技课堂 (6关)
+      </button>
+      <button id="tab-battle" class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="battle">
+        ⚔️ 魔法 / 经典对战
+      </button>
+    </nav>
+
+    <section class="workspace">
+      <!-- 左侧：奇幻五子棋棋盘 + 魔法能量条 & 四大技能卡 -->
+      <div class="board-column">
+        <div class="match-hud">
+          <div class="turn-pill" id="turn-pill">
+            <span id="turn-emoji" class="turn-emoji" aria-hidden="true">🦊</span>
+            <span id="turn-text">轮到火焰小狐狸落子</span>
+          </div>
+          <div class="hud-right">
+            <span id="boss-badge" class="boss-badge" hidden>🐻 大招倒计时 4</span>
+            <span id="stage-pill" class="stage-pill">阳光森林 · 第 1 关 · 9×9</span>
+          </div>
+        </div>
+
+        <div class="board-frame" id="board-frame">
+          <canvas
+            id="board-canvas"
+            width="600"
+            height="600"
+            tabindex="0"
+            role="application"
+            aria-label="萌宠魔法五子棋棋盘，支持点击落子、施放魔法技能，以及方向键、回车、1到4技能键、Z悔棋、H提示"
+          ></canvas>
+        </div>
+
+        <!-- 魔法能量条 + 4 张魔法技能卡（经典模式或纯规则教学自动隐藏） -->
+        <section id="magic-dock" class="magic-dock" aria-label="魔法能量与技能栏">
+          <div class="energy-header">
+            <div class="energy-title">
+              <span>⚡ 魔法能量</span>
+              <strong id="energy-text" class="energy-value">2 / 6</strong>
+              <span id="energy-owner-tag" class="energy-owner-tag">萌宠队</span>
+            </div>
+            <div id="energy-orbs" class="energy-orbs" aria-hidden="true"></div>
+            <button id="btn-cancel-skill" class="cancel-skill-btn" type="button" hidden>✕ 取消瞄准</button>
+          </div>
+          <div id="skill-grid" class="skill-grid" role="group" aria-label="四大魔法技能"></div>
+        </section>
+
+        <!-- 快捷工具栏 -->
+        <div class="action-bar">
+          <button id="btn-undo" class="action-btn" type="button" title="悔棋 (快捷键 Z)">↩️ 悔棋</button>
+          <button id="btn-hint" class="action-btn hint-btn" type="button" title="军师提示最佳落点 (快捷键 H)">💡 军师提示</button>
+          <button id="btn-restart" class="action-btn" type="button" title="重新开始当前对局 (快捷键 R)">🔄 重开</button>
+        </div>
+      </div>
+
+      <!-- 右侧：实时解说 + 模式控制面板 + 地形图例 -->
+      <aside class="side-panel">
+        <div id="status-banner" class="status-banner" aria-live="polite">
+          欢迎来到阳光森林！点击棋盘交叉点落下萌宠棋子，踩中 ⭐ 星格快速充能吧！
+        </div>
+
+        <!-- 模式 1：奇幻冒险闯关（4 大世界 12 关全部直选） -->
+        <section id="adventure-panel" class="panel-card" aria-label="奇幻冒险关卡选择">
+          <div class="panel-head">
+            <h2 class="panel-title">🗺️ 奇幻冒险地图</h2>
+            <span class="mini-pill">12 关全部已解锁</span>
+          </div>
+
+          <div class="hero-strip">
+            <span class="hero-strip-label">出战萌宠</span>
+            <div id="adventure-hero-list" class="hero-mini-grid" role="group" aria-label="选择出战萌宠"></div>
+          </div>
+
+          <div id="world-stage-list" class="world-stage-list" aria-label="四大世界十二关列表"></div>
+
+          <div id="stage-brief" class="brief-card">
+            <div class="brief-head">
+              <span id="brief-world-tag" class="brief-tag">🌳 阳光森林</span>
+              <strong id="brief-title" class="brief-title">第 1 关 · 森林初遇</strong>
+            </div>
+            <p id="brief-tip" class="brief-text">踩在 ⭐ 能量星格上可额外获得 +2⚡！</p>
+            <div id="brief-boss-box" class="boss-brief" hidden>
+              <span id="brief-boss-emoji" class="boss-brief-emoji">🐻</span>
+              <div>
+                <div id="brief-boss-name" class="boss-brief-name">贪吃熊大王 · 蜂蜜罐挡路</div>
+                <div id="brief-boss-desc" class="boss-brief-desc">每 4 回合投放障碍，可用 💥 炸弹破拆！</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 模式 2：必杀技互动小课堂（6 关实战残局） -->
+        <section id="lesson-panel" class="panel-card" hidden aria-label="必杀技互动小课堂">
+          <div class="panel-head">
+            <h2 class="panel-title">🎓 必杀技小课堂</h2>
+            <span class="mini-pill">6 节实战残局 · 随点随学</span>
+          </div>
+
+          <div id="lesson-grid" class="lesson-grid" role="group" aria-label="6 节教学直选"></div>
+
+          <div class="brief-card lesson-brief">
+            <div class="brief-head">
+              <span id="lesson-tag" class="brief-tag">必杀第 1 课</span>
+              <strong id="lesson-title" class="brief-title">一步连五（一锤定音！）</strong>
+            </div>
+            <p id="lesson-prompt" class="brief-text">加载教学棋局中...</p>
+          </div>
+
+          <section id="lesson-explain" class="explain-card" hidden aria-live="polite">
+            <div class="explain-head">
+              <span class="explain-badge">🏆 闯关成功！必杀技秘籍</span>
+            </div>
+            <p id="lesson-explain-text" class="explain-text"></p>
+            <div class="explain-actions">
+              <button id="btn-next-lesson" class="btn-primary" type="button">下一课 ➔</button>
+              <button id="btn-lesson-to-adv" class="btn-secondary" type="button">🗺️ 去冒险实战</button>
+            </div>
+          </section>
+        </section>
+
+        <!-- 模式 3：魔法对战 / 经典对战 -->
+        <section id="battle-panel" class="panel-card" hidden aria-label="魔法与经典对战设置">
+          <div class="panel-head">
+            <h2 class="panel-title">⚔️ 自由对战竞技场</h2>
+            <span id="battle-record" class="mini-pill">胜 0 · 负 0</span>
+          </div>
+
+          <div class="control-block">
+            <div class="control-label">规则版本</div>
+            <div class="seg-row two" role="group" aria-label="选择魔法道具版或经典五子棋">
+              <button id="btn-rule-magic" class="seg-btn active" type="button" data-ruleset="magic">✨ 魔法道具版</button>
+              <button id="btn-rule-classic" class="seg-btn" type="button" data-ruleset="classic">⚫ 经典五子棋</button>
+            </div>
+          </div>
+
+          <div class="control-block">
+            <div class="control-label">对战方式</div>
+            <div class="seg-row two" role="group" aria-label="选择人机对战或双人同屏">
+              <button id="btn-opp-ai" class="seg-btn active" type="button" data-opponent="ai">🤖 人机对战</button>
+              <button id="btn-opp-pvp" class="seg-btn" type="button" data-opponent="pvp">👫 双人同屏亲子</button>
+            </div>
+          </div>
+
+          <div class="control-block" id="battle-diff-block">
+            <div class="control-label">电脑棋力</div>
+            <div class="seg-row three" role="group" aria-label="选择电脑棋力">
+              <button class="seg-btn" type="button" data-diff="1">🌱 萌新</button>
+              <button class="seg-btn active" type="button" data-diff="2">🦊 进阶</button>
+              <button class="seg-btn" type="button" data-diff="3">🐉 大师</button>
+            </div>
+          </div>
+
+          <div class="control-block">
+            <div class="control-label">棋盘规格</div>
+            <div class="seg-row two" role="group" aria-label="选择棋盘大小">
+              <button class="seg-btn active" type="button" data-bsize="11">11×11 敏捷盘</button>
+              <button class="seg-btn" type="button" data-bsize="13">13×13 标准盘</button>
+            </div>
+          </div>
+
+          <div class="control-block">
+            <div class="control-label">萌宠战队</div>
+            <div id="battle-hero-list" class="hero-card-grid" role="group" aria-label="选择对战萌宠"></div>
+          </div>
+
+          <div class="fighters-row">
+            <div id="fighter-p1" class="fighter-card p1 active">
+              <div class="fighter-top">
+                <span id="p1-avatar" class="fighter-avatar">🦊</span>
+                <div>
+                  <div id="p1-label" class="fighter-name">红·萌宠队</div>
+                  <div id="p1-energy-sub" class="fighter-sub">⚡ 能量 2/6</div>
+                </div>
+              </div>
+            </div>
+            <div id="fighter-p2" class="fighter-card p2">
+              <div class="fighter-top">
+                <span id="p2-avatar" class="fighter-avatar">🤖</span>
+                <div>
+                  <div id="p2-label" class="fighter-name">蓝·电脑进阶</div>
+                  <div id="p2-energy-sub" class="fighter-sub">⚡ 能量 1/6</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 奇幻地形与快捷键图例 -->
+        <section class="legend-card" aria-label="奇幻地形与快捷键说明">
+          <div class="legend-grid">
+            <span class="legend-chip">🪨 岩石：挡路可炸</span>
+            <span class="legend-chip">⭐ 星格：落子 +2⚡</span>
+            <span class="legend-chip">🌈 万能：双方共用</span>
+            <span class="legend-chip">❄️ 冰封：封格 2 回合</span>
+          </div>
+          <div class="kbd-tip">键盘：方向键移位 · Enter/空格落子 · 1-4 技能 · Z 悔棋 · H 提示</div>
+        </section>
+      </aside>
+    </section>
+  </main>
+
+  <!-- 胜利 / 结算弹窗 -->
+  <div id="result-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div id="modal-emblem" class="modal-emblem" aria-hidden="true">🏆</div>
+      <div id="modal-stars" class="modal-stars" hidden aria-label="通关星级">⭐⭐⭐</div>
+      <h2 id="modal-title" class="modal-title">五子连珠大获全胜！</h2>
+      <p id="modal-subtitle" class="modal-subtitle">你的萌宠小队戴上金色皇冠啦！</p>
+      <div id="modal-stats" class="modal-stats"></div>
+      <div class="modal-actions">
+        <button id="btn-modal-next" class="btn-primary" type="button" hidden>下一关 ➔</button>
+        <button id="btn-modal-again" class="btn-primary" type="button">🔄 再来一局</button>
+        <button id="btn-modal-close" class="btn-secondary" type="button">🔍 查看棋盘</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>
