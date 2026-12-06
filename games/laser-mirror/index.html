@@ -1,10 +1,11 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-lab-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>彩虹光学实验室 - 反射、折射、色散与三原色探究</title>
+  <title>彩虹光学实验室 - 反射、折射、色散、成像与视力矫正</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1230'/%3E%3Cpolygon points='32,12 52,48 12,48' fill='none' stroke='%237dd3fc' stroke-width='4'/%3E%3Cline x1='4' y1='32' x2='24' y2='32' stroke='%23ffffff' stroke-width='4'/%3E%3Cline x1='40' y1='32' x2='60' y2='24' stroke='%23ff3b30' stroke-width='3'/%3E%3Cline x1='40' y1='34' x2='60' y2='36' stroke='%2322c55e' stroke-width='3'/%3E%3Cline x1='40' y1='36' x2='60' y2='48' stroke='%23a855f7' stroke-width='3'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/portal/lab-kit/lab-kit.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -18,13 +19,13 @@
   </header>
 
   <main class="container">
-    <!-- 3 大篇章 + 自由光学实验台 -->
-    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章与沙盒导航"></nav>
-    <!-- 4 关直选 / 沙盒预设 -->
-    <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
+    <!-- 3 大篇章 + 自由与进阶光学实验台 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章与实验台导航"></nav>
+    <!-- 4 关直选 / 沙盒与进阶光学实验台切换 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡与实验台直选"></nav>
 
     <section class="workspace">
-      <!-- 左侧深靛蓝光学实验台 -->
+      <!-- 左侧暗室光学精密实验台 -->
       <div class="stage-card">
         <div class="question-bar">
           <div id="question-text" class="question-text">正在校准彩虹光学实验台...</div>
@@ -41,128 +42,413 @@
             height="380"
             tabindex="0"
             role="img"
-            aria-label="彩虹光学实时光线追踪实验台画布，可拖动或使用键盘调整平面镜、透镜、三棱镜和滤色片"
+            aria-label="彩虹光学实时光线追踪与进阶光学实验台画布，可拖动或使用键盘操作平面镜、透镜、三棱镜、折射激光与光具座"
           ></canvas>
         </div>
+
+        <!-- LabKit 时间倍速 / 单步 / 定格光线对照 / 量角器测光探针工具栏 -->
+        <div id="time-controller-host" class="time-controller-host"></div>
 
         <div class="stage-tools">
           <button id="protractor-btn" class="pill-btn active" type="button" aria-pressed="true">📐 显示法线与角度</button>
           <div class="status-pills">
+            <span id="ghost-badge" class="status-pill state-warn" hidden>📌 对照光路已定格</span>
             <span id="phenomenon-badge" class="status-pill phen-pill">✨ 光学检测中</span>
             <span id="target-badge" class="status-pill target-pill">🎯 目标 0 / 1</span>
           </div>
         </div>
       </div>
 
-      <!-- 右侧实验操控台 -->
+      <!-- 右侧三标签专业光学仪器台 -->
       <aside class="control-card">
-        <div class="controls-header">
-          <h2 class="panel-title">🎛️ 光学操控台</h2>
-          <span class="shortcut-tip">←/→ 旋转 · WASD 移动 · Tab 切换 · Enter 验证</span>
-        </div>
+        <!-- Tab 1: 🎛️ 光学操控 -->
+        <section id="tab-pane-control" class="lk-rail-pane" aria-label="光学操控面板">
+          <div id="predict-gate-host"></div>
 
-        <div class="controls-stack">
-          <!-- 可操作光学元件选择条 -->
-          <div id="ctrl-pieces" class="control-group">
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🔧 选择光学元件（画布可直接拖动）</span>
-              <span id="selected-piece-tag" class="ctrl-val">未选中</span>
-            </div>
-            <div id="piece-list" class="piece-list" role="group" aria-label="可操控光学元件列表"></div>
+          <div class="controls-header">
+            <h2 id="panel-title" class="panel-title">🎛️ 光学操控台</h2>
+            <span id="shortcut-tip" class="shortcut-tip">←/→ 旋转 · WASD 移动 · Tab 切换 · Enter 验证</span>
           </div>
 
-          <!-- 选中元件角度与微调控制 -->
-          <div id="ctrl-transform" class="control-group">
-            <div id="angle-control-block" class="sub-block">
+          <!-- 模式 A：经典 12 关 & 自由光线追踪实验台控件 -->
+          <div id="raytrace-controls-stack" class="controls-stack">
+            <!-- 可操作光学元件选择条 -->
+            <div id="ctrl-pieces" class="control-group">
               <div class="ctrl-label-row">
-                <label for="angle-slider" class="ctrl-label">🔄 角度精细调节</label>
-                <span id="angle-val" class="ctrl-val angle-val">45°</span>
+                <span class="ctrl-label">🔧 选择光学元件（画布可直接拖动）</span>
+                <span id="selected-piece-tag" class="ctrl-val">未选中</span>
+              </div>
+              <div id="piece-list" class="piece-list" role="group" aria-label="可操控光学元件列表"></div>
+            </div>
+
+            <!-- 选中元件角度与微调控制 -->
+            <div id="ctrl-transform" class="control-group">
+              <div id="angle-control-block" class="sub-block">
+                <div class="ctrl-label-row">
+                  <label for="angle-slider" class="ctrl-label">🔄 角度精细调节</label>
+                  <span id="angle-val" class="ctrl-val angle-val">45°</span>
+                </div>
+                <div class="slider-row">
+                  <button id="rot-dec-15" class="step-btn" type="button" aria-label="逆时针旋转15度">-15°</button>
+                  <button id="rot-dec-5" class="step-btn" type="button" aria-label="逆时针旋转5度">-5°</button>
+                  <input id="angle-slider" class="lab-slider" type="range" min="0" max="359" step="1" value="45">
+                  <button id="rot-inc-5" class="step-btn" type="button" aria-label="顺时针旋转5度">+5°</button>
+                  <button id="rot-inc-15" class="step-btn" type="button" aria-label="顺时针旋转15度">+15°</button>
+                </div>
+              </div>
+
+              <div class="nudge-row">
+                <span class="ctrl-label">📍 位置微调</span>
+                <div class="dpad-inline" role="group" aria-label="微调光学元件位置">
+                  <button id="move-left" class="step-btn" type="button" aria-label="左移">←</button>
+                  <button id="move-up" class="step-btn" type="button" aria-label="上移">↑</button>
+                  <button id="move-down" class="step-btn" type="button" aria-label="下移">↓</button>
+                  <button id="move-right" class="step-btn" type="button" aria-label="右移">→</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 实时目标与 RGB 混光监测面板 -->
+            <div id="ctrl-target-preview" class="control-group">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🎯 目标与实时混光监测</span>
+                <span id="mix-formula-val" class="ctrl-val mix-val">等待光线</span>
+              </div>
+              <div id="target-cards" class="target-cards"></div>
+            </div>
+
+            <!-- 自由实验台专属工具箱 -->
+            <div id="ctrl-sandbox" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🧪 自由实验台器材箱</span>
+                <button id="sb-delete-btn" class="mini-danger-btn" type="button">🗑 删除选中</button>
+              </div>
+              <div class="sandbox-add-grid">
+                <button class="sb-add-btn" type="button" data-add-type="mirror">+ 🪞 平面镜</button>
+                <button class="sb-add-btn" type="button" data-add-type="convexLens">+ 🔍 凸透镜</button>
+                <button class="sb-add-btn" type="button" data-add-type="concaveLens">+ 👓 凹透镜</button>
+                <button class="sb-add-btn" type="button" data-add-type="prism">+ 🔺 三棱镜</button>
+                <button class="sb-add-btn" type="button" data-add-type="filter-red">+ 🔴 红滤片</button>
+                <button class="sb-add-btn" type="button" data-add-type="filter-green">+ 🟢 绿滤片</button>
+                <button class="sb-add-btn" type="button" data-add-type="filter-blue">+ 🔵 蓝滤片</button>
+                <button id="sb-beam-toggle" class="sb-add-btn accent" type="button">⚡ 切平行光</button>
+              </div>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">💡 主光源颜色</span>
+              </div>
+              <div id="sb-color-strip" class="seg-group four" role="group" aria-label="切换主光源颜色">
+                <button class="seg-btn active" type="button" data-src-color="white">⚪ 白光</button>
+                <button class="seg-btn" type="button" data-src-color="red">🔴 红光</button>
+                <button class="seg-btn" type="button" data-src-color="green">🟢 绿光</button>
+                <button class="seg-btn" type="button" data-src-color="blue">🔵 蓝光</button>
+              </div>
+            </div>
+
+            <!-- 科学结论选择题（篇章终关） -->
+            <div id="ctrl-choice" class="control-group choice-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🔎 选出正确的光学科学结论</span>
+              </div>
+              <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学结论选项"></div>
+            </div>
+          </div>
+
+          <!-- 模式 B：进阶实验台 ① 斯涅尔折射水槽与全反射 -->
+          <div id="ctrl-snell" class="controls-stack" hidden>
+            <div class="control-group">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">⚡ 经典折射与光纤全反射预设</span>
+              </div>
+              <div class="pro-preset-grid">
+                <button class="seg-btn" type="button" data-snell-preset="air-water">🌊 空气 → 水</button>
+                <button class="seg-btn" type="button" data-snell-preset="water-air">💫 水 → 空气 (全反射)</button>
+                <button class="seg-btn" type="button" data-snell-preset="glass-air">🔌 玻璃 → 空气 (光纤)</button>
+                <button class="seg-btn" type="button" data-snell-preset="diamond-air">💎 钻石 → 空气</button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">⬆ 上层入射介质 n₁</span>
+                <span id="snell-n1-val" class="ctrl-val">空气 n=1.00</span>
+              </div>
+              <div id="snell-n1-group" class="seg-group four" role="group" aria-label="选择上层介质">
+                <button class="seg-btn active" type="button" data-snell-n1="air">空气 1.00</button>
+                <button class="seg-btn" type="button" data-snell-n1="water">水 1.33</button>
+                <button class="seg-btn" type="button" data-snell-n1="glass">玻璃 1.52</button>
+                <button class="seg-btn" type="button" data-snell-n1="diamond">钻石 2.42</button>
+              </div>
+
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">⬇ 下层折射介质 n₂</span>
+                <span id="snell-n2-val" class="ctrl-val">水 n=1.33</span>
+              </div>
+              <div id="snell-n2-group" class="seg-group four" role="group" aria-label="选择下层介质">
+                <button class="seg-btn" type="button" data-snell-n2="air">空气 1.00</button>
+                <button class="seg-btn active" type="button" data-snell-n2="water">水 1.33</button>
+                <button class="seg-btn" type="button" data-snell-n2="glass">玻璃 1.52</button>
+                <button class="seg-btn" type="button" data-snell-n2="diamond">钻石 2.42</button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <div class="ctrl-label-row">
+                <label for="snell-angle-slider" class="ctrl-label">📐 入射角 θ₁（画布可直接拖动激光器）</label>
+                <span id="snell-angle-val" class="ctrl-val angle-val">40.0°</span>
               </div>
               <div class="slider-row">
-                <button id="rot-dec-15" class="step-btn" type="button" aria-label="逆时针旋转15度">-15°</button>
-                <button id="rot-dec-5" class="step-btn" type="button" aria-label="逆时针旋转5度">-5°</button>
-                <input id="angle-slider" class="lab-slider" type="range" min="0" max="359" step="1" value="45">
-                <button id="rot-inc-5" class="step-btn" type="button" aria-label="顺时针旋转5度">+5°</button>
-                <button id="rot-inc-15" class="step-btn" type="button" aria-label="顺时针旋转15度">+15°</button>
+                <button id="snell-ang-dec5" class="step-btn" type="button">-5°</button>
+                <button id="snell-ang-dec1" class="step-btn" type="button">-1°</button>
+                <input id="snell-angle-slider" class="lab-slider" type="range" min="0" max="85" step="0.5" value="40">
+                <button id="snell-ang-inc1" class="step-btn" type="button">+1°</button>
+                <button id="snell-ang-inc5" class="step-btn" type="button">+5°</button>
+              </div>
+              <div class="sandbox-telemetry">
+                <div class="tele-item">
+                  <span class="tele-k">折射角 θ₂</span>
+                  <strong id="snell-tele-theta2" class="tele-v teal">28.9°</strong>
+                </div>
+                <div class="tele-item">
+                  <span class="tele-k">临界角 θc</span>
+                  <strong id="snell-tele-crit" class="tele-v amber">无（光疏→光密）</strong>
+                </div>
+                <div class="tele-item">
+                  <span class="tele-k">反射 / 透射光强</span>
+                  <strong id="snell-tele-energy" class="tele-v blue">R 2.5% / T 97.5%</strong>
+                </div>
+                <div class="tele-item">
+                  <span class="tele-k">当前光学状态</span>
+                  <strong id="snell-tele-status" class="tele-v green">折射偏向法线</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 模式 C：进阶实验台 ② 凸透镜成像光具座 -->
+          <div id="ctrl-thinlens" class="controls-stack" hidden>
+            <div class="control-group">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🎯 经典成像区间一键定位</span>
+              </div>
+              <div class="pro-preset-grid five">
+                <button class="seg-btn" type="button" data-lens-regime="gt2f">📷 u&gt;2f 照相机</button>
+                <button class="seg-btn" type="button" data-lens-regime="eq2f">⚖️ u=2f 等大</button>
+                <button class="seg-btn" type="button" data-lens-regime="f2f">📽️ f&lt;u&lt;2f 投影仪</button>
+                <button class="seg-btn" type="button" data-lens-regime="eqf">🔦 u=f 平行光</button>
+                <button class="seg-btn" type="button" data-lens-regime="ltf">🔍 u&lt;f 放大镜</button>
               </div>
             </div>
 
-            <div class="nudge-row">
-              <span class="ctrl-label">📍 位置微调</span>
-              <div class="dpad-inline" role="group" aria-label="微调光学元件位置">
-                <button id="move-left" class="step-btn" type="button" aria-label="左移">←</button>
-                <button id="move-up" class="step-btn" type="button" aria-label="上移">↑</button>
-                <button id="move-down" class="step-btn" type="button" aria-label="下移">↓</button>
-                <button id="move-right" class="step-btn" type="button" aria-label="右移">→</button>
+            <div class="control-group">
+              <div class="ctrl-label-row">
+                <label for="lens-u-slider" class="ctrl-label">🕯️ 物距 u（画布可直接左右拖动蜡烛）</label>
+                <span id="lens-u-val" class="ctrl-val">24.0 cm</span>
+              </div>
+              <div class="slider-row">
+                <button id="lens-u-dec" class="step-btn" type="button">-1cm</button>
+                <input id="lens-u-slider" class="lab-slider" type="range" min="4" max="40" step="0.5" value="24">
+                <button id="lens-u-inc" class="step-btn" type="button">+1cm</button>
+              </div>
+
+              <div class="ctrl-label-row">
+                <label for="lens-f-slider" class="ctrl-label">🔎 凸透镜焦距 f</label>
+                <span id="lens-f-val" class="ctrl-val">10.0 cm</span>
+              </div>
+              <div class="slider-row">
+                <input id="lens-f-slider" class="lab-slider" type="range" min="5" max="15" step="0.5" value="10">
+              </div>
+
+              <div class="ctrl-label-row">
+                <label for="lens-screen-slider" class="ctrl-label">📺 右侧光屏位置（画布可拖动）</label>
+                <div class="inline-actions">
+                  <span id="lens-screen-val" class="ctrl-val">17.0 cm</span>
+                  <button id="lens-autofocus-btn" class="mini-inline-btn" type="button">🎯 对焦光屏</button>
+                </div>
+              </div>
+              <div class="slider-row">
+                <input id="lens-screen-slider" class="lab-slider" type="range" min="6" max="36" step="0.5" value="17">
+              </div>
+            </div>
+
+            <div class="control-group">
+              <div class="sandbox-telemetry">
+                <div class="tele-item">
+                  <span class="tele-k">像距 v</span>
+                  <strong id="lens-tele-v" class="tele-v blue">17.1 cm</strong>
+                </div>
+                <div class="tele-item">
+                  <span class="tele-k">放大率 |m|</span>
+                  <strong id="lens-tele-m" class="tele-v purple">0.71×</strong>
+                </div>
+                <div class="tele-item">
+                  <span class="tele-k">成像性质</span>
+                  <strong id="lens-tele-type" class="tele-v green">倒立缩小实像</strong>
+                </div>
+                <div class="tele-item">
+                  <span class="tele-k">典型应用</span>
+                  <strong id="lens-tele-app" class="tele-v amber">照相机</strong>
+                </div>
+              </div>
+              <div id="lens-formula-line" class="mini-telemetry-line">1/u + 1/v = 1/f 校验中...</div>
+            </div>
+          </div>
+
+          <!-- 模式 D：进阶实验台 ③ 近视与远视眼镜矫正 -->
+          <div id="ctrl-eye" class="controls-stack" hidden>
+            <div class="control-group">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">👁️ 切换人眼屈光状态</span>
+                <span id="eye-type-val" class="ctrl-val">近视眼</span>
+              </div>
+              <div id="eye-type-group" class="seg-group three" role="group" aria-label="选择眼球类型">
+                <button class="seg-btn" type="button" data-eye-type="normal">👁️ 正常眼</button>
+                <button class="seg-btn active" type="button" data-eye-type="myopia">👓 近视眼</button>
+                <button class="seg-btn" type="button" data-eye-type="hyperopia">🔍 远视眼</button>
+              </div>
+
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">👓 佩戴矫正镜片（眼前镜架槽）</span>
+                <span id="eye-lens-val" class="ctrl-val">未戴眼镜</span>
+              </div>
+              <div id="eye-lens-group" class="seg-group three" role="group" aria-label="选择眼镜透镜类型">
+                <button class="seg-btn active" type="button" data-eye-lens="none">❌ 无眼镜</button>
+                <button class="seg-btn" type="button" data-eye-lens="concave">👓 凹透镜 (发散)</button>
+                <button class="seg-btn" type="button" data-eye-lens="convex">🔍 凸透镜 (会聚)</button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <div class="ctrl-label-row">
+                <label for="eye-diopter-slider" class="ctrl-label">🔧 镜片屈光度大小 (|D|)</label>
+                <div class="inline-actions">
+                  <span id="eye-diopter-val" class="ctrl-val">0.0 D</span>
+                  <button id="eye-automatch-btn" class="mini-inline-btn" type="button">🎯 匹配清晰度数</button>
+                </div>
+              </div>
+              <div class="slider-row">
+                <button id="eye-d-dec" class="step-btn" type="button">-0.5D</button>
+                <input id="eye-diopter-slider" class="lab-slider" type="range" min="0.5" max="6" step="0.5" value="4">
+                <button id="eye-d-inc" class="step-btn" type="button">+0.5D</button>
+              </div>
+
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🌄 观察物体距离</span>
+              </div>
+              <div id="eye-obj-group" class="seg-group two" role="group" aria-label="选择观察远近">
+                <button class="seg-btn active" type="button" data-eye-obj="far">🏔️ 远处平行光</button>
+                <button class="seg-btn" type="button" data-eye-obj="near">📖 近处书本 (40cm)</button>
+              </div>
+
+              <div class="sandbox-telemetry">
+                <div class="tele-item">
+                  <span class="tele-k">焦点偏移 Δx</span>
+                  <strong id="eye-tele-err" class="tele-v orange">-1.48 mm</strong>
+                </div>
+                <div class="tele-item">
+                  <span class="tele-k">视网膜清晰度</span>
+                  <strong id="eye-tele-clarity" class="tele-v green">50%</strong>
+                </div>
+                <div class="tele-item">
+                  <span class="tele-k">综合屈光力</span>
+                  <strong id="eye-tele-power" class="tele-v blue">54.0 D</strong>
+                </div>
+                <div class="tele-item">
+                  <span class="tele-k">焦距 f_eye</span>
+                  <strong id="eye-tele-f" class="tele-v teal">18.52 mm</strong>
+                </div>
               </div>
             </div>
           </div>
 
-          <!-- 实时目标与 RGB 混光监测面板 -->
-          <div id="ctrl-target-preview" class="control-group">
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🎯 目标与实时混光监测</span>
-              <span id="mix-formula-val" class="ctrl-val mix-val">等待光线</span>
-            </div>
-            <div id="target-cards" class="target-cards"></div>
+          <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
+
+          <div class="helper-row">
+            <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
+            <button id="quick-record-btn" class="secondary-action-btn" type="button">＋ 记录光学数据</button>
+            <button id="reset-btn" class="reset-btn" type="button">↺ 重置</button>
           </div>
 
-          <!-- 自由实验台专属工具箱 -->
-          <div id="ctrl-sandbox" class="control-group" hidden>
+          <div id="feedback-box" class="feedback-box" aria-live="polite">
+            在左侧暗室光学实验台拖动元件位置或旋转角度，观察实时光路变化吧！
+          </div>
+
+          <!-- 过关科学原理卡 -->
+          <section id="science-card" class="science-card" hidden aria-live="polite">
+            <div class="science-card-head">
+              <span class="science-badge">📘 科学原理卡</span>
+              <strong id="science-title" class="science-title"></strong>
+            </div>
+            <p id="science-body" class="science-body"></p>
+            <div id="science-formula" class="science-formula"></div>
+            <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+          </section>
+        </section>
+
+        <!-- Tab 2: 📊 折射曲线与记录 -->
+        <section id="tab-pane-data" class="lk-rail-pane lk-pane-hidden" aria-label="折射曲线与实验记录">
+          <div class="control-group">
             <div class="ctrl-label-row">
-              <span class="ctrl-label">🧪 自由实验台器材箱</span>
-              <button id="sb-delete-btn" class="mini-danger-btn" type="button">🗑 删除选中</button>
+              <span class="ctrl-label">📈 实时光学规律曲线</span>
+              <div id="chart-mode-group" class="seg-group two compact" role="group" aria-label="切换曲线类型">
+                <button class="seg-btn active" type="button" data-chart-mode="snell">斯涅尔 θ₁–θ₂</button>
+                <button class="seg-btn" type="button" data-chart-mode="lens">凸透镜 u–v</button>
+              </div>
             </div>
-            <div class="sandbox-add-grid">
-              <button class="sb-add-btn" type="button" data-add-type="mirror">+ 🪞 平面镜</button>
-              <button class="sb-add-btn" type="button" data-add-type="convexLens">+ 🔍 凸透镜</button>
-              <button class="sb-add-btn" type="button" data-add-type="concaveLens">+ 👓 凹透镜</button>
-              <button class="sb-add-btn" type="button" data-add-type="prism">+ 🔺 三棱镜</button>
-              <button class="sb-add-btn" type="button" data-add-type="filter-red">+ 🔴 红滤片</button>
-              <button class="sb-add-btn" type="button" data-add-type="filter-green">+ 🟢 绿滤片</button>
-              <button class="sb-add-btn" type="button" data-add-type="filter-blue">+ 🔵 蓝滤片</button>
-              <button id="sb-beam-toggle" class="sb-add-btn accent" type="button">⚡ 切平行光</button>
+            <div id="chart-law-readout" class="mini-telemetry-line">
+              斯涅尔定律：n₁·sinθ₁ = n₂·sinθ₂ ｜ 空气(1.00) → 水(1.33)
             </div>
+            <div id="live-chart-host"></div>
+          </div>
+
+          <div id="data-notebook-host"></div>
+        </section>
+
+        <!-- Tab 3: 📖 光学原理与新实验 -->
+        <section id="tab-pane-guide" class="lk-rail-pane lk-pane-hidden" aria-label="光学原理与进阶新实验">
+          <div class="control-group">
             <div class="ctrl-label-row">
-              <span class="ctrl-label">💡 主光源颜色</span>
+              <span class="ctrl-label">🔬 三大进阶互动光学实验台</span>
+              <span class="ctrl-val">点击即刻进入</span>
             </div>
-            <div id="sb-color-strip" class="seg-group four" role="group" aria-label="切换主光源颜色">
-              <button class="seg-btn active" type="button" data-src-color="white">⚪ 白光</button>
-              <button class="seg-btn" type="button" data-src-color="red">🔴 红光</button>
-              <button class="seg-btn" type="button" data-src-color="green">🟢 绿光</button>
-              <button class="seg-btn" type="button" data-src-color="blue">🔵 蓝光</button>
+            <div id="pro-bench-cards" class="pro-bench-list">
+              <button class="pro-bench-card" type="button" data-launch-bench="snell_tank">
+                <div class="pro-bench-title">🌊 ① 斯涅尔折射水槽与全反射</div>
+                <div class="pro-bench-desc">切换空气/水/玻璃/钻石介质，拖动激光器观察折射分束与临界角 θc 全反射（光纤原理）。</div>
+              </button>
+              <button class="pro-bench-card" type="button" data-launch-bench="thin_lens_bench">
+                <div class="pro-bench-title">🕯️ ② 凸透镜成像光具座</div>
+                <div class="pro-bench-desc">拖动发光蜡烛跨越 &gt;2f / =2f / f~2f / &lt;f，移动光屏验证实像、虚像与 1/u + 1/v = 1/f。</div>
+              </button>
+              <button class="pro-bench-card" type="button" data-launch-bench="eye_optics">
+                <div class="pro-bench-title">👁️ ③ 近视与远视眼镜矫正</div>
+                <div class="pro-bench-desc">对比正常眼、近视眼与远视眼焦点位置，装配凹透镜或凸透镜把光线重新聚焦到视网膜！</div>
+              </button>
             </div>
           </div>
 
-          <!-- 科学结论选择题（篇章终关） -->
-          <div id="ctrl-choice" class="control-group choice-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🔎 选出正确的光学科学结论</span>
+          <div id="guide-principle-card" class="science-card">
+            <div class="science-card-head">
+              <span class="science-badge">📖 核心光学原理速查</span>
+              <strong id="guide-title" class="science-title">几何光学与色彩四大规律</strong>
             </div>
-            <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学结论选项"></div>
+            <p id="guide-body" class="science-body">
+              严格区分光学现象：平面镜使光线弹回原介质，属于“光的反射”（∠i = ∠r）；光线斜射进入水、玻璃、透镜或三棱镜发生偏折，属于“光的折射”（n₁·sinθ₁ = n₂·sinθ₂）。
+            </p>
+            <div id="guide-formula" class="science-formula">
+              反射：∠i = ∠r ｜ 折射：n₁·sinθ₁ = n₂·sinθ₂ ｜ 成像：1/u + 1/v = 1/f
+            </div>
           </div>
-        </div>
 
-        <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
-
-        <div class="helper-row">
-          <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
-          <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
-        </div>
-
-        <div id="feedback-box" class="feedback-box" aria-live="polite">
-          在左侧深蓝光学实验台拖动元件位置或旋转角度，观察实时光路变化吧！
-        </div>
-
-        <!-- 过关科学原理卡 -->
-        <section id="science-card" class="science-card" hidden aria-live="polite">
-          <div class="science-card-head">
-            <span class="science-badge">📘 科学原理卡</span>
-            <strong id="science-title" class="science-title"></strong>
+          <div class="control-group">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">📐 精密光学仪器使用技巧</span>
+            </div>
+            <ul class="guide-tips-list">
+              <li>点击画布下方「🔍 量角器/测光探针」可在画布任意处拖动透明量角器，实时读取入射/反射/折射角、焦距位置、介质折射率 n 与光强。</li>
+              <li>点击「📌 定格光线对照」可保留当前金色虚线对照光路，对比调节角度、介质或物距前后的变化。</li>
+              <li>用「0.25× / 0.5× / 1× / 2×」与「⏭ 单步」控制光子脉冲速度，方便观察光束行进方向。</li>
+            </ul>
           </div>
-          <p id="science-body" class="science-body"></p>
-          <div id="science-formula" class="science-formula"></div>
-          <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
         </section>
       </aside>
     </section>

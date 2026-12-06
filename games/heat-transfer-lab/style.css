@@ -1146,3 +1146,544 @@ input:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ==========================================================================
+   FLIR Dark Infrared Thermal Imaging Workbench Polish (data-lab-theme="dark")
+   Crisp Ironbow/Inferno accents · Luminous OLED/LCD telemetry · High contrast
+   ========================================================================== */
+
+html[data-lab-theme="dark"] .stage-card {
+  position: relative;
+  border-color: rgba(249, 115, 22, 0.34);
+  box-shadow: 0 12px 30px rgba(2, 6, 18, 0.55), inset 0 1px 0 rgba(251, 146, 60, 0.16);
+}
+
+html[data-lab-theme="dark"] .chap-btn.active {
+  background: var(--cc, #ea580c);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(234, 88, 12, 0.34);
+}
+
+html[data-lab-theme="dark"] .stage-card::before {
+  content: "";
+  display: block;
+  height: 3px;
+  margin: -14px -14px 4px;
+  border-radius: 14px 14px 0 0;
+  background: linear-gradient(90deg, #1d4ed8 0%, #7c3aed 28%, #dc2626 58%, #f97316 80%, #fde047 100%);
+  opacity: 0.92;
+}
+
+html.lab-in-iframe[data-lab-theme="dark"] .stage-card::before {
+  margin: -9px -10px 2px;
+}
+
+html[data-lab-theme="dark"] .question-bar {
+  background: rgba(9, 16, 30, 0.88);
+  border-color: rgba(249, 115, 22, 0.34);
+  border-left: 3.5px solid #f97316;
+}
+
+html[data-lab-theme="dark"] .question-text {
+  color: #f1f5f9;
+}
+
+html[data-lab-theme="dark"] .level-tag {
+  background: linear-gradient(135deg, #ea580c 0%, #dc2626 100%);
+  color: #ffffff;
+  border: 1px solid rgba(253, 186, 116, 0.5);
+}
+
+html[data-lab-theme="dark"] .level-tag.sandbox {
+  background: linear-gradient(135deg, #d97706 0%, #b91c1c 100%);
+}
+
+html[data-lab-theme="dark"] .canvas-frame {
+  background: #060b18;
+  border: 1.5px solid rgba(249, 115, 22, 0.42);
+  box-shadow: inset 0 0 28px rgba(234, 88, 12, 0.14), 0 4px 18px rgba(2, 6, 18, 0.5);
+}
+
+html[data-lab-theme="dark"] .canvas-frame.thermal-on {
+  background: #050816;
+  border-color: #fb923c;
+  box-shadow: 0 0 0 2px rgba(251, 146, 60, 0.28), inset 0 0 32px rgba(147, 51, 234, 0.25);
+}
+
+.stage-tool-btns {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+html[data-lab-theme="dark"] .pill-btn.thermal-btn {
+  border-color: rgba(249, 115, 22, 0.48);
+  background: rgba(249, 115, 22, 0.14);
+  color: #fed7aa;
+}
+
+html[data-lab-theme="dark"] .pill-btn.thermal-btn:hover {
+  background: rgba(249, 115, 22, 0.24);
+  border-color: #fb923c;
+}
+
+html[data-lab-theme="dark"] .pill-btn.thermal-btn.active {
+  background: linear-gradient(135deg, #2563eb 0%, #9333ea 48%, #f97316 100%);
+  border-color: #fde047;
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(249, 115, 22, 0.42);
+}
+
+html[data-lab-theme="dark"] .pill-btn.micro-btn {
+  border-color: rgba(56, 189, 248, 0.44);
+  background: rgba(56, 189, 248, 0.12);
+  color: #bae6fd;
+}
+
+html[data-lab-theme="dark"] .pill-btn.micro-btn:hover {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: #7dd3fc;
+}
+
+html[data-lab-theme="dark"] .pill-btn.micro-btn.active {
+  background: linear-gradient(135deg, #0284c7 0%, #7c3aed 100%);
+  border-color: #7dd3fc;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.36);
+}
+
+/* Luminous Dark OLED Status Pills */
+html[data-lab-theme="dark"] .status-pill.state-hot {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(248, 113, 113, 0.62);
+  color: #fecaca;
+}
+
+html[data-lab-theme="dark"] .status-pill.state-safe {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(52, 211, 153, 0.6);
+  color: #a7f3d0;
+}
+
+html[data-lab-theme="dark"] .status-pill.state-cool {
+  background: rgba(14, 165, 233, 0.2);
+  border-color: rgba(56, 189, 248, 0.58);
+  color: #bae6fd;
+}
+
+html[data-lab-theme="dark"] .status-pill.state-idle {
+  background: #070d18;
+  border-color: rgba(148, 184, 232, 0.32);
+  color: #cbd5e1;
+}
+
+html[data-lab-theme="dark"] .status-pill.temp-pill {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.62);
+  color: #fde68a;
+}
+
+html[data-lab-theme="dark"] .status-pill.info-pill {
+  background: rgba(139, 92, 246, 0.2);
+  border-color: rgba(196, 181, 253, 0.55);
+  color: #ddd6fe;
+}
+
+html[data-lab-theme="dark"] .status-pill.ghost-pill {
+  background: rgba(251, 191, 36, 0.22);
+  border-color: #fbbf24;
+  color: #fef08a;
+}
+
+/* Control Value Badges (Glowing LCD) */
+html[data-lab-theme="dark"] .ctrl-val.warm-val {
+  background: #070d18;
+  border: 1px solid rgba(251, 146, 60, 0.5);
+  color: #fdba74;
+}
+
+html[data-lab-theme="dark"] .ctrl-val.cool-val {
+  background: #070d18;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #7dd3fc;
+}
+
+html[data-lab-theme="dark"] .ctrl-val.purple-val {
+  background: #070d18;
+  border: 1px solid rgba(192, 132, 252, 0.5);
+  color: #d8b4fe;
+}
+
+html[data-lab-theme="dark"] .mini-telemetry-line {
+  background: #070d18;
+  border: 1px solid rgba(251, 146, 60, 0.34);
+  color: #fed7aa;
+  font-family: var(--lk-mono);
+  font-size: 11.5px;
+}
+
+html[data-lab-theme="dark"] .mini-inline-btn.active {
+  background: rgba(245, 158, 11, 0.24);
+  border-color: #fbbf24;
+  color: #fde68a;
+}
+
+html[data-lab-theme="dark"] .mat-btn.active {
+  background: linear-gradient(135deg, rgba(234, 88, 12, 0.34) 0%, rgba(245, 158, 11, 0.26) 100%);
+  border-color: #fb923c;
+  color: #fff7ed;
+  box-shadow: 0 0 0 1px rgba(251, 146, 60, 0.45);
+}
+
+html[data-lab-theme="dark"] .mat-btn .tested-tag {
+  color: #34d399;
+}
+
+html[data-lab-theme="dark"] .toggle-card-btn {
+  background: #14223a;
+  border-color: rgba(148, 184, 232, 0.28);
+}
+
+html[data-lab-theme="dark"] .toggle-card-btn:hover {
+  background: #1c3050;
+  border-color: rgba(192, 132, 252, 0.65);
+}
+
+html[data-lab-theme="dark"] .toggle-card-btn.active {
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.34) 0%, rgba(37, 99, 235, 0.3) 100%);
+  border-color: #c084fc;
+  box-shadow: 0 0 12px rgba(168, 85, 247, 0.26);
+}
+
+html[data-lab-theme="dark"] .tc-text strong {
+  color: #f1f5f9;
+}
+
+html[data-lab-theme="dark"] .tc-text small {
+  color: #9eb4d4;
+}
+
+html[data-lab-theme="dark"] .toggle-card-btn.active .tc-text strong {
+  color: #f5f3ff;
+}
+
+html[data-lab-theme="dark"] .toggle-card-btn.active .tc-text small {
+  color: #ddd6fe;
+}
+
+html[data-lab-theme="dark"] .choice-btn.active {
+  background: rgba(124, 58, 237, 0.26);
+  border-color: #c084fc;
+  color: #f8fafc;
+}
+
+html[data-lab-theme="dark"] .choice-btn.active .choice-tag {
+  background: #9333ea;
+  color: #ffffff;
+}
+
+html[data-lab-theme="dark"] .lab-slider {
+  accent-color: #fb923c;
+}
+
+html[data-lab-theme="dark"] .lab-slider.sea-slider {
+  accent-color: #38bdf8;
+}
+
+html[data-lab-theme="dark"] .science-badge {
+  background: linear-gradient(135deg, #f97316 0%, #dc2626 100%);
+  color: #ffffff;
+}
+
+html[data-lab-theme="dark"] .full-w {
+  width: 100%;
+}
+
+.seg-btn.full-span {
+  grid-column: 1 / -1;
+}
+
+#rail-tabs-mount .lk-rail-tabs {
+  grid-template-columns: auto minmax(0, 1.15fr) minmax(0, 1.05fr);
+  gap: 4px;
+}
+
+#rail-tabs-mount .lk-rail-tab {
+  font-size: 11.5px;
+  padding: 4px 5px;
+  gap: 3px;
+}
+
+#rail-tabs-mount .lk-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-lab-theme="dark"] .seg-btn.full-span:not(.active) {
+  border-color: rgba(56, 189, 248, 0.48);
+  background: rgba(14, 165, 233, 0.14);
+  color: #bae6fd;
+}
+
+/* FLIR Ironbow Color Scale Card (Tab 2) */
+.flir-scale-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: var(--lk-radius-md, 10px);
+  background: #070d18;
+  border: 1px solid rgba(249, 115, 22, 0.42);
+  box-shadow: inset 0 1px 6px rgba(0, 0, 0, 0.55);
+}
+
+.flir-scale-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.flir-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(249, 115, 22, 0.2);
+  border: 1px solid rgba(251, 146, 60, 0.55);
+  color: #fdba74;
+  font-family: var(--lk-mono);
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+}
+
+.flir-probe-readout {
+  font-family: var(--lk-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #7dd3fc;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.flir-ironbow-bar {
+  height: 11px;
+  border-radius: 99px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: linear-gradient(90deg,
+    rgb(18, 42, 165) 0%,
+    rgb(14, 185, 226) 25%,
+    rgb(250, 224, 52) 52%,
+    rgb(249, 102, 22) 78%,
+    rgb(255, 48, 56) 100%
+  );
+  box-shadow: 0 0 10px rgba(249, 115, 22, 0.25);
+}
+
+.flir-scale-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--lk-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #cbd5e1;
+}
+
+/* Tab 3: Pro Feature Cards (Microscope & Sea-Breeze & Thermal Guides) */
+.pro-feature-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 11px;
+  border-radius: var(--lk-radius-md, 10px);
+  background: rgba(11, 20, 36, 0.92);
+  border: 1px solid rgba(148, 184, 232, 0.28);
+}
+
+.pro-feature-card.micro-card {
+  border-color: rgba(251, 191, 36, 0.42);
+}
+
+.pro-feature-card.seabreeze-card {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.pro-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pro-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.pro-badge.amber {
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+}
+
+.pro-badge.cyan {
+  background: rgba(14, 165, 233, 0.22);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
+}
+
+.pro-card-title {
+  font-size: 13px;
+  font-weight: 900;
+  color: #f1f5f9;
+}
+
+.micro-canvas-wrap {
+  width: 100%;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid rgba(251, 191, 36, 0.36);
+  background: #060b16;
+}
+
+#micro-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 320 / 172;
+}
+
+.micro-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.pro-card-desc {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #cbd9ee;
+}
+
+.pro-card-desc strong {
+  color: #fde68a;
+}
+
+.seabreeze-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.sb-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.sb-col.day {
+  background: rgba(249, 115, 22, 0.14);
+  border: 1px solid rgba(251, 146, 60, 0.4);
+  color: #ffedd5;
+}
+
+.sb-col.day strong {
+  color: #fdba74;
+}
+
+.sb-col.night {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(125, 211, 252, 0.4);
+  color: #e0f2fe;
+}
+
+.sb-col.night strong {
+  color: #7dd3fc;
+}
+
+.guide-cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guide-mini-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px;
+  border-radius: 10px;
+  background: #0f1a2d;
+  border: 1px solid rgba(148, 184, 232, 0.25);
+}
+
+.guide-mini-badge {
+  align-self: flex-start;
+  font-size: 10.5px;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: rgba(139, 92, 246, 0.22);
+  border: 1px solid rgba(196, 181, 253, 0.45);
+  color: #ddd6fe;
+}
+
+.guide-mini-title {
+  font-size: 13px;
+  font-weight: 900;
+  color: #f1f5f9;
+}
+
+.guide-mini-body {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #c7d8f0;
+}
+
+.guide-mini-formula {
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: #070d18;
+  border: 1px dashed rgba(125, 211, 252, 0.42);
+  color: #7dd3fc;
+  font-family: var(--lk-mono);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+/* Mobile Zero-Overflow Polish */
+@media (max-width: 640px) {
+  html[data-lab-theme="dark"] .stage-card::before {
+    margin: -10px -10px 2px;
+  }
+
+  .seabreeze-compare-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .stage-tool-btns {
+    width: 100%;
+  }
+
+  .stage-tool-btns .pill-btn {
+    flex: 1 1 130px;
+    min-height: 40px;
+    text-align: center;
+  }
+}

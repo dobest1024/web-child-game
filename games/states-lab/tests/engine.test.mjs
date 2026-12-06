@@ -4,8 +4,17 @@ import {
   STATE_INFO,
   ALL_TRANSITIONS,
   SANDBOX_CONFIG,
+  DRY_ICE_SUBLIMATION_C,
+  ALTITUDE_PRESSURE_PRESETS,
   createSandboxState,
   evaluateSandboxStep,
+  computeBoilingPointC,
+  computeAltitudeFromPressure,
+  computeMolecularSpeedMs,
+  createHeatingCurveState,
+  computeHeatingCurveStep,
+  computeDryIceState,
+  sampleThermalProbe,
   getWaterState,
   getTransitionProcess,
   normalizeSurfaceArea,
@@ -17,7 +26,7 @@ import {
   calculateStars,
   sanitizeProgress,
 } from '../engine.js';
-import { CHAPTERS, LEVELS } from '../levels.js';
+import { CHAPTERS, LEVELS, SANDBOX_MODE, POE_PREDICTIONS } from '../levels.js';
 import { VOICE_MAP, VOICE_SCRIPTS } from '../voice-map.js';
 
 test('States Lab Physics & Mission Engine', async (t) => {
@@ -257,5 +266,134 @@ test('States Lab Physics & Mission Engine', async (t) => {
       assert.ok(typeof item.key === 'string' && item.key.length > 0);
       assert.ok(typeof item.text === 'string' && item.text.length > 0);
     }
+  });
+
+  await t.test('computeBoilingPointC follows Clausius-Clapeyron and shifts water phase threshold', () => {
+    assert.equal(computeBoilingPointC(1.0), 100);
+    const bpEverestCamp = computeBoilingPointC(0.57);
+    assert.ok(bpEverestCamp >= 84 && bpEverestCamp <= 86, `0.57 atm should boil ~85°C, got ${bpEverestCamp}`);
+    const bpPlateau = computeBoilingPointC(0.52);
+    assert.ok(bpPlateau >= 81.5 && bpPlateau <= 83.5, `0.52 atm should boil ~82.7°C, got ${bpPlateau}`);
+    const bpCooker = computeBoilingPointC(2.0);
+    assert.ok(bpCooker >= 119.5 && bpCooker <= 121.5, `2.0 atm should boil ~120.3°C, got ${bpCooker}`);
+
+    // Strictly monotonic in pressure
+    const pressures = [0.35, 0.52, 0.57, 0.8, 1.0, 1.4, 2.0, 2.5];
+    for (let i = 1; i < pressures.length; i++) {
+      assert.ok(
+        computeBoilingPointC(pressures[i]) > computeBoilingPointC(pressures[i - 1]),
+        `Boiling point must increase from ${pressures[i - 1]} to ${pressures[i]} atm`,
+      );
+    }
+
+    // Altitude helper & presets
+    assert.equal(computeAltitudeFromPressure(1.0), 0);
+    assert.equal(computeAltitudeFromPressure(2.0), 0);
+    const alt52 = computeAltitudeFromPressure(0.52);
+    assert.ok(alt52 >= 5300 && alt52 <= 5700, `0.52 atm should correspond to ~5500m, got ${alt52}`);
+    assert.equal(ALTITUDE_PRESSURE_PRESETS.length, 3);
+
+    // Pressure-aware getWaterState
+    assert.equal(getWaterState(88, 0.52), 'gas');
+    assert.equal(getWaterState(88, 1.0), 'liquid');
+    assert.equal(getWaterState(110, 2.0), 'liquid');
+    assert.equal(getWaterState(121, 2.0), 'gas');
+    assert.ok(computeMolecularSpeedMs(100) > computeMolecularSpeedMs(0));
+  });
+
+  await t.test('computeHeatingCurveStep simulates flat 0C melting and pressure-dependent boiling plateaus', () => {
+    // 1. Standard 1.0 atm heating curve: -20C -> 125C
+    let st = createHeatingCurveState({ startTempC: -20, pressureAtm: 1.0 });
+    let meltPlateauTicks = 0;
+    let boilPlateauTicks = 0;
+    for (let i = 0; i < 160; i++) {
+      st = computeHeatingCurveStep(st, { dt: 0.25, heatPower: 1.0, pressureAtm: 1.0 });
+      if (st.phase === 'melting_plateau') {
+        assert.equal(st.tempC, 0, 'Temperature must stay flat at 0°C during melting plateau');
+        assert.equal(st.isPlateau, true);
+        meltPlateauTicks += 1;
+      } else if (st.phase === 'boiling_plateau') {
+        assert.equal(st.tempC, 100, 'Temperature must stay flat at 100°C during 1 atm boiling plateau');
+        assert.equal(st.isPlateau, true);
+        boilPlateauTicks += 1;
+      }
+    }
+    assert.ok(meltPlateauTicks >= 10, `Expected sustained melting plateau, got ${meltPlateauTicks} ticks`);
+    assert.ok(boilPlateauTicks >= 15, `Expected sustained boiling plateau, got ${boilPlateauTicks} ticks`);
+    assert.equal(st.phase, 'gas');
+    assert.ok(st.tempC > 110);
+
+    // 2. Plateau 0.52 atm heating curve boils at ~82.7C
+    let plateauSt = createHeatingCurveState({ startTempC: 20, pressureAtm: 0.52 });
+    const expectedLowBoil = computeBoilingPointC(0.52);
+    let hitLowBoil = false;
+    for (let i = 0; i < 120; i++) {
+      plateauSt = computeHeatingCurveStep(plateauSt, { dt: 0.25, heatPower: 1.0, pressureAtm: 0.52 });
+      if (plateauSt.phase === 'boiling_plateau') {
+        assert.equal(plateauSt.tempC, expectedLowBoil);
+        hitLowBoil = true;
+      }
+    }
+    assert.equal(hitLowBoil, true);
+
+    // 3. Cooling curve 120C -> -20C hits condensation and freezing plateaus
+    let coolSt = createHeatingCurveState({ startTempC: 120, pressureAtm: 1.0 });
+    let hitCondense = false;
+    let hitFreeze = false;
+    for (let i = 0; i < 180; i++) {
+      coolSt = computeHeatingCurveStep(coolSt, { dt: 0.25, heatPower: -1.0, pressureAtm: 1.0 });
+      if (coolSt.phase === 'boiling_plateau' && coolSt.latentStatus === 'condensing') hitCondense = true;
+      if (coolSt.phase === 'melting_plateau' && coolSt.latentStatus === 'freezing') hitFreeze = true;
+    }
+    assert.equal(hitCondense, true);
+    assert.equal(hitFreeze, true);
+    assert.equal(coolSt.phase, 'solid');
+  });
+
+  await t.test('computeDryIceState models -78.5C CO2 direct sublimation and metallic cup frost deposition', () => {
+    assert.equal(DRY_ICE_SUBLIMATION_C, -78.5);
+
+    const waterSub = computeDryIceState({ benchMode: 'sublimation', pellets: 3, medium: 'water', mediumTempC: 50 });
+    const airSub = computeDryIceState({ benchMode: 'sublimation', pellets: 3, medium: 'air', mediumTempC: 50 });
+    const emptySub = computeDryIceState({ benchMode: 'sublimation', pellets: 0, medium: 'water', mediumTempC: 50 });
+
+    assert.equal(waterSub.sublimating, true);
+    assert.equal(waterSub.skipsLiquid, true);
+    assert.equal(waterSub.phasePath, 'solid->gas');
+    assert.equal(waterSub.processId, 'sublimation');
+    assert.equal(waterSub.co2SurfaceTempC, -78.5);
+    assert.equal(waterSub.heavySinking, true);
+    assert.ok(waterSub.sublimationRate > airSub.sublimationRate, 'Warm water transfers heat faster than air');
+    assert.equal(emptySub.sublimating, false);
+    assert.equal(emptySub.sublimationRate, 0);
+
+    const heavyFrost = computeDryIceState({ benchMode: 'frost', cupTempC: -16, humidityPct: 85 });
+    assert.equal(heavyFrost.frosting, true);
+    assert.equal(heavyFrost.heavyFrost, true);
+    assert.equal(heavyFrost.processId, 'deposition');
+    assert.equal(heavyFrost.phasePath, 'gas->solid');
+
+    const dew = computeDryIceState({ benchMode: 'frost', cupTempC: 4, humidityPct: 80 });
+    assert.equal(dew.frosting, false);
+    assert.equal(dew.dewOnly, true);
+    assert.equal(dew.processId, 'condensation');
+  });
+
+  await t.test('sampleThermalProbe returns spatially varying temperatures and SANDBOX_MODE/POE_PREDICTIONS are valid', () => {
+    const flameSpot = sampleThermalProbe({ scene: 'beaker', tempC: 90, pressureAtm: 1.0 }, 0.30, 0.78);
+    const liquidSpot = sampleThermalProbe({ scene: 'beaker', tempC: 90, pressureAtm: 1.0 }, 0.30, 0.52);
+    const ambientSpot = sampleThermalProbe({ scene: 'beaker', tempC: 90, pressureAtm: 1.0 }, 0.06, 0.20);
+    assert.ok(flameSpot.tempC > liquidSpot.tempC, `Flame (${flameSpot.tempC}) should be hotter than liquid (${liquidSpot.tempC})`);
+    assert.ok(liquidSpot.tempC > ambientSpot.tempC, `Liquid (${liquidSpot.tempC}) should be hotter than room air (${ambientSpot.tempC})`);
+
+    const dryIceCore = sampleThermalProbe({ scene: 'dryice', subMode: 'sublimation', pellets: 3, mediumTempC: 45 }, 0.30, 0.65);
+    assert.equal(dryIceCore.tempC, -78.5);
+
+    assert.ok(SANDBOX_MODE && Array.isArray(SANDBOX_MODE.benches) && SANDBOX_MODE.benches.length === 3);
+    for (const lv of LEVELS) {
+      assert.ok(POE_PREDICTIONS[lv.id], `Missing POE prediction for level ${lv.id}`);
+      assert.ok(POE_PREDICTIONS[lv.id].options.length >= 2);
+    }
+    assert.ok(POE_PREDICTIONS.sandbox_classic && POE_PREDICTIONS.sandbox_pressure && POE_PREDICTIONS.sandbox_dryice);
   });
 });

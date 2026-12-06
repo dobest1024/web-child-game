@@ -11,8 +11,8 @@ export const SANDBOX_MODE = {
   isSandbox: true,
   title: '自由实验台',
   scene: 'sandbox',
-  controls: ['sandboxBench', 'germinationCups', 'photoSliders', 'lightSide', 'beeControls', 'dispersalLab'],
-  question: '自由实验台已开放！你可以在“双杯萌发台”“光合叶绿体温室”与“授粉和种子旅行台”之间自由切换，随心调节光照、水分、CO₂、温度与阳光方向，观察生命的神奇变化！',
+  controls: ['sandboxBench', 'germinationCups', 'photoSliders', 'lightSpectrum', 'diurnalClock', 'lightSide', 'beeControls', 'dispersalLab'],
+  question: '自由实验台已开放！你可以在“双杯萌发”“光合温室”“24h昼夜与光谱”“气孔显微与蒸腾”“蜜蜂授粉”与“种子旅行”实验台之间自由切换，随心调节光色波长、24小时昼夜、气孔水分与光照方向！',
   initialState: {
     sandboxBench: 'photosynthesis',
     cupA: { water: 'moist', tempC: 25, air: true, light: true },
@@ -21,7 +21,11 @@ export const SANDBOX_MODE = {
     waterPct: 82,
     co2Pct: 84,
     tempC: 26,
+    lightColor: 'white',
+    hourOfDay: 12,
+    diurnalAuto: true,
     microscopeOpen: true,
+    stomataOpen: false,
     lightSide: 'top',
     testedLightSides: ['top'],
     activeOrgan: 'leaf',
@@ -34,6 +38,51 @@ export const SANDBOX_MODE = {
     selectedChoice: '',
   },
   presets: [
+    {
+      id: 'diurnal_cycle',
+      label: '🌗 24h昼夜光谱',
+      state: {
+        sandboxBench: 'diurnal',
+        hourOfDay: 6,
+        diurnalAuto: true,
+        lightColor: 'white',
+        waterPct: 85,
+        co2Pct: 85,
+        tempC: 25,
+        stomataOpen: false,
+      },
+      tip: '开启 24 小时昼夜循环！看白天光合>呼吸净释放 O₂，夜晚仅呼吸消耗 O₂ 释放 CO₂，并在黎明/黄昏穿过光补偿点！',
+    },
+    {
+      id: 'green_spectrum',
+      label: '🟢 绿光反射之谜',
+      state: {
+        sandboxBench: 'diurnal',
+        hourOfDay: 12,
+        diurnalAuto: false,
+        lightColor: 'green',
+        lightPct: 95,
+        waterPct: 88,
+        co2Pct: 88,
+        tempC: 26,
+        stomataOpen: false,
+      },
+      tip: '正午把补光灯切换成 530nm 绿光：看看叶绿素大量反射绿光后光合速率为何骤降，再切换红光 660nm 与蓝光 450nm 对比！',
+    },
+    {
+      id: 'stomata_drought',
+      label: '🔬 气孔显微与蒸腾',
+      state: {
+        sandboxBench: 'stomata',
+        lightPct: 90,
+        waterPct: 85,
+        co2Pct: 85,
+        tempC: 26,
+        lightColor: 'white',
+        stomataOpen: true,
+      },
+      tip: '透过圆形气孔显微镜观察一对保卫细胞！先看湿润白天的水蒸气蒸腾，再拉低水分或关灯看气孔如何迅速闭合保水！',
+    },
     {
       id: 'dark_sprout',
       label: '🌑 黑暗发芽奇迹',
@@ -53,10 +102,12 @@ export const SANDBOX_MODE = {
         waterPct: 90,
         co2Pct: 92,
         tempC: 26,
+        lightColor: 'white',
         lightSide: 'top',
         microscopeOpen: true,
+        stomataOpen: false,
       },
-      tip: '打开叶绿体微观窗，看光能、水和 CO₂ 源源不断转化成闪亮氧气泡，试着拉低任意一项观察短板效应！',
+      tip: '打开叶绿体微观窗，看光能、水和 CO₂ 源源不断转化成闪亮氧气泡，试着拉低任意一项或换光色观察短板效应！',
     },
     {
       id: 'sun_chaser',
@@ -67,10 +118,12 @@ export const SANDBOX_MODE = {
         waterPct: 80,
         co2Pct: 80,
         tempC: 25,
+        lightColor: 'white',
         lightSide: 'left',
         microscopeOpen: false,
+        stomataOpen: false,
       },
-      tip: '把太阳灯在左、中、右来回切换，观察绿植茎叶如何追着阳光方向温柔弯曲！',
+      tip: '直接用手指或鼠标左右拖动温室顶部的太阳灯，观察绿植茎叶如何追着光源温柔弯曲！',
     },
     {
       id: 'seed_travel',
@@ -83,6 +136,170 @@ export const SANDBOX_MODE = {
       tip: '给蒲公英、椰子、苍耳、凤仙花匹配风力、水力、动物或弹射，观看生动的种子启程动画！',
     },
   ],
+};
+
+// 无剧透 POE（先猜一猜-观察-解释）假设预测题库
+export const POE_PREDICTIONS = {
+  1: {
+    prompt: '先猜一猜：把两杯条件相同的绿豆，只让其中一杯纸巾变湿润，哪一杯会先破皮发芽？',
+    options: [
+      { id: 'moist_only', label: '湿润杯发芽，干燥杯休眠' },
+      { id: 'both_same', label: '两杯都会同时发芽' },
+      { id: 'dry_only', label: '干燥杯反而更容易发芽' },
+    ],
+    correctId: 'moist_only',
+    explain: '种子必须先吸收适量水分软化种皮、激活胚芽才能萌发。',
+  },
+  2: {
+    prompt: '先猜一猜：如果把绿豆整颗完全浸没在深水里，喝饱水的绿豆能顺利萌发吗？',
+    options: [
+      { id: 'more_water_better', label: '水越多越容易发芽' },
+      { id: 'suffocate', label: '会被隔绝空气，缺氧无法发芽' },
+      { id: 'grow_twice', label: '会发芽且长得快一倍' },
+    ],
+    correctId: 'suffocate',
+    explain: '种子萌发需要不断呼吸氧气，完全水淹或密封会隔绝空气导致窒息！',
+  },
+  3: {
+    prompt: '先猜一猜：探究“温度”对发芽的影响时，如果顺手把另一杯的水也改成干燥，能分清原因吗？',
+    options: [
+      { id: 'single_var', label: '不能！必须只改变温度这 1 个条件' },
+      { id: 'multi_var', label: '可以，改变越多对比越明显' },
+      { id: 'cold_best', label: '低温环境最适合绿豆萌发' },
+    ],
+    correctId: 'single_var',
+    explain: '单一变量控制法是科学实验的黄金准则，否则无法确定究竟是谁改变了结果。',
+  },
+  4: {
+    prompt: '先猜一猜：把湿润、温暖、通气的绿豆罩上完全不透光的黑布，它们还能发芽吗？',
+    options: [
+      { id: 'dark_ok', label: '照样能发芽，而且芽偏淡黄细长' },
+      { id: 'dark_fail', label: '一点也不会发芽' },
+      { id: 'turn_red', label: '会直接长出红色果实' },
+    ],
+    correctId: 'dark_ok',
+    explain: '种子萌发依靠子叶自带营养，不需要光照！但因为没合成叶绿素，暗处豆芽呈淡黄色。',
+  },
+  5: {
+    prompt: '先猜一猜：给温室同时提供阳光、水分和 CO₂ 后，叶片叶绿体微观窗里会冒出什么气体？',
+    options: [
+      { id: 'o2_out', label: '源源不断地释放氧气 (O₂) 气泡' },
+      { id: 'co2_out', label: '大量向外喷出二氧化碳' },
+      { id: 'no_gas', label: '不会有任何气体产生' },
+    ],
+    correctId: 'o2_out',
+    explain: '叶绿体利用光能将水与二氧化碳转化为养分并释放氧气！',
+  },
+  6: {
+    prompt: '先猜一猜：阳光爆棚、CO₂ 也拉满，但土壤极度干渴，叶绿体的光合速度会怎样？',
+    options: [
+      { id: 'still_fast', label: '照样飞快，光强就够了' },
+      { id: 'bottleneck', label: '被最缺的水分“短板”卡住，大幅下降' },
+      { id: 'no_change', label: '水分与光合作用无关' },
+    ],
+    correctId: 'bottleneck',
+    explain: '光合作用遵循木桶短板原理（限制因子），任何一项原料短缺都会拖慢整体速度！',
+  },
+  7: {
+    prompt: '先猜一猜：温室热得像蒸笼时，如果继续调高温度，光合速率会越来越快吗？',
+    options: [
+      { id: 'bell_peak', label: '不会！太冷或太热都会变慢，温和最合适' },
+      { id: 'hotter_faster', label: '越热越快，越高产' },
+      { id: 'cold_fastest', label: '越接近冰点越快' },
+    ],
+    correctId: 'bell_peak',
+    explain: '叶绿体中的酶有最适温区，过冷行动迟缓、过热变性失活，呈钟形曲线。',
+  },
+  8: {
+    prompt: '先猜一猜：要让冬日幼苗长出满树红果，需要怎样调控光照、水、CO₂ 和温度？',
+    options: [
+      { id: 'all_balanced', label: '四项全部协同调优，消除所有短板' },
+      { id: 'light_only', label: '只把太阳灯开到最大就够了' },
+      { id: 'water_only', label: '只要拼命浇水就会结果' },
+    ],
+    correctId: 'all_balanced',
+    explain: '智慧农业大棚正是通过协同调控光、水、气、温四要素来实现高效丰收！',
+  },
+  9: {
+    prompt: '先猜一猜：如果把窗台太阳灯移到盆栽左侧，植物的主茎会往哪边弯曲？',
+    options: [
+      { id: 'bend_left', label: '向左弯向太阳灯（向光性）' },
+      { id: 'bend_right', label: '向右躲开太阳灯' },
+      { id: 'stay_straight', label: '始终笔直，毫无变化' },
+    ],
+    correctId: 'bend_left',
+    explain: '单侧光使生长素向背光侧分布，背光侧伸长更快，把茎温柔推向光源！',
+  },
+  10: {
+    prompt: '先猜一猜：把水分从土壤送往枝头绿叶的“立体交通管道”是植物的哪个器官？',
+    options: [
+      { id: 'stem', label: '茎（内部导管上下运输）' },
+      { id: 'petal', label: '花瓣' },
+      { id: 'seed', label: '种子外壳' },
+    ],
+    correctId: 'stem',
+    explain: '根吸收水分、茎负责支撑和上下输送、叶负责光合造粮、花和果实负责繁衍后代！',
+  },
+  11: {
+    prompt: '先猜一猜：小蜜蜂要怎样搬运花粉，花朵的子房才能膨大结出红果实？',
+    options: [
+      { id: 'stamen_pistil', label: '先沾取雄蕊花粉，再送到雌蕊柱头' },
+      { id: 'pistil_leaf', label: '把花瓣搬到叶片上' },
+      { id: 'no_pollen', label: '不用沾花粉，飞一圈就结果' },
+    ],
+    correctId: 'stamen_pistil',
+    explain: '花粉从雄蕊传到雌蕊柱头完成传粉受精后，子房才会发育成香甜果实。',
+  },
+  12: {
+    prompt: '先猜一猜：满身弯曲小倒钩刺的“苍耳”，最擅长搭乘哪种天然交通工具去远方？',
+    options: [
+      { id: 'animal', label: '勾住动物毛发或裤脚搭顺风车' },
+      { id: 'wind', label: '像降落伞一样随风飞上天' },
+      { id: 'water', label: '漂浮在海面上跨海旅行' },
+    ],
+    correctId: 'animal',
+    explain: '植物种子的形态结构与传播方式高度适应：绒毛借风、空壳漂水、倒钩挂毛、干荚弹射！',
+  },
+  diurnal: {
+    prompt: '先猜一猜：进入没有阳光的深夜 (00:00) 后，温室里的绿植还会交换气体吗？',
+    options: [
+      { id: 'night_resp', label: '光合停止，但呼吸继续：净消耗 O₂、释放 CO₂' },
+      { id: 'night_o2', label: '晚上依然大量释放氧气' },
+      { id: 'night_stop', label: '植物完全停止一切气体交换' },
+    ],
+    correctId: 'night_resp',
+    explain: '植物 24 小时都在呼吸！白天光合 > 呼吸净释 O₂；夜晚仅剩呼吸作用，净耗 O₂ 并释放 CO₂！',
+  },
+  spectrum_green: {
+    prompt: '先猜一猜：把温室补光灯换成绿光 (530nm) 照射翠绿叶片，光合作用会很强还是骤降？',
+    options: [
+      { id: 'green_weak', label: '会骤降！因为叶绿素把绿光大部分反射掉了' },
+      { id: 'green_strongest', label: '会最强，因为叶子也是绿色的' },
+      { id: 'same_all', label: '红、蓝、绿、白光效果完全一样' },
+    ],
+    correctId: 'green_weak',
+    explain: '我们看到树叶是绿色，正是因为叶绿素反射绿光、主要吸收红光(660nm)和蓝紫光(450nm)！',
+  },
+  stomata: {
+    prompt: '先猜一猜：如果把温室土壤调成极度干旱，叶片显微镜下的保卫细胞气孔会怎样变化？',
+    options: [
+      { id: 'close_save', label: '保卫细胞失水收拢，气孔紧闭以减少蒸腾保水' },
+      { id: 'open_wider', label: '张得更大来喝空气里的水' },
+      { id: 'never_move', label: '气孔大小永远固定不变' },
+    ],
+    correctId: 'close_save',
+    explain: '保卫细胞像智能阀门：湿润明亮时吸水膨胀张开气孔；干旱或黑夜则收缩闭合锁住水分！',
+  },
+  sandbox: {
+    prompt: '先猜一猜：在 4 种单色/白光中，哪两种单色光最受叶绿体“欢迎”？',
+    options: [
+      { id: 'red_blue', label: '红光 (660nm) 与蓝光 (450nm)' },
+      { id: 'green_only', label: '只有绿光 (530nm)' },
+      { id: 'none', label: '光的颜色对植物完全没影响' },
+    ],
+    correctId: 'red_blue',
+    explain: '现代植物工厂的紫红色 LED 补光灯，正是精准组合了红光与蓝光来高效驱动光合作用！',
+  },
 };
 
 export const LEVELS = [

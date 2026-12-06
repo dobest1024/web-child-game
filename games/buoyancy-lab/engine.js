@@ -697,3 +697,330 @@ export function sanitizeProgress(raw, totalLevels = 12) {
   }
   return clean;
 }
+
+/* ==========================================================================
+   Pro Lab Additive Physics Modules:
+   1. Archimedes Spring Dynamometer + Overflow Can Quantitative Proof
+   2. Submarine Ballast Density & Depth Equilibrium
+   3. Hydrostatic Pressure Probe P = ρgh (Single & Multi-Layer Column)
+   4. Live Density vs. Buoyancy / Submerged-% Curve Generator
+   ========================================================================== */
+
+export const ARCHIMEDES_BLOCKS = {
+  iron: {
+    id: 'iron',
+    name: '铁块',
+    emoji: '🧲',
+    density: 7.80,
+    volumeCm3: 50,
+    massG: 390,
+    color: '#475569',
+    stroke: '#0f172a',
+  },
+  aluminum: {
+    id: 'aluminum',
+    name: '铝块',
+    emoji: '🪙',
+    density: 2.70,
+    volumeCm3: 100,
+    massG: 270,
+    color: '#cbd5e1',
+    stroke: '#475569',
+  },
+  stone: {
+    id: 'stone',
+    name: '石块',
+    emoji: '🪨',
+    density: 2.50,
+    volumeCm3: 120,
+    massG: 300,
+    color: '#64748b',
+    stroke: '#1e293b',
+  },
+  wood: {
+    id: 'wood',
+    name: '木块',
+    emoji: '🪵',
+    density: 0.65,
+    volumeCm3: 120,
+    massG: 78,
+    color: '#c0844e',
+    stroke: '#78350f',
+  },
+  custom: {
+    id: 'custom',
+    name: '自定义块',
+    emoji: '🎛️',
+    density: 2.00,
+    volumeCm3: 100,
+    massG: 200,
+    color: '#6366f1',
+    stroke: '#312e81',
+    isCustom: true,
+  },
+};
+
+export const SUBMARINE_SPEC = {
+  dryMassG: 800,
+  hullVolumeCm3: 1000,
+  maxBallastVolumeCm3: 400,
+};
+
+/**
+ * 构造自定义密度的阿基米德实验物块（默认体积 100 cm³，密度 0.40..8.00 g/cm³）。
+ */
+export function createCustomArchimedesBlock(density = 2.00, volumeCm3 = 100) {
+  const safeDensity = Number.isFinite(Number(density))
+    ? Math.max(0.40, Math.min(8.00, Number(density)))
+    : 2.00;
+  const safeVol = Number.isFinite(Number(volumeCm3))
+    ? Math.max(20, Math.min(200, Number(volumeCm3)))
+    : 100;
+  return {
+    ...ARCHIMEDES_BLOCKS.custom,
+    density: roundTo(safeDensity, 2),
+    volumeCm3: roundTo(safeVol, 1),
+    massG: roundTo(safeDensity * safeVol, 1),
+  };
+}
+
+/**
+ * 阿基米德弹簧测力计 + 溢水杯定量验证计算：
+ * F_tension = max(0, G_air - F_buoy), F_buoy = G_displaced = ρ_fluid * V_displaced * g
+ */
+export function computeSpringScaleImmersion(obj, fluidDensity = 1.00, immersionRatio = 0) {
+  const resolved = typeof obj === 'string'
+    ? (ARCHIMEDES_BLOCKS[obj] || OBJECTS[obj])
+    : obj;
+  const rhoFluid = Number.isFinite(Number(fluidDensity)) && Number(fluidDensity) > 0
+    ? Number(fluidDensity)
+    : 1.00;
+  const rawRatio = Number(immersionRatio);
+  const ratio = Number.isFinite(rawRatio) ? Math.max(0, Math.min(1, rawRatio)) : 0;
+
+  if (!resolved) {
+    return {
+      volumeCm3: 0,
+      massG: 0,
+      density: 0,
+      fluidDensity: roundTo(rhoFluid, 2),
+      immersionRatio: 0,
+      immersionPercent: 0,
+      weightAirN: 0,
+      displacedMl: 0,
+      displacedMassG: 0,
+      displacedWeightN: 0,
+      buoyancyN: 0,
+      tensionN: 0,
+      apparentLossN: 0,
+      pressDownForceN: 0,
+      slack: false,
+      naturalMaxImmersion: 0,
+      verified: false,
+    };
+  }
+
+  const volumeCm3 = Number.isFinite(Number(resolved.volumeCm3)) && Number(resolved.volumeCm3) > 0
+    ? Number(resolved.volumeCm3)
+    : 100;
+  const massG = Number.isFinite(Number(resolved.massG)) && Number(resolved.massG) > 0
+    ? Number(resolved.massG)
+    : volumeCm3 * (Number(resolved.density) || 1.0);
+  const density = massG / volumeCm3;
+
+  const weightAirN = (massG / 1000) * GRAVITY;
+  const displacedMl = volumeCm3 * ratio;
+  const displacedMassG = displacedMl * rhoFluid;
+  const displacedWeightN = (displacedMassG / 1000) * GRAVITY;
+  const buoyancyN = displacedWeightN;
+  const tensionN = Math.max(0, weightAirN - buoyancyN);
+  const apparentLossN = weightAirN - tensionN;
+  const pressDownForceN = Math.max(0, buoyancyN - weightAirN);
+  const slack = buoyancyN > weightAirN + 0.001;
+  const naturalMaxImmersion = Math.min(1, density / rhoFluid);
+  const verified = ratio > 0 && !slack && Math.abs(apparentLossN - displacedWeightN) <= 0.005;
+
+  return {
+    volumeCm3: roundTo(volumeCm3, 1),
+    massG: roundTo(massG, 1),
+    density: roundTo(density, 3),
+    fluidDensity: roundTo(rhoFluid, 2),
+    immersionRatio: roundTo(ratio, 3),
+    immersionPercent: Math.round(ratio * 100),
+    weightAirN: roundTo(weightAirN, 3),
+    displacedMl: roundTo(displacedMl, 1),
+    displacedMassG: roundTo(displacedMassG, 1),
+    displacedWeightN: roundTo(displacedWeightN, 3),
+    buoyancyN: roundTo(buoyancyN, 3),
+    tensionN: roundTo(tensionN, 3),
+    apparentLossN: roundTo(apparentLossN, 3),
+    pressDownForceN: roundTo(pressDownForceN, 3),
+    slack,
+    naturalMaxImmersion: roundTo(naturalMaxImmersion, 3),
+    verified,
+  };
+}
+
+/**
+ * 潜水艇压载水舱密度与浮沉深度平衡模型：
+ * 干船体 800 g / 1000 cm³，压载水舱满容积 400 cm³。
+ * 淡水中注水 50% 时总质量 1000 g、平均密度恰好 1.00 g/cm³ 实现悬浮。
+ */
+export function computeSubmarineBallast(ballastRatio = 0.5, fluidDensity = 1.00) {
+  const rawBallast = Number(ballastRatio);
+  const ratio = Number.isFinite(rawBallast) ? Math.max(0, Math.min(1, rawBallast)) : 0.5;
+  const rhoFluid = Number.isFinite(Number(fluidDensity)) && Number(fluidDensity) > 0
+    ? Number(fluidDensity)
+    : 1.00;
+
+  const { dryMassG, hullVolumeCm3, maxBallastVolumeCm3 } = SUBMARINE_SPEC;
+  const ballastVolumeCm3 = ratio * maxBallastVolumeCm3;
+  const ballastMassG = ballastVolumeCm3 * rhoFluid;
+  const totalMassG = dryMassG + ballastMassG;
+  const averageDensity = totalMassG / hullVolumeCm3;
+
+  const weightN = (totalMassG / 1000) * GRAVITY;
+  const maxBuoyancyN = ((rhoFluid * hullVolumeCm3) / 1000) * GRAVITY;
+  const netForceN = maxBuoyancyN - weightN;
+
+  let state = 'suspend';
+  let actionLabel = '悬浮';
+  let depthEquilibrium = 'neutral';
+  if (Math.abs(averageDensity - rhoFluid) <= SUSPEND_TOLERANCE) {
+    state = 'suspend';
+    actionLabel = '悬浮';
+    depthEquilibrium = 'neutral';
+  } else if (averageDensity < rhoFluid) {
+    state = 'float';
+    actionLabel = '上浮';
+    depthEquilibrium = 'surface';
+  } else {
+    state = 'sink';
+    actionLabel = '下潜';
+    depthEquilibrium = 'seabed';
+  }
+
+  const submergedRatio = state === 'float'
+    ? Math.max(0, Math.min(1, averageDensity / rhoFluid))
+    : 1;
+  const actualBuoyancyN = state === 'float' ? weightN : maxBuoyancyN;
+  const displacedMl = hullVolumeCm3 * submergedRatio;
+
+  const rawNeutral = (hullVolumeCm3 * rhoFluid - dryMassG) / (maxBallastVolumeCm3 * rhoFluid);
+  const neutralBallastRatio = Math.max(0, Math.min(1, rawNeutral));
+
+  return {
+    ballastRatio: roundTo(ratio, 3),
+    ballastPercent: Math.round(ratio * 100),
+    ballastVolumeCm3: roundTo(ballastVolumeCm3, 1),
+    ballastMassG: roundTo(ballastMassG, 1),
+    dryMassG,
+    totalMassG: roundTo(totalMassG, 1),
+    hullVolumeCm3,
+    averageDensity: roundTo(averageDensity, 3),
+    fluidDensity: roundTo(rhoFluid, 2),
+    weightN: roundTo(weightN, 3),
+    maxBuoyancyN: roundTo(maxBuoyancyN, 3),
+    actualBuoyancyN: roundTo(actualBuoyancyN, 3),
+    netForceN: roundTo(netForceN, 3),
+    state,
+    actionLabel,
+    depthEquilibrium,
+    submergedRatio: roundTo(submergedRatio, 3),
+    displacedMl: roundTo(displacedMl, 1),
+    neutralBallastRatio: roundTo(neutralBallastRatio, 3),
+  };
+}
+
+/**
+ * 计算单液或分层液体中深度 depthCm 处的静水压强 P = ρgh (Pa) 与当地液体密度。
+ * @param {number} depthCm - 距液面深度 (cm)
+ * @param {number} fluidDensity - 单液密度 (g/cm³)
+ * @param {Array<{id?: string, name?: string, density: number, thicknessCm: number}>|null} layeredColumn
+ */
+export function computeHydrostaticPressure(depthCm = 0, fluidDensity = 1.00, layeredColumn = null) {
+  const depth = Number(depthCm);
+  if (!Number.isFinite(depth) || depth <= 0) {
+    return {
+      depthCm: 0,
+      localDensity: 0,
+      pressurePa: 0,
+      pressureKpa: 0,
+      layerIndex: -1,
+      layerId: 'air',
+      layerName: '空气',
+    };
+  }
+
+  if (Array.isArray(layeredColumn) && layeredColumn.length > 0) {
+    let remaining = depth;
+    let pressurePa = 0;
+    let localLayer = layeredColumn[layeredColumn.length - 1];
+    let localIndex = layeredColumn.length - 1;
+
+    for (let i = 0; i < layeredColumn.length; i++) {
+      const layer = layeredColumn[i];
+      const rho = Number(layer?.density) > 0 ? Number(layer.density) : 1.00;
+      const thick = Number(layer?.thicknessCm) > 0 ? Number(layer.thicknessCm) : 0;
+      const slice = Math.min(remaining, thick);
+      if (slice > 0) {
+        pressurePa += rho * 1000 * GRAVITY * (slice / 100);
+        remaining -= slice;
+      }
+      if (remaining <= 1e-6 || i === layeredColumn.length - 1) {
+        localLayer = layer;
+        localIndex = i;
+        if (remaining > 1e-6) {
+          pressurePa += rho * 1000 * GRAVITY * (remaining / 100);
+          remaining = 0;
+        }
+        break;
+      }
+    }
+
+    const localRho = Number(localLayer?.density) > 0 ? Number(localLayer.density) : 1.00;
+    return {
+      depthCm: roundTo(depth, 1),
+      localDensity: roundTo(localRho, 2),
+      pressurePa: roundTo(pressurePa, 1),
+      pressureKpa: roundTo(pressurePa / 1000, 3),
+      layerIndex: localIndex,
+      layerId: localLayer?.id || 'liquid',
+      layerName: localLayer?.name || '液体',
+    };
+  }
+
+  const rhoFluid = Number.isFinite(Number(fluidDensity)) && Number(fluidDensity) > 0
+    ? Number(fluidDensity)
+    : 1.00;
+  const pressurePa = rhoFluid * 1000 * GRAVITY * (depth / 100);
+  return {
+    depthCm: roundTo(depth, 1),
+    localDensity: roundTo(rhoFluid, 2),
+    pressurePa: roundTo(pressurePa, 1),
+    pressureKpa: roundTo(pressurePa / 1000, 3),
+    layerIndex: 0,
+    layerId: 'single',
+    layerName: '实验液体',
+  };
+}
+
+/**
+ * 生成液体密度 ρ液 (0.60..1.50 g/cm³) 对应的浮力 F浮(N)、重力 G(N) 与浸没比例(%) 曲线点。
+ */
+export function computeDensityCurvePoints(obj, extraCargoG = 0, minRho = 0.6, maxRho = 1.5, steps = 36) {
+  const buoyancyPoints = [];
+  const weightPoints = [];
+  const submergedPoints = [];
+  if (!obj) return { buoyancyPoints, weightPoints, submergedPoints };
+
+  const count = Math.max(4, Math.floor(steps));
+  for (let i = 0; i <= count; i++) {
+    const rho = roundTo(minRho + ((maxRho - minRho) * i) / count, 3);
+    const b = computeBuoyancy(obj, rho, extraCargoG);
+    buoyancyPoints.push({ x: rho, y: b.actualBuoyancyN });
+    weightPoints.push({ x: rho, y: b.weightN });
+    submergedPoints.push({ x: rho, y: roundTo(b.submergedRatio * 100, 1) });
+  }
+  return { buoyancyPoints, weightPoints, submergedPoints };
+}

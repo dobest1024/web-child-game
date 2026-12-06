@@ -4,6 +4,8 @@ import {
   LIQUIDS,
   OBJECTS,
   MARBLE_MASS_G,
+  ARCHIMEDES_BLOCKS,
+  SUBMARINE_SPEC,
   computeSaltWaterDensity,
   computeClayHullVolume,
   createClayBoatObject,
@@ -12,8 +14,13 @@ import {
   evaluateMission,
   calculateStars,
   sanitizeProgress,
+  createCustomArchimedesBlock,
+  computeSpringScaleImmersion,
+  computeSubmarineBallast,
+  computeHydrostaticPressure,
+  computeDensityCurvePoints,
 } from '../engine.js';
-import { CHAPTERS, LEVELS, SANDBOX_MODE } from '../levels.js';
+import { CHAPTERS, LEVELS, SANDBOX_MODE, POE_PREDICTIONS } from '../levels.js';
 import { VOICE_MAP, VOICE_SCRIPTS } from '../voice-map.js';
 
 test('Buoyancy Lab Physics & Mission Engine', async (t) => {
@@ -229,6 +236,151 @@ test('Buoyancy Lab Physics & Mission Engine', async (t) => {
     for (const item of VOICE_SCRIPTS) {
       assert.ok(typeof item.key === 'string' && item.key.length > 0);
       assert.ok(typeof item.text === 'string' && item.text.length >= 10);
+    }
+  });
+
+  await t.test('computeSpringScaleImmersion verifies F_tension = max(0, G - F_buoy) and Archimedes proof F_buoy = G_displaced', () => {
+    // 铝块 (2.70 g/cm³, 100 cm³, 270 g -> G_air = 2.646 N) 在清水中浸入 0% / 50% / 100%
+    const air = computeSpringScaleImmersion(ARCHIMEDES_BLOCKS.aluminum, 1.00, 0);
+    assert.equal(air.weightAirN, 2.646);
+    assert.equal(air.tensionN, 2.646);
+    assert.equal(air.buoyancyN, 0);
+    assert.equal(air.displacedMl, 0);
+    assert.equal(air.displacedWeightN, 0);
+    assert.equal(air.slack, false);
+
+    const half = computeSpringScaleImmersion('aluminum', 1.00, 0.5);
+    assert.equal(half.displacedMl, 50);
+    assert.equal(half.displacedWeightN, 0.49);
+    assert.equal(half.buoyancyN, 0.49);
+    assert.equal(half.tensionN, 2.156);
+    assert.equal(half.apparentLossN, 0.49);
+    assert.equal(half.verified, true);
+
+    const full = computeSpringScaleImmersion('aluminum', 1.00, 1.0);
+    assert.equal(full.displacedMl, 100);
+    assert.equal(full.displacedWeightN, 0.98);
+    assert.equal(full.tensionN, 1.666);
+    assert.equal(full.apparentLossN, 0.98);
+    assert.equal(full.verified, true);
+
+    // 蜂蜜 (1.42) 中全浸同一铝块，排开液重增大，弹簧拉力进一步减小
+    const fullHoney = computeSpringScaleImmersion('aluminum', 1.42, 1.0);
+    assert.equal(fullHoney.displacedMl, 100);
+    assert.equal(fullHoney.displacedMassG, 142);
+    assert.ok(fullHoney.buoyancyN > full.buoyancyN);
+    assert.ok(fullHoney.tensionN < full.tensionN);
+    assert.equal(fullHoney.verified, true);
+
+    // 木块 (0.65 g/cm³) 浸入 100% 时浮力大于重力，弹簧拉力归零 (F_tension = max(0, G - F_buoy) = 0)
+    const woodHalf = computeSpringScaleImmersion('wood', 1.00, 0.5);
+    assert.equal(woodHalf.slack, false);
+    assert.ok(woodHalf.tensionN > 0);
+    assert.equal(woodHalf.verified, true);
+
+    const woodFull = computeSpringScaleImmersion('wood', 1.00, 1.0);
+    assert.equal(woodFull.tensionN, 0);
+    assert.equal(woodFull.slack, true);
+    assert.ok(woodFull.pressDownForceN > 0);
+
+    // 自定义密度块边界约束
+    const custom = createCustomArchimedesBlock(3.5, 100);
+    assert.equal(custom.density, 3.5);
+    assert.equal(custom.massG, 350);
+    const customFull = computeSpringScaleImmersion(custom, 1.00, 1.0);
+    assert.equal(customFull.verified, true);
+    assert.equal(computeSpringScaleImmersion(custom, 1.00, 1.8).immersionRatio, 1);
+    assert.equal(computeSpringScaleImmersion(custom, 1.00, -0.5).immersionRatio, 0);
+  });
+
+  await t.test('computeSubmarineBallast transitions cleanly across float / suspend / sink as density crosses 1.00 g/cm³', () => {
+    assert.equal(SUBMARINE_SPEC.hullVolumeCm3, 1000);
+
+    // 空压载舱 (0%) -> 800g / 1000cm³ = 0.80 g/cm³ -> 上浮
+    const surface = computeSubmarineBallast(0, 1.00);
+    assert.equal(surface.totalMassG, 800);
+    assert.equal(surface.averageDensity, 0.8);
+    assert.equal(surface.state, 'float');
+    assert.equal(surface.actionLabel, '上浮');
+    assert.equal(surface.depthEquilibrium, 'surface');
+    assert.ok(surface.netForceN > 0);
+
+    // 50% 注水 -> 1000g / 1000cm³ = 1.00 g/cm³ -> 悬浮平衡
+    const hover = computeSubmarineBallast(0.5, 1.00);
+    assert.equal(hover.totalMassG, 1000);
+    assert.equal(hover.averageDensity, 1.0);
+    assert.equal(hover.state, 'suspend');
+    assert.equal(hover.actionLabel, '悬浮');
+    assert.equal(hover.depthEquilibrium, 'neutral');
+    assert.equal(hover.netForceN, 0);
+    assert.equal(hover.neutralBallastRatio, 0.5);
+
+    // 100% 满载注水 -> 1200g / 1000cm³ = 1.20 g/cm³ -> 下潜
+    const dive = computeSubmarineBallast(1.0, 1.00);
+    assert.equal(dive.totalMassG, 1200);
+    assert.equal(dive.averageDensity, 1.2);
+    assert.equal(dive.state, 'sink');
+    assert.equal(dive.actionLabel, '下潜');
+    assert.equal(dive.depthEquilibrium, 'seabed');
+    assert.ok(dive.netForceN < 0);
+
+    // 海水/浓盐水 (1.20 g/cm³) 中 50% 注水反而上浮，中性悬浮需要更多压载水
+    const saltHoverCheck = computeSubmarineBallast(0.5, 1.20);
+    assert.equal(saltHoverCheck.state, 'float');
+    assert.ok(saltHoverCheck.neutralBallastRatio > 0.8);
+    const saltNeutral = computeSubmarineBallast(saltHoverCheck.neutralBallastRatio, 1.20);
+    assert.equal(saltNeutral.state, 'suspend');
+  });
+
+  await t.test('computeHydrostaticPressure accurately computes single-fluid and multi-layer P = ρgh', () => {
+    assert.equal(computeHydrostaticPressure(0, 1.00).pressurePa, 0);
+    assert.equal(computeHydrostaticPressure(-5, 1.00).pressurePa, 0);
+
+    // 10 cm 清水: P = 1000 * 9.8 * 0.10 = 980 Pa
+    const water10 = computeHydrostaticPressure(10, 1.00);
+    assert.equal(water10.pressurePa, 980);
+    assert.equal(water10.localDensity, 1.00);
+
+    // 10 cm 蜂蜜: P = 1420 * 9.8 * 0.10 = 1391.6 Pa
+    const honey10 = computeHydrostaticPressure(10, 1.42);
+    assert.equal(honey10.pressurePa, 1391.6);
+
+    // 多层塔累计压强：5 cm 油 (0.82) + 5 cm 清水 (1.00) -> 0.82*98*5 + 1.00*98*5 = 401.8 + 490 = 891.8 Pa
+    const towerCols = [
+      { id: 'oil', name: '食用油', density: 0.82, thicknessCm: 5 },
+      { id: 'water', name: '淡水', density: 1.00, thicknessCm: 5 },
+      { id: 'honey', name: '蜂蜜', density: 1.42, thicknessCm: 5 },
+    ];
+    const inOil = computeHydrostaticPressure(2.5, 1.00, towerCols);
+    assert.equal(inOil.layerId, 'oil');
+    assert.equal(inOil.localDensity, 0.82);
+    assert.equal(inOil.pressurePa, 200.9);
+
+    const inWaterBottom = computeHydrostaticPressure(10, 1.00, towerCols);
+    assert.equal(inWaterBottom.layerId, 'water');
+    assert.equal(inWaterBottom.pressurePa, 891.8);
+
+    const inHoney = computeHydrostaticPressure(12, 1.00, towerCols);
+    assert.equal(inHoney.layerId, 'honey');
+    assert.equal(inHoney.localDensity, 1.42);
+    assert.ok(inHoney.pressurePa > inWaterBottom.pressurePa);
+  });
+
+  await t.test('computeDensityCurvePoints and POE_PREDICTIONS cover curves and all lab scenarios', () => {
+    const curves = computeDensityCurvePoints(OBJECTS.egg, 0, 0.6, 1.5, 18);
+    assert.equal(curves.buoyancyPoints.length, 19);
+    assert.equal(curves.submergedPoints.length, 19);
+    // 鸡蛋密度 1.08：0.60 时浸没 100%，1.50 时浸没 72%
+    assert.equal(curves.submergedPoints[0].y, 100);
+    assert.ok(curves.submergedPoints[18].y < 75);
+    assert.ok(curves.buoyancyPoints[18].y >= curves.buoyancyPoints[0].y);
+
+    for (const lv of LEVELS) {
+      assert.ok(POE_PREDICTIONS[lv.id], `Missing POE prediction for level ${lv.id}`);
+      assert.ok(POE_PREDICTIONS[lv.id].options.length >= 2);
+    }
+    for (const key of ['sandbox_single', 'sandbox_tower', 'sandbox_archimedes', 'sandbox_submarine']) {
+      assert.ok(POE_PREDICTIONS[key], `Missing POE prediction for ${key}`);
     }
   });
 });

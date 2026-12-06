@@ -11,10 +11,10 @@ export const SANDBOX_MODE = {
   isSandbox: true,
   title: '自由实验台',
   apparatus: 'cups',
-  controls: ['sandboxApparatus', 'drumStrike', 'mediumSelect', 'vacuumPump', 'stringLength', 'stringTension', 'stringThickness', 'stringPluck', 'cupsMode', 'cupsWater', 'cupsPlay'],
+  controls: ['sandboxApparatus', 'drumStrike', 'mediumSelect', 'vacuumPump', 'stringLength', 'stringTension', 'stringThickness', 'stringPluck', 'cupsMode', 'cupsWater', 'cupsPlay', 'pianoSynth', 'sonarDoppler'],
   availableMedia: ['air', 'water', 'wood', 'vacuum'],
   hasMelody: 'twinkle',
-  question: '自由实验台已开启！任意切换跳米粒大鼓、真空罩传声、橡皮筋吉他和六杯水杯编钟，一边听真实声学合音，一边观察底部实时示波器的频率与振幅变化吧！',
+  question: '自由实验台已开启！任意切换跳米粒大鼓、真空罩传声、橡皮筋吉他、六杯水杯编钟、八度音色钢琴与声呐/多普勒实验室，配合双通道示波器与 FFT 频谱深度探究声学奥秘吧！',
   initialState: {
     apparatus: 'cups',
     strikeForce: 55,
@@ -33,6 +33,17 @@ export const SANDBOX_MODE = {
     testedCupModes: ['tap'],
     cups: [93, 78, 63, 55, 40, 25],
     activeCupIndex: 0,
+    pianoNoteId: 'a4',
+    pianoTimbre: 'flute',
+    sonarMode: 'echo',
+    echoDistanceM: 170,
+    echoMedium: 'air',
+    dopplerSpeedMs: 55,
+    dopplerDir: 1,
+    dopplerFreqHz: 440,
+    dopplerCarX: -140,
+    dopplerRunning: true,
+    dopplerAudioOn: false,
     selectedChoice: '',
   },
   presets: [
@@ -41,6 +52,24 @@ export const SANDBOX_MODE = {
       label: '⭐ 六杯《小星星》',
       state: { apparatus: 'cups', cupMode: 'tap', cups: [93, 78, 63, 55, 40, 25], activeCupIndex: 0 },
       tip: '六只编钟杯已调好 Do-Re-Mi-Fa-Sol-La！点击“演奏《小星星》”或切换“吹瓶口”感受音阶大反转！',
+    },
+    {
+      id: 'timbre_piano',
+      label: '🎹 音色合成钢琴',
+      state: { apparatus: 'piano', pianoNoteId: 'a4', pianoTimbre: 'violin' },
+      tip: '在 C4–C5 琴键上弹奏并切换音叉、长笛、小提琴、方波，打开“频谱与数据”标签页对比谐波柱状图，还可按 📌 定格 A 通道同音高比波形！',
+    },
+    {
+      id: 'echo_sonar',
+      label: '📡 声呐回声测距',
+      state: { apparatus: 'sonar', sonarMode: 'echo', echoDistanceM: 170, echoMedium: 'air' },
+      tip: '点击发射声波脉冲并调节崖壁距离（或切换海底声呐），用慢放观察往返时间 t，亲自验证测距公式 d = v·t / 2！',
+    },
+    {
+      id: 'doppler_car',
+      label: '🚑 多普勒警笛车',
+      state: { apparatus: 'sonar', sonarMode: 'doppler', dopplerSpeedMs: 65, dopplerDir: 1, dopplerFreqHz: 440, dopplerCarX: -150, dopplerRunning: true },
+      tip: '开启警笛声并观察救护车驶向与远离观察者：前方波前被压缩（频率升高 f′ > f₀），后方波前被拉伸（频率降低 f′ < f₀）！',
     },
     {
       id: 'rice_drum',
@@ -555,5 +584,187 @@ export const LEVELS = [
       body: '判断声音音调高低，关键先找准“究竟是谁在振动”！敲击水杯是“杯＋水”振动，水越多越笨重、音越低；吹瓶口是“上方空气柱”振动，水越多空气柱越短、音越高。一敲一吹，规律正好相反！',
       formula: '🔨 敲杯身：水多 → 音低 ｜ 💨 吹瓶口：水多（气柱短）→ 音高',
     },
+  },
+];
+
+// Brilliant 风格 POE（预测-观察-解释）非阻塞猜想题库（零参数剧透）
+export const POE_PROMPTS = {
+  1: {
+    prompt: '动手前先猜一猜：敲响鼓面后，静止的米粒和示波器直线会怎样变化？',
+    options: [
+      { id: 'jump', label: '米粒跳动，波形起伏' },
+      { id: 'still', label: '米粒不动，波形变直' },
+      { id: 'float', label: '米粒一直悬在空中' },
+    ],
+    correctId: 'jump',
+    explain: '声音由物体振动产生，鼓皮振动把米粒弹起，按住止振后声音与波形立刻消失。',
+  },
+  2: {
+    prompt: '先猜一猜：用力重敲比轻轻敲时，示波器波形主要发生什么变化？',
+    options: [
+      { id: 'taller', label: '波峰变高（振幅变大）' },
+      { id: 'denser', label: '波形挤密（音调变尖）' },
+      { id: 'same', label: '波形完全不变' },
+    ],
+    correctId: 'taller',
+    explain: '用力越大，鼓面振幅越大，米粒跳得越高，示波器波形更高耸，响度也越大。',
+  },
+  3: {
+    prompt: '先猜一猜：空气、清水和木桌三种介质中，声音在哪种介质里传得最快最响？',
+    options: [
+      { id: 'air', label: '空气最快' },
+      { id: 'water', label: '清水最快' },
+      { id: 'wood', label: '木桌（固体）最快' },
+    ],
+    correctId: 'wood',
+    explain: '固体分子排列最紧密，振动接力最快，因此传声速度：固体 > 液体 > 气体。',
+  },
+  4: {
+    prompt: '先猜一猜：把罩内空气抽干成真空，铃锤还在疯狂抖动，耳朵还能听到铃声吗？',
+    options: [
+      { id: 'silent', label: '完全听不到声音' },
+      { id: 'louder', label: '没有阻力声音更响' },
+      { id: 'same', label: '声音大小不变' },
+    ],
+    correctId: 'silent',
+    explain: '声波传播必须依赖介质，真空里没有空气分子传递振动，因此一片寂静。',
+  },
+  5: {
+    prompt: '先猜一猜：移动琴码缩短有效弦长后，拨弦听到的音调和波形会怎样？',
+    options: [
+      { id: 'higher', label: '音调变高 · 波形变密' },
+      { id: 'lower', label: '音调变低 · 波形变疏' },
+      { id: 'same', label: '只变响 · 音调不变' },
+    ],
+    correctId: 'higher',
+    explain: '有效弦长越短，琴弦往返振动越快，频率升高，音调变高且波形更密集。',
+  },
+  6: {
+    prompt: '先猜一猜：保持弦长不变，把松弛的琴弦拧得更紧，示波器波形会怎么变？',
+    options: [
+      { id: 'denser', label: '波形变密（频率升高）' },
+      { id: 'sparser', label: '波形变疏（频率降低）' },
+      { id: 'flat', label: '波形变平消失' },
+    ],
+    correctId: 'denser',
+    explain: '琴弦张力越大，回弹回复力越强，振动频率越高，音调越清脆高亢。',
+  },
+  7: {
+    prompt: '先猜一猜：长度与松紧相同时，换上细弦与粗弦，哪一根音调更高？',
+    options: [
+      { id: 'thin', label: '细弦音调更高' },
+      { id: 'thick', label: '粗弦音调更高' },
+      { id: 'equal', label: '两根音调一样' },
+    ],
+    correctId: 'thin',
+    explain: '细弦质量更轻、惯性更小，振动更快，因此画出更密集的高频波形。',
+  },
+  8: {
+    prompt: '先猜一猜：专门验证“弦长影响音调”时，粗细和松紧应该怎么设置？',
+    options: [
+      { id: 'keep_same', label: '与参考弦保持完全一致' },
+      { id: 'change_all', label: '三个条件一起改动' },
+      { id: 'random', label: '随意设置无所谓' },
+    ],
+    correctId: 'keep_same',
+    explain: '控制变量法要求只改变被研究的 1 个变量，其余条件严格保持一致。',
+  },
+  9: {
+    prompt: '先猜一猜：用木槌敲击玻璃杯身时，装水越多的杯子音调会怎样？',
+    options: [
+      { id: 'lower', label: '水越多，音调越低' },
+      { id: 'higher', label: '水越多，音调越高' },
+      { id: 'same', label: '水量不影响音调' },
+    ],
+    correctId: 'lower',
+    explain: '敲杯身是“玻璃杯+水”一起振动，水越多越沉重、振动越慢、音调越低。',
+  },
+  10: {
+    prompt: '先猜一猜：敲击六只编钟杯发出由低到高的音阶，水位阶梯应怎样排布？',
+    options: [
+      { id: 'desc', label: '左多右少（逐渐降低）' },
+      { id: 'asc', label: '左少右多（逐渐升高）' },
+      { id: 'flat', label: '六杯一样高' },
+    ],
+    correctId: 'desc',
+    explain: '敲击模式下水多音低、水少音高，因此左高右低的水位楼梯敲出上行音阶。',
+  },
+  11: {
+    prompt: '先猜一猜：改用“吹瓶口”发声后，水越多的杯子空气柱越短，音调会怎样？',
+    options: [
+      { id: 'higher', label: '音调反而更高' },
+      { id: 'lower', label: '音调还是更低' },
+      { id: 'silent', label: '完全吹不出声音' },
+    ],
+    correctId: 'higher',
+    explain: '吹瓶口时是水面上方的空气柱振动，水越多气柱越短、振动越快、音调越高！',
+  },
+  12: {
+    prompt: '先猜一猜：同一排左少右多的水杯，“敲杯身”和“吹瓶口”的音阶走向会怎样？',
+    options: [
+      { id: 'opposite', label: '走向恰好相反' },
+      { id: 'identical', label: '走向完全相同' },
+      { id: 'random', label: '毫无规律可循' },
+    ],
+    correctId: 'opposite',
+    explain: '发声的振动主体不同：敲杯是杯+水振动，吹口是空气柱振动，规律正好反转。',
+  },
+  piano: {
+    prompt: '先猜一猜：用音叉、长笛、小提琴演奏同一个音高（如 A4），波形和频谱一样吗？',
+    options: [
+      { id: 'diff_shape', label: '基频相同，但波形与谐波不同' },
+      { id: 'exact_same', label: '波形和频谱完全一模一样' },
+      { id: 'diff_pitch', label: '频率会变成完全不同的音' },
+    ],
+    correctId: 'diff_shape',
+    explain: '乐器音色由谐波（泛音）组成决定！同一音高基频相同，但各次谐波比例截然不同。',
+  },
+  echo: {
+    prompt: '先猜一猜：山崖反射面距离拉远一倍，声音往返听到回声的时间 t 会怎么变？',
+    options: [
+      { id: 'double', label: '往返时间变为原来的 2 倍' },
+      { id: 'half', label: '往返时间减半' },
+      { id: 'same', label: '往返时间不变' },
+    ],
+    correctId: 'double',
+    explain: '由回声测距公式 d = v·t / 2 可知，同一介质声速 v 恒定，距离加倍则往返时间加倍。',
+  },
+  doppler: {
+    prompt: '先猜一猜：鸣笛救护车高速向你冲来又擦身离去，你听到的警笛音调怎么变化？',
+    options: [
+      { id: 'high_to_low', label: '靠近变尖（高），远离变沉（低）' },
+      { id: 'low_to_high', label: '靠近变沉（低），远离变尖（高）' },
+      { id: 'constant', label: '音调始终保持不变' },
+    ],
+    correctId: 'high_to_low',
+    explain: '多普勒效应：声源靠近时前方声波被压缩（λ 变短、f′ 变高），远离时后方声波被拉长（f′ 变低）。',
+  },
+};
+
+// 声学百科速查数据（用于 Tab 3 声学百科与新实验）
+export const ACOUSTIC_REFERENCE_CARDS = [
+  {
+    icon: '🌊',
+    title: '波速、波长与频率',
+    formula: 'v = λ · f   ⇒   λ = v / f',
+    desc: '常温空气中声速 v ≈ 340 m/s。音调越高（f 越大），相邻两个波峰的距离——波长 λ 就越短！',
+  },
+  {
+    icon: '🎼',
+    title: '声音三要素',
+    formula: '音调←频率(Hz) ｜ 响度←振幅(dB) ｜ 音色←谐波频谱',
+    desc: '在示波器上：波形越密=音调越高；波形越高=响度越大；波形形状与 FFT 谐波柱状图=音色！',
+  },
+  {
+    icon: '📡',
+    title: '回声与声呐测距',
+    formula: 'd = v · t / 2',
+    desc: '声波从声源发射、撞击障碍物再反射返回走了 2 倍距离！人耳分辨空气回声需 t ≥ 0.1 s（d ≥ 17 m）。',
+  },
+  {
+    icon: '🚑',
+    title: '多普勒效应',
+    formula: '靠近 f′ = f₀·v/(v−vₛ) ｜ 远离 f′ = f₀·v/(v+vₛ)',
+    desc: '运动声源追赶前方波前使波长压缩、频率升高；甩开后方波前使波长拉长、频率降低。',
   },
 ];

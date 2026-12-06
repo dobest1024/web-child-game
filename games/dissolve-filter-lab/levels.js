@@ -11,11 +11,11 @@ export const SANDBOX_MODE = {
   isSandbox: true,
   title: '自由实验台',
   scene: 'sandbox',
-  controls: ['sandboxBench', 'dissolveAll', 'separateAll', 'purifierAll'],
-  availableSubstances: ['salt', 'sugar', 'kmno4', 'bakingSoda', 'sand', 'flour', 'oil'],
+  controls: ['sandboxBench', 'dissolveAll', 'separateAll', 'purifierAll', 'chromAll'],
+  availableSubstances: ['salt', 'sugar', 'kno3', 'kmno4', 'bakingSoda', 'sand', 'flour', 'oil'],
   availableTools: ['magnet', 'addWater', 'filter', 'evaporate'],
   availableMaterials: ['pebbles', 'coarseSand', 'fineSand', 'charcoal', 'cotton'],
-  question: '自由实验台已就绪！随意切换溶解烧杯、混合物分离台或野外多层净水瓶，自由调节水温、搅拌碾碎、分步分离与滤材组合，尽情探索物质变化吧！',
+  question: '自由实验台已就绪！随意切换溶解烧杯（含硝酸钾降温析晶与微观放大镜）、混合物分离台、多层净水瓶或纸层析色素分离台，尽情用探针与溶解度曲线探索化学奥秘吧！',
   initialState: {
     mode: 'dissolve',
     substanceId: 'kmno4',
@@ -37,6 +37,9 @@ export const SANDBOX_MODE = {
     purifierLayers: ['pebbles', 'coarseSand', 'fineSand', 'charcoal', 'cotton'],
     purifierWaterType: 'coloredMud',
     testedPurify: false,
+    chromInkId: 'blackMarker',
+    chromProgress: 0,
+    chromRunning: false,
     selectedChoice: '',
   },
   presets: [
@@ -51,7 +54,20 @@ export const SANDBOX_MODE = {
         crushed: false,
         spoons: 1,
       },
-      tip: '看紫色晶体落入温水中，散出丝带般的紫红羽流！试试打开玻璃棒搅拌观察扩散提速！',
+      tip: '看紫色晶体落入温水中，散出丝带般的紫红羽流！试试打开微观溶解视角或在烧杯内左右拖动玻璃棒搅拌！',
+    },
+    {
+      id: 'kno3_crystal',
+      label: '❄️ 硝酸钾降温析晶',
+      state: {
+        mode: 'dissolve',
+        substanceId: 'kno3',
+        tempC: 80,
+        stirring: true,
+        crushed: false,
+        spoons: 10,
+      },
+      tip: '80°C 热水中 50 g 硝酸钾已完全溶解！快把水温降到 20°C 以下，看看溶解度曲线红点跨入过饱和析晶区后杯底长出多少晶体！',
     },
     {
       id: 'sugar_turbo',
@@ -91,7 +107,18 @@ export const SANDBOX_MODE = {
         purifierWaterType: 'coloredMud',
         testedPurify: true,
       },
-      tip: '点“倒入污水测试”观察五层过滤效果，也可以试着把滤层顺序颠倒看看为什么会堵塞！',
+      tip: '点“倒入污水测试”后，打开🔍 TDS/浊度水质笔，从顶层污水逐层向下拖到接水杯，亲眼测出浊度 NTU 的断崖式下降！',
+    },
+    {
+      id: 'paper_chrom',
+      label: '🌈 纸层析色素分离',
+      state: {
+        mode: 'chromatography',
+        chromInkId: 'blackMarker',
+        chromProgress: 0.04,
+        chromRunning: true,
+      },
+      tip: '一滴黑色水彩笔墨水其实藏着多种颜色！观察毛细水流把不同色素拉成彩虹色带，并用探针读出它们的 Rf 比移值！',
     },
   ],
 };
@@ -654,3 +681,168 @@ export const LEVELS = [
     },
   },
 ];
+
+// ================= 非阻塞 POE（先猜想-再实测-作解释）引导题库 =================
+
+export const POE_PREDICTIONS = {
+  1: {
+    prompt: '把面粉和高锰酸钾分别投入清水，谁的浊度 NTU 更低、属于真正溶解？',
+    options: [
+      { id: 'kmno4_true', label: '🟣 高锰酸钾（均匀透明低浊度）' },
+      { id: 'flour_true', label: '🌾 面粉（变白就是全溶了）' },
+      { id: 'both_false', label: '🚫 两者都不溶解' },
+    ],
+    correctId: 'kmno4_true',
+    explain: '高锰酸钾虽然呈紫红色，但微粒极细且均匀分散，浊度很低；面粉会形成乳白浑浊悬浊液。',
+  },
+  2: {
+    prompt: '热水、搅拌、碾碎三招同时用，和冷水静置整块方糖相比，溶解速度会？',
+    options: [
+      { id: 'faster_lot', label: '⚡ 快十几倍，几秒溶完' },
+      { id: 'same_speed', label: '🐢 差不多，只快一点点' },
+      { id: 'slower', label: '❄️ 碾碎反而变慢' },
+    ],
+    correctId: 'faster_lot',
+    explain: '升温加快水分子运动、搅拌加快扩散、碾碎增大接触面积，三者叠加让溶解速率成倍提升！',
+  },
+  3: {
+    prompt: '在 100 mL 常温清水中，食盐和小苏打谁先“吃饱”出现杯底沉淀？',
+    options: [
+      { id: 'soda_first', label: '🥄 小苏打先饱和析出' },
+      { id: 'salt_first', label: '🧂 食盐先饱和析出' },
+      { id: 'same_sat', label: '⚖️ 两者溶解上限完全一样' },
+    ],
+    correctId: 'soda_first',
+    explain: '20°C 时小苏打溶解度约 10 g/100mL，食盐约 36 g/100mL，小苏打很快就会饱和析出晶体。',
+  },
+  4: {
+    prompt: '常温下不断往烧杯里加食盐并用力搅拌，会发生什么？',
+    options: [
+      { id: 'saturates', label: '💎 达上限后多余食盐沉底不溶' },
+      { id: 'infinite', label: '♾️ 只要搅拌就能无限溶解' },
+      { id: 'freezes', label: '❄️ 水会立刻结冰' },
+    ],
+    correctId: 'saturates',
+    explain: '一定温度和水量下溶质溶解量存在上限，达到饱和后再搅拌也无法继续溶解多余盐粒。',
+  },
+  5: {
+    prompt: '把干食盐和干细沙直接倒进滤纸漏斗，能把它们分开吗？',
+    options: [
+      { id: 'no_dissolve_first', label: '💧 不能，需先加水溶盐再过滤' },
+      { id: 'yes_direct', label: '⏳ 能，食盐会自动掉下去' },
+      { id: 'sand_melts', label: '🔥 细沙会先融化穿过滤纸' },
+    ],
+    correctId: 'no_dissolve_first',
+    explain: '干颗粒都会留在滤纸上，必须先加水溶解食盐，再过滤拦截细沙。',
+  },
+  6: {
+    prompt: '把澄清食盐水倒进滤纸漏斗过滤，滤纸上能拦住食盐吗？',
+    options: [
+      { id: 'evap_needed', label: '🔥 拦不住，需蒸发水分才能析盐' },
+      { id: 'filter_catches', label: '⏳ 能全部拦在滤纸上' },
+      { id: 'salt_flies', label: '💨 加热时食盐会随水蒸气飞走' },
+    ],
+    correctId: 'evap_needed',
+    explain: '溶解的盐微粒远小于滤纸孔隙会随水穿过，但用 TDS 水质笔一测就能发现它，需要加热蒸发才能结晶回收。',
+  },
+  7: {
+    prompt: '食盐与细沙加水后如果跳过过滤直接加热蒸发，结果会怎样？',
+    options: [
+      { id: 'remixed', label: '⚠️ 水干后细沙和食盐又混在一起' },
+      { id: 'sand_gone', label: '✨ 细沙会跟着水蒸气消失' },
+      { id: 'pure_salt', label: '🧂 能直接得到纯净食盐' },
+    ],
+    correctId: 'remixed',
+    explain: '细沙既不溶解也不会蒸发，不先过滤直接蒸干只会重新得到沙盐混合物。',
+  },
+  8: {
+    prompt: '铁屑、细沙、食盐三合一干混合物，第一步应该先用什么工具？',
+    options: [
+      { id: 'magnet_first', label: '🧲 先趁干燥用磁铁吸出铁屑' },
+      { id: 'water_first', label: '💧 先倒水把它们全泡湿' },
+      { id: 'fire_first', label: '🔥 先直接用酒精灯干烤' },
+    ],
+    correctId: 'magnet_first',
+    explain: '铁屑沾水后容易生锈并黏附细沙，趁干燥第一步先用磁铁吸出最干净高效！',
+  },
+  9: {
+    prompt: '如果把最细密的脱脂棉放在净水瓶最顶层，流水和过滤效果会？',
+    options: [
+      { id: 'clogged', label: '🚧 顶层迅速被泥渣堵塞变慢' },
+      { id: 'fastest', label: '⚡ 水流最快且最干净' },
+      { id: 'no_effect', label: '😐 顺序倒置毫无影响' },
+    ],
+    correctId: 'clogged',
+    explain: '逐级过滤必须由粗到细，上层先拦大泥渣保护下层细密滤材不堵塞。',
+  },
+  10: {
+    prompt: '从鹅卵石→粗砂→细砂→脱脂棉逐层下渗，水质笔测得的浊度 NTU 会？',
+    options: [
+      { id: 'drops_each', label: '📉 每过一层浊度阶梯式骤降' },
+      { id: 'stays_same', label: '➖ 每层浊度几乎不变' },
+      { id: 'rises', label: '📈 越往下过滤越浑浊' },
+    ],
+    correctId: 'drops_each',
+    explain: '从粗到细四层滤材逐级截留大中小泥沙微粒，让浊度 NTU 从两百多一路降到清澈可测！',
+  },
+  11: {
+    prompt: '四层砂石棉拦完泥沙后，哪种滤材能靠微孔吸附去除色素与异味？',
+    options: [
+      { id: 'charcoal', label: '⬛ 活性炭（微孔吸附色素异味）' },
+      { id: 'more_pebbles', label: '🪨 再加两层大鹅卵石' },
+      { id: 'add_salt', label: '🧂 往水里加一勺食盐' },
+    ],
+    correctId: 'charcoal',
+    explain: '活性炭内部布满微孔，能吸附溶解在水中的色素和异味分子，放在细砂下、脱脂棉上效果最佳！',
+  },
+  12: {
+    prompt: '经过完美五层净水瓶过滤出 100% 清澈净水后，在野外能直接生喝吗？',
+    options: [
+      { id: 'boil_first', label: '🔥 不能直接喝，必须煮沸杀菌' },
+      { id: 'drink_ok', label: '🥤 清澈无味就能直接生喝' },
+      { id: 'freeze_only', label: '❄️ 放冷就能自动杀灭所有细菌' },
+    ],
+    correctId: 'boil_first',
+    explain: '物理过滤与活性炭不能杀灭微小细菌病毒，野外取水过滤后仍需彻底煮沸消毒！',
+  },
+  sandbox_dissolve: {
+    prompt: '把 80°C 热水中溶好的硝酸钾和食盐同时降温至 20°C，谁会析出大量晶体？',
+    options: [
+      { id: 'kno3_lots', label: '💎 硝酸钾（溶解度随温度骤降）' },
+      { id: 'salt_lots', label: '🧂 食盐（降温析出最多）' },
+      { id: 'neither', label: '💧 两种都不会析出晶体' },
+    ],
+    correctId: 'kno3_lots',
+    explain: '硝酸钾溶解度曲线极陡（80°C 171 g → 20°C 31.6 g），降温立即大量析晶；食盐曲线平缓，故常用蒸发结晶！',
+  },
+  sandbox_separate: {
+    prompt: '澄清食盐水看起来和纯水一样透明，用 TDS 水质笔测量两者读数会一样吗？',
+    options: [
+      { id: 'salt_high_tds', label: '📈 不一样，盐水浊度低但 TDS 极高' },
+      { id: 'both_low', label: '💧 一样低，因为都看不见颗粒' },
+      { id: 'salt_high_ntu', label: '🌫️ 盐水浊度 NTU 会超过 200' },
+    ],
+    correctId: 'salt_high_tds',
+    explain: '肉眼清澈只说明浊度 NTU 低，食盐以离子态溶解在水中会让 TDS 飙升，蒸发后即可现身！',
+  },
+  sandbox_purifier: {
+    prompt: '把 TDS/浊度水质笔从五层净水瓶顶层拖到底部接水杯，哪两项指标都会明显改善？',
+    options: [
+      { id: 'ntu_and_tds', label: '✨ 浊度 NTU 骤降且活性炭降低色素/TDS' },
+      { id: 'only_temp', label: '🌡️ 只有水温变高' },
+      { id: 'ntu_higher', label: '⚠️ 出水杯反而更浑浊' },
+    ],
+    correctId: 'ntu_and_tds',
+    explain: '粗细砂棉阶梯拦截悬浮泥沙令 NTU 暴跌，活性炭吸附有机色素异味并降低水质指标。',
+  },
+  sandbox_chromatography: {
+    prompt: '把点有黑色水彩笔墨点的滤纸条下端浸入展开剂，水爬升时会看到什么？',
+    options: [
+      { id: 'rainbow_bands', label: '🌈 黑点被拆分成黄/蓝/红/紫多条色带' },
+      { id: 'black_stays', label: '🖤 黑色整团一起往上走，不变色' },
+      { id: 'white_fade', label: '⬜ 墨水立刻消失变成无色' },
+    ],
+    correctId: 'rainbow_bands',
+    explain: '不同色素在展开剂中的溶解度和对滤纸的吸附力不同，爬升速度各异（Rf 值不同），于是自动分离成清晰色带！',
+  },
+};

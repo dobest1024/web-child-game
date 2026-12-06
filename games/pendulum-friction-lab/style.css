@@ -345,6 +345,27 @@ input:focus-visible {
   border: 1px solid #e7dcc8;
 }
 
+.stage-tool-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.timebar-mount {
+  width: 100%;
+}
+
+.ghost-sync-btn {
+  background: #e0f2fe !important;
+  border-color: #38bdf8 !important;
+  color: #0369a1 !important;
+}
+
+.ghost-sync-btn:hover {
+  background: #bae6fd !important;
+}
+
 .status-pills {
   display: flex;
   align-items: center;
@@ -1120,6 +1141,357 @@ input:focus-visible {
 
   .dual-action-row {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ==========================================================================
+   Pro Mechanics Workbench Extensions (bench theme + Energy Bars + Law Cards)
+   ========================================================================== */
+html[data-lab-theme="bench"] .top-bar {
+  border-bottom: 1px solid var(--lk-border, #cfdbe8);
+}
+
+html[data-lab-theme="bench"] .comparison-panel {
+  background: var(--lk-surface-alt, #f5f8fc);
+  border-color: var(--lk-border, #cfdbe8);
+  border-radius: 10px;
+}
+
+html[data-lab-theme="bench"] .comparison-title {
+  color: var(--lk-ink, #0f1c2e);
+}
+
+html[data-lab-theme="bench"] .comparison-table th {
+  background: var(--lk-surface-elev, #eef3f9);
+  color: var(--lk-ink-soft, #2c415c);
+  border-bottom-color: var(--lk-border, #cfdbe8);
+}
+
+html[data-lab-theme="bench"] .comparison-table td {
+  border-bottom-color: var(--lk-border, #e2e8f0);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-lab-theme="bench"] .canvas-frame {
+  background: #f8fafd;
+  border-color: var(--lk-border-strong, #9fb7d0);
+}
+
+html[data-lab-theme="bench"] .level-tag {
+  background: var(--lk-accent, #1d4ed8);
+}
+
+html[data-lab-theme="bench"] .level-tag.sandbox {
+  background: #6d28d9;
+}
+
+html[data-lab-theme="bench"] .chap-btn.sandbox-tab {
+  border-color: #c4b5fd;
+  background: #f5f3ff;
+  color: #5b21b6;
+}
+
+html[data-lab-theme="bench"] .chap-btn.sandbox-tab.active {
+  background: linear-gradient(135deg, #6d28d9 0%, #4338ca 100%);
+  color: #ffffff;
+}
+
+html[data-lab-theme="bench"] .feedback-box {
+  background: var(--lk-surface-alt, #f5f8fc);
+  border-color: var(--lk-border, #cfdbe8);
+}
+
+html[data-lab-theme="bench"] .science-card {
+  background: linear-gradient(155deg, #f0f7ff 0%, #f8fafc 100%);
+  border: 1.5px solid var(--lk-accent, #1d4ed8);
+}
+
+html[data-lab-theme="bench"] .science-badge {
+  background: var(--lk-accent, #1d4ed8);
+}
+
+html[data-lab-theme="bench"] .science-title {
+  color: var(--lk-ink, #0f1c2e);
+}
+
+html[data-lab-theme="bench"] .science-formula {
+  background: var(--lk-oled-bg, #0f1c2e);
+  color: #7dd3fc;
+  border-color: var(--lk-oled-border, #263c59);
+  font-family: var(--lk-mono);
+}
+
+html[data-lab-theme="bench"] .next-btn {
+  background: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
+  box-shadow: 0 3px 0 #1e3a8a;
+}
+
+.planet-grid .seg-btn {
+  padding: 6px 4px;
+  font-size: 11.5px;
+}
+
+.planet-grid .seg-btn small {
+  font-family: var(--lk-mono);
+  font-size: 10px;
+}
+
+/* 实时同步机械能柱状图卡片 */
+.pf-energy-card {
+  background: var(--lk-oled-bg, #0f1c2e);
+  border: 1px solid var(--lk-oled-border, #263c59);
+  border-radius: var(--lk-radius-md, 10px);
+  padding: 10px 11px;
+  color: var(--lk-oled-ink, #eef6ff);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.pf-energy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pf-energy-title {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #e2efff;
+}
+
+.pf-energy-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pf-mini-toggle {
+  min-height: 28px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 184, 232, 0.35);
+  background: rgba(30, 48, 78, 0.85);
+  color: #cbd9ee;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pf-mini-toggle.active {
+  background: rgba(244, 63, 94, 0.28);
+  border-color: #fb7185;
+  color: #fecdd3;
+}
+
+.pf-energy-badge {
+  font-family: var(--lk-mono);
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+}
+
+.pf-energy-bars {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+  padding: 4px 4px 2px;
+}
+
+.pf-ebar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.pf-ebar-val {
+  font-family: var(--lk-mono);
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.pf-ebar-val.cyan { color: #22d3ee; }
+.pf-ebar-val.amber { color: #fbbf24; }
+.pf-ebar-val.coral { color: #fb7185; }
+.pf-ebar-val.emerald { color: #34d399; }
+
+.pf-ebar-track {
+  width: 100%;
+  max-width: 42px;
+  height: 92px;
+  border-radius: 7px;
+  background: rgba(148, 184, 232, 0.1);
+  border: 1px solid rgba(148, 184, 232, 0.22);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+  padding: 2px;
+}
+
+.pf-ebar-fill {
+  width: 100%;
+  border-radius: 5px;
+  min-height: 2px;
+  transition: height 0.04s linear;
+}
+
+.pf-ebar-fill.cyan {
+  background: linear-gradient(180deg, #38bdf8 0%, #06b6d4 100%);
+  box-shadow: 0 0 10px rgba(34, 211, 238, 0.45);
+}
+
+.pf-ebar-fill.amber {
+  background: linear-gradient(180deg, #fcd34d 0%, #f59e0b 100%);
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.4);
+}
+
+.pf-ebar-fill.coral {
+  background: linear-gradient(180deg, #fb7185 0%, #e11d48 100%);
+  box-shadow: 0 0 10px rgba(244, 63, 94, 0.42);
+}
+
+.pf-ebar-fill.emerald {
+  background: linear-gradient(180deg, #34d399 0%, #059669 100%);
+  box-shadow: 0 0 10px rgba(16, 185, 129, 0.4);
+}
+
+.pf-ebar-lbl {
+  font-size: 11px;
+  font-weight: 800;
+  color: #a8c0de;
+  white-space: nowrap;
+}
+
+.pf-energy-eq {
+  font-family: var(--lk-mono);
+  font-size: 11px;
+  color: #9eb4d4;
+  text-align: center;
+  padding-top: 4px;
+  border-top: 1px solid rgba(148, 184, 232, 0.18);
+}
+
+/* 曲线模式切换栏 */
+.pf-chart-mode-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.pf-mode-btn {
+  min-height: 36px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--lk-border, #cfdbe8);
+  background: var(--lk-surface-alt, #f5f8fc);
+  color: var(--lk-ink-soft, #2c415c);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.pf-mode-btn.active {
+  background: var(--lk-accent, #1d4ed8);
+  border-color: var(--lk-accent-ink, #1e40af);
+  color: #ffffff;
+}
+
+/* 定律拟合摘要卡 */
+.pf-law-fit {
+  padding: 8px 10px;
+  border-radius: var(--lk-radius-sm, 8px);
+  background: var(--lk-accent-soft, #dbeafe);
+  border: 1px solid #93c5fd;
+  color: var(--lk-accent-ink, #1e40af);
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 伽利略定律速查卡 */
+.pf-law-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--lk-radius-md, 10px);
+  background: var(--lk-surface-alt, #f5f8fc);
+  border: 1px solid var(--lk-border, #cfdbe8);
+}
+
+.pf-guide-title {
+  font-size: 13px;
+  font-weight: 900;
+  color: var(--lk-ink, #0f1c2e);
+}
+
+.pf-guide-item {
+  background: var(--lk-surface, #ffffff);
+  border: 1px solid var(--lk-border, #cfdbe8);
+  border-radius: 8px;
+  padding: 8px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pf-guide-item-head {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: var(--lk-ink, #0f1c2e);
+}
+
+.pf-guide-item p {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--lk-ink-soft, #2c415c);
+}
+
+.pf-guide-formula {
+  font-family: var(--lk-mono);
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #7dd3fc;
+  background: var(--lk-oled-bg, #0f1c2e);
+  border: 1px solid var(--lk-oled-border, #263c59);
+  border-radius: 6px;
+  padding: 5px 8px;
+  text-align: center;
+}
+
+/* POE 猜想按钮防孤字换行（优先单行完整显示，宽度不足时整枚换行） */
+#predict-gate-mount .lk-predict-chip {
+  flex: 1 1 auto;
+  min-width: max-content;
+  max-width: 100%;
+  padding: 6px 11px;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .pf-mode-btn,
+  .pf-mini-toggle {
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 420px) {
+  #predict-gate-mount .lk-predict-chip {
+    min-width: 0;
+    white-space: normal;
   }
 }
 

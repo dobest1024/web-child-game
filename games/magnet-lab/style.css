@@ -1049,6 +1049,347 @@ canvas:focus-visible {
   }
 }
 
+/* ==========================================================================
+   Pro Dark Electromagnetism Workbench Overrides (data-lab-theme="dark")
+   ========================================================================== */
+html[data-lab-theme="dark"] .level-tag {
+  background: linear-gradient(135deg, #0284c7 0%, #2563eb 100%);
+  color: #ffffff;
+  border: 1px solid rgba(125, 211, 252, 0.45);
+}
+
+html[data-lab-theme="dark"] .level-tag.sandbox {
+  background: linear-gradient(135deg, #d97706 0%, #ea580c 100%);
+  border-color: rgba(253, 230, 138, 0.45);
+}
+
+html[data-lab-theme="dark"] .stage-tools {
+  padding: 7px 9px;
+}
+
+html[data-lab-theme="dark"] .status-pill.primary-pill {
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+html[data-lab-theme="dark"] .status-pill.repel-pill {
+  background: rgba(244, 63, 94, 0.2);
+  color: #fecdd3;
+  border-color: rgba(251, 113, 133, 0.55);
+}
+
+html[data-lab-theme="dark"] .status-pill.ok-pill {
+  background: rgba(16, 185, 129, 0.2);
+  color: #a7f3d0;
+  border-color: rgba(52, 211, 153, 0.52);
+}
+
+html[data-lab-theme="dark"] .status-pill.em-pill {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.52);
+}
+
+html[data-lab-theme="dark"] .status-pill.muted-pill {
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.34);
+}
+
+html[data-lab-theme="dark"] .status-pill.ghost-pill {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fef08a;
+  border-color: rgba(251, 191, 36, 0.65);
+}
+
+/* OLED Electromagnetism Telemetry Strip */
+.em-telemetry {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 6px;
+  border-radius: 10px;
+}
+
+.em-telemetry .tele-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  min-width: 0;
+}
+
+.em-telemetry .tele-k {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.em-telemetry .tele-v {
+  font-size: 13px;
+  font-weight: 900;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-lab-theme="dark"] .ctrl-subtip {
+  color: var(--lk-muted);
+}
+
+html[data-lab-theme="dark"] .ctrl-val.pole-n {
+  background: rgba(244, 63, 94, 0.22);
+  border-color: rgba(251, 113, 133, 0.55);
+  color: #fda4af;
+}
+
+html[data-lab-theme="dark"] .ctrl-val.pole-s {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(125, 211, 252, 0.5);
+  color: #7dd3fc;
+}
+
+html[data-lab-theme="dark"] .ctrl-val.em-val {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+}
+
+html[data-lab-theme="dark"] .sort-item.tested {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(14, 42, 74, 0.55);
+}
+
+html[data-lab-theme="dark"] .sort-item-name,
+html[data-lab-theme="dark"] .guess-label {
+  color: var(--lk-ink);
+}
+
+html[data-lab-theme="dark"] .sort-badge.mag {
+  background: rgba(244, 63, 94, 0.24);
+  border-color: rgba(251, 113, 133, 0.5);
+  color: #fecdd3;
+}
+
+html[data-lab-theme="dark"] .sort-badge.non {
+  background: rgba(148, 163, 184, 0.18);
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+}
+
+html[data-lab-theme="dark"] .tiny-btn.test-btn {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+}
+
+html[data-lab-theme="dark"] .tiny-btn.pick-mag.active {
+  background: #e11d48;
+  border-color: #fb7185;
+  color: #ffffff;
+}
+
+html[data-lab-theme="dark"] .tiny-btn.pick-non.active {
+  background: #475569;
+  border-color: #94a3b8;
+  color: #ffffff;
+}
+
+html[data-lab-theme="dark"] .seg-btn.tested-mark {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #a7f3d0;
+}
+
+html[data-lab-theme="dark"] .seg-btn.tested-mark.active {
+  background: linear-gradient(135deg, #0284c7 0%, #2563eb 100%);
+  border-color: #7dd3fc;
+  color: #ffffff;
+}
+
+html[data-lab-theme="dark"] .seg-btn.n-choice.active {
+  background: linear-gradient(135deg, #e11d48 0%, #be123c 100%);
+  border-color: #fda4af;
+  color: #ffffff;
+}
+
+html[data-lab-theme="dark"] .seg-btn.s-choice.active {
+  background: linear-gradient(135deg, #0284c7 0%, #1d4ed8 100%);
+  border-color: #7dd3fc;
+  color: #ffffff;
+}
+
+html[data-lab-theme="dark"] .action-btn {
+  background: rgba(56, 189, 248, 0.16);
+  border: 1.5px solid rgba(56, 189, 248, 0.48);
+  color: #e0f2fe;
+}
+
+html[data-lab-theme="dark"] .action-btn:hover {
+  background: rgba(56, 189, 248, 0.26);
+  border-color: #7dd3fc;
+}
+
+html[data-lab-theme="dark"] .action-btn.pro-accent-btn {
+  background: linear-gradient(135deg, #0284c7 0%, #6366f1 100%);
+  border-color: #7dd3fc;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(2, 132, 199, 0.34);
+}
+
+html[data-lab-theme="dark"] .action-btn.pro-accent-btn:hover {
+  filter: brightness(1.08);
+}
+
+html[data-lab-theme="dark"] .action-btn.flip-btn {
+  background: rgba(244, 63, 94, 0.18);
+  border-color: rgba(251, 113, 133, 0.52);
+  color: #fecdd3;
+}
+
+html[data-lab-theme="dark"] .action-btn.flip-btn:hover {
+  background: rgba(244, 63, 94, 0.28);
+}
+
+html[data-lab-theme="dark"] .action-btn.switch-btn {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+}
+
+html[data-lab-theme="dark"] .action-btn.switch-btn.closed {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(52, 211, 153, 0.62);
+  color: #a7f3d0;
+}
+
+html[data-lab-theme="dark"] .action-btn.core-btn.active {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(251, 191, 36, 0.6);
+  color: #fde68a;
+}
+
+html[data-lab-theme="dark"] .action-btn.secondary {
+  background: var(--lk-surface-elev);
+  border-color: var(--lk-border);
+  color: var(--lk-ink);
+}
+
+html[data-lab-theme="dark"] .action-btn.secondary:hover {
+  background: #22385c;
+  border-color: var(--lk-border-strong);
+}
+
+html[data-lab-theme="dark"] .lab-slider {
+  accent-color: #38bdf8;
+}
+
+html[data-lab-theme="dark"] .copper-slider {
+  accent-color: #fbbf24;
+}
+
+/* Tab 2 & Tab 3 Pro Cards */
+.compact-group {
+  gap: 7px;
+}
+
+.pro-launch-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.law-card .law-body {
+  font-size: 12.5px;
+  line-height: 1.56;
+  color: var(--lk-ink-soft);
+}
+
+.law-card .law-body strong {
+  color: #fde68a;
+}
+
+.unlocked-cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.unlocked-card-item {
+  background: var(--lk-oled-bg);
+  border: 1px solid var(--lk-border);
+  border-left: 3px solid #38bdf8;
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.unlocked-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 900;
+  color: #e0f2fe;
+}
+
+.unlocked-card-body {
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: var(--lk-ink-soft);
+}
+
+.unlocked-card-formula {
+  font-family: var(--lk-mono);
+  font-size: 11px;
+  color: #7dd3fc;
+}
+
+html.lab-in-iframe .em-telemetry {
+  padding: 4px;
+  gap: 4px;
+}
+
+html.lab-in-iframe .em-telemetry .tele-item {
+  padding: 3px 6px;
+}
+
+html.lab-in-iframe .em-telemetry .tele-v {
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .em-telemetry {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .stage-tools {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .toggle-group,
+  .status-pills {
+    width: 100%;
+  }
+
+  .pill-btn {
+    min-height: 36px;
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

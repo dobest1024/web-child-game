@@ -9,6 +9,17 @@ export const WIRE_R = 0.05;          // 导线低电阻 0.05Ω
 export const SWITCH_R = 0.05;        // 开关闭合接触电阻 0.05Ω
 export const BULB_R = 10.0;          // 小灯泡电阻 10Ω
 export const BUZZER_R = 12.0;        // 蜂鸣器等效电阻 12Ω
+export const RHEOSTAT_MIN_R = 0.0;   // 滑动变阻器最小阻值 0Ω
+export const RHEOSTAT_MAX_R = 20.0;  // 滑动变阻器最大阻值 20Ω
+export const RHEOSTAT_DEFAULT_R = 5.0; // 滑动变阻器默认阻值 5Ω
+export const RESISTOR_R = 10.0;      // 定值电阻默认阻值 10Ω
+
+export const BOARD_METRICS = {
+  originX: 80,
+  originY: 98,
+  stepX: 96,
+  stepY: 82,
+};
 
 export const CURRENT_THRESHOLD = 0.01;     // 导线发光与粒子流动的最小真实电流 (A)
 export const BULB_NOMINAL_CURRENT = 0.145; // 1 节电池 + 1 盏灯泡标准电流参考值 (A)
@@ -195,6 +206,19 @@ export function solveLinearSystem(matrix, rhs) {
 }
 
 /**
+ * 获取单个元件的当前有效接入端点（SPDT 双控开关按掷向 throwIndex 在 b / c 间切换）
+ */
+export function getComponentEndpoints(comp) {
+  if (!comp) return { a: null, b: null };
+  if (comp.type === 'spdt') {
+    const throwIndex = comp.throwIndex === 1 ? 1 : 0;
+    const target = throwIndex === 1 ? comp.c : comp.b;
+    return { a: comp.a || null, b: target || null };
+  }
+  return { a: comp.a || null, b: comp.b || null };
+}
+
+/**
  * 获取单个元件的电阻值（Ω）；断路返回 Infinity
  */
 export function getComponentResistance(comp) {
@@ -208,8 +232,24 @@ export function getComponentResistance(comp) {
       return comp.resistance ?? BULB_R;
     case 'buzzer':
       return comp.resistance ?? BUZZER_R;
+    case 'resistor': {
+      const r = Number(comp.resistance);
+      return Number.isFinite(r) && r > 0 ? r : RESISTOR_R;
+    }
+    case 'rheostat': {
+      const raw = Number(comp.resistance);
+      const clamped = Number.isFinite(raw)
+        ? Math.max(RHEOSTAT_MIN_R, Math.min(RHEOSTAT_MAX_R, raw))
+        : RHEOSTAT_DEFAULT_R;
+      return Math.max(WIRE_R, clamped);
+    }
     case 'switch':
       return comp.closed ? (comp.resistance ?? SWITCH_R) : Number.POSITIVE_INFINITY;
+    case 'spdt': {
+      const ep = getComponentEndpoints(comp);
+      if (!ep.a || !ep.b || ep.a === ep.b) return Number.POSITIVE_INFINITY;
+      return comp.resistance ?? SWITCH_R;
+    }
     case 'materialSlot': {
       const spec = comp.specimen ? SPECIMENS[comp.specimen] : null;
       if (!spec || !spec.isConductor) return Number.POSITIVE_INFINITY;
@@ -251,16 +291,17 @@ export function solveCircuit(input) {
   };
 
   for (const comp of components) {
-    if (!comp || !comp.a || !comp.b || comp.a === comp.b) continue;
+    const ep = getComponentEndpoints(comp);
+    if (!comp || !ep.a || !ep.b || ep.a === ep.b) continue;
     const resistance = getComponentResistance(comp);
     if (Number.isFinite(resistance) && resistance > 0) {
       const conductance = 1 / resistance;
-      const entry = { comp, resistance, conductance };
+      const entry = { comp, a: ep.a, b: ep.b, resistance, conductance };
       conductive.push(entry);
-      ensureAdj(comp.a);
-      ensureAdj(comp.b);
-      adj.get(comp.a).push({ to: comp.b, entry });
-      adj.get(comp.b).push({ to: comp.a, entry });
+      ensureAdj(ep.a);
+      ensureAdj(ep.b);
+      adj.get(ep.a).push({ to: ep.b, entry });
+      adj.get(ep.b).push({ to: ep.a, entry });
     }
   }
 
@@ -305,9 +346,9 @@ export function solveCircuit(input) {
     const Ivec = new Array(size).fill(0);
 
     for (const edge of edgeList) {
-      const { comp, conductance } = edge;
-      const iu = nodeIndex.has(comp.a) ? nodeIndex.get(comp.a) : -1;
-      const iv = nodeIndex.has(comp.b) ? nodeIndex.get(comp.b) : -1;
+      const { comp, a: nodeA, b: nodeB, conductance } = edge;
+      const iu = nodeIndex.has(nodeA) ? nodeIndex.get(nodeA) : -1;
+      const iv = nodeIndex.has(nodeB) ? nodeIndex.get(nodeB) : -1;
 
       if (iu >= 0) G[iu][iu] += conductance;
       if (iv >= 0) G[iv][iv] += conductance;
@@ -340,8 +381,9 @@ export function solveCircuit(input) {
 
   for (const comp of components) {
     if (!comp || !comp.id) continue;
-    const va = nodeVoltages[comp.a] ?? 0;
-    const vb = nodeVoltages[comp.b] ?? 0;
+    const ep = getComponentEndpoints(comp);
+    const va = nodeVoltages[ep.a] ?? 0;
+    const vb = nodeVoltages[ep.b] ?? 0;
     const resistance = getComponentResistance(comp);
 
     let current = 0;
@@ -377,8 +419,15 @@ export function solveCircuit(input) {
     rawBranches[comp.id] = {
       id: comp.id,
       type: comp.type,
-      a: comp.a,
-      b: comp.b,
+      a: ep.a,
+      b: ep.b,
+      c: comp.type === 'spdt' ? comp.c : undefined,
+      b0: comp.type === 'spdt' ? comp.b : undefined,
+      c1: comp.type === 'spdt' ? comp.c : undefined,
+      throwIndex: comp.type === 'spdt' ? (comp.throwIndex === 1 ? 1 : 0) : undefined,
+      setResistance: comp.type === 'rheostat'
+        ? Math.max(RHEOSTAT_MIN_R, Math.min(RHEOSTAT_MAX_R, Number(comp.resistance ?? RHEOSTAT_DEFAULT_R) || 0))
+        : undefined,
       label: comp.label || '',
       resistance,
       rawCurrent: Math.abs(current) < 1e-9 ? 0 : current,
@@ -413,6 +462,9 @@ export function solveCircuit(input) {
   const buzzers = [];
   const batteries = [];
   const switches = [];
+  const spdts = [];
+  const rheostats = [];
+  const resistors = [];
   const materialSlots = [];
 
   let totalCurrent = 0;
@@ -437,6 +489,11 @@ export function solveCircuit(input) {
       type: raw.type,
       a: raw.a,
       b: raw.b,
+      c: raw.c,
+      b0: raw.b0,
+      c1: raw.c1,
+      throwIndex: raw.throwIndex,
+      setResistance: raw.setResistance,
       label: raw.label,
       resistance: raw.resistance,
       current: Number(effectiveCurrent.toFixed(5)),
@@ -464,6 +521,9 @@ export function solveCircuit(input) {
       batteries.push(entry);
       if (effectiveAmps > totalCurrent) totalCurrent = effectiveAmps;
     } else if (comp.type === 'switch') switches.push(entry);
+    else if (comp.type === 'spdt') spdts.push(entry);
+    else if (comp.type === 'rheostat') rheostats.push(entry);
+    else if (comp.type === 'resistor') resistors.push(entry);
     else if (comp.type === 'materialSlot') materialSlots.push(entry);
   }
 
@@ -471,6 +531,10 @@ export function solveCircuit(input) {
   const activeBuzzers = buzzers.filter((b) => b.buzzing);
   const maxBrightness = poweredBulbs.length > 0 ? Math.max(...poweredBulbs.map((b) => b.brightness)) : 0;
   const minLitBrightness = poweredBulbs.length > 0 ? Math.min(...poweredBulbs.map((b) => b.brightness)) : 0;
+  const effectiveSourceVoltage = powerCut ? 0 : sourceVoltage;
+  const equivalentResistance = (!powerCut && totalCurrent > CURRENT_THRESHOLD && effectiveSourceVoltage > 0)
+    ? Number((effectiveSourceVoltage / totalCurrent).toFixed(2))
+    : (shortCircuit ? 0 : Number.POSITIVE_INFINITY);
 
   return {
     shortCircuit,
@@ -482,6 +546,9 @@ export function solveCircuit(input) {
     buzzers,
     batteries,
     switches,
+    spdts,
+    rheostats,
+    resistors,
     materialSlots,
     poweredBulbs,
     activeBuzzers,
@@ -491,7 +558,8 @@ export function solveCircuit(input) {
     minLitBrightness: Number(minLitBrightness.toFixed(3)),
     totalCurrent: Number(totalCurrent.toFixed(4)),
     faultCurrent: shortCircuit ? Number(faultCurrent.toFixed(3)) : 0,
-    sourceVoltage: powerCut ? 0 : sourceVoltage,
+    sourceVoltage: effectiveSourceVoltage,
+    equivalentResistance,
   };
 }
 
@@ -950,4 +1018,206 @@ export function sanitizeProgress(raw, totalLevels = 12) {
     }
   }
   return clean;
+}
+
+/**
+ * 计算整条电路的等效电阻（Ω）与中文显示标签
+ */
+export function computeEquivalentResistance(solved) {
+  if (!solved) return { rEq: Number.POSITIVE_INFINITY, label: '∞ Ω' };
+  if (solved.shortCircuit) return { rEq: 0, label: '≈ 0 Ω (短路)' };
+  if (solved.powerCut || solved.fuseTripped) return { rEq: Number.POSITIVE_INFINITY, label: '保险丝断电' };
+  if (solved.totalCurrent > CURRENT_THRESHOLD && solved.sourceVoltage > 0) {
+    const rEq = Number((solved.sourceVoltage / solved.totalCurrent).toFixed(2));
+    return { rEq, label: `${rEq.toFixed(1)} Ω` };
+  }
+  return { rEq: Number.POSITIVE_INFINITY, label: '∞ Ω (断路)' };
+}
+
+/**
+ * 欧姆定律理论参考斜率生成：I = U / R
+ * 返回 [{ x: U (V), y: I (A) }, ...] 供伏安曲线图绘制虚线参考斜率
+ */
+export function computeOhmCurvePoints(resistance, maxVoltage = 4.5, steps = 9) {
+  const r = Number(resistance);
+  const vMax = Number(maxVoltage);
+  const count = Math.max(2, Math.floor(Number(steps) || 9));
+  if (!Number.isFinite(r) || r <= 0 || !Number.isFinite(vMax) || vMax <= 0) return [];
+  const points = [];
+  for (let i = 0; i <= count; i++) {
+    const u = Number(((vMax * i) / count).toFixed(3));
+    const amps = Number((u / r).toFixed(4));
+    points.push({ x: u, y: amps });
+  }
+  return points;
+}
+
+function pointToSegmentDistance(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-9) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function nodeIdToBoardXY(nodeId, metrics = BOARD_METRICS) {
+  const pos = parseNodeId(nodeId);
+  if (!pos) return null;
+  return {
+    x: metrics.originX + pos.col * metrics.stepX,
+    y: metrics.originY + pos.row * metrics.stepY,
+    coordLabel: `${String.fromCharCode(65 + pos.col)}${pos.row + 1}`,
+  };
+}
+
+function formatComponentDisplayName(comp) {
+  if (!comp) return '元件';
+  if (comp.label) return comp.label;
+  switch (comp.type) {
+    case 'battery': return '电源电池';
+    case 'bulb': return '小灯泡';
+    case 'switch': return '单刀开关';
+    case 'spdt': return '双控开关';
+    case 'rheostat': return '滑动变阻器';
+    case 'resistor': return '定值电阻';
+    case 'buzzer': return '蜂鸣器';
+    case 'materialSlot': return '材料检测夹';
+    case 'wire': return '导线';
+    default: return '元件';
+  }
+}
+
+/**
+ * 数字万用表探针空间采样（纯函数，读取真实基尔霍夫求解结果）
+ * 输入：电路状态、solveCircuit 结果、逻辑画布坐标 (boardX, boardY)
+ */
+export function sampleCircuitAtPoint(circuit, solved, boardX, boardY, metrics = BOARD_METRICS) {
+  const res = solved || solveCircuit(circuit);
+  const comps = Array.isArray(circuit) ? circuit : (Array.isArray(circuit?.components) ? circuit.components : []);
+  const m = metrics || BOARD_METRICS;
+  const powerCut = Boolean(res.powerCut);
+
+  // 1. 优先检测是否悬停在 24 个接线柱节点上（半径 15px），直读相对负极地线的节点电位 V
+  let nearestNode = null;
+  let nearestNodeDist = 15;
+  for (let r = 0; r < GRID_ROWS; r++) {
+    for (let c = 0; c < GRID_COLS; c++) {
+      const id = makeNodeId(c, r);
+      const pos = nodeIdToBoardXY(id, m);
+      const d = Math.hypot(boardX - pos.x, boardY - pos.y);
+      if (d < nearestNodeDist) {
+        nearestNodeDist = d;
+        nearestNode = { id, ...pos };
+      }
+    }
+  }
+
+  if (nearestNode) {
+    const rawNodeV = res.nodeVoltages?.[nearestNode.id];
+    const hasPotential = typeof rawNodeV === 'number' && Number.isFinite(rawNodeV);
+    const nodeVoltage = powerCut || !hasPotential ? 0 : Number(rawNodeV.toFixed(2));
+    let connectedCount = 0;
+    let maxIncidentAmps = 0;
+    let hasShort = false;
+    for (const comp of comps) {
+      const br = res.branches?.[comp.id];
+      const touches = comp.a === nearestNode.id || comp.b === nearestNode.id || comp.c === nearestNode.id;
+      if (!touches) continue;
+      connectedCount += 1;
+      if (br) {
+        if (br.amps > maxIncidentAmps) maxIncidentAmps = br.amps;
+        if (br.shorted) hasShort = true;
+      }
+    }
+    return {
+      kind: 'node',
+      nodeId: nearestNode.id,
+      name: `接线柱 ${nearestNode.coordLabel}`,
+      voltage: nodeVoltage,
+      amps: Number(maxIncidentAmps.toFixed(3)),
+      resistance: null,
+      power: null,
+      connectedCount,
+      shorted: hasShort,
+      powerCut,
+    };
+  }
+
+  // 2. 检测功能元件（非导线优先，半径 28px）及导线（半径 18px）
+  let bestComp = null;
+  let bestDist = Infinity;
+  let bestPriority = 2; // 0 = 功能元件, 1 = 导线
+
+  for (const comp of comps) {
+    if (!comp || !comp.id) continue;
+    const priority = comp.type === 'wire' ? 1 : 0;
+    const maxR = priority === 0 ? 28 : 18;
+    let d = Infinity;
+    if (comp.type === 'spdt') {
+      const pa = nodeIdToBoardXY(comp.a, m);
+      const pb = nodeIdToBoardXY(comp.b, m);
+      const pc = nodeIdToBoardXY(comp.c, m);
+      if (pa && pb) d = Math.min(d, pointToSegmentDistance(boardX, boardY, pa.x, pa.y, pb.x, pb.y));
+      if (pa && pc) d = Math.min(d, pointToSegmentDistance(boardX, boardY, pa.x, pa.y, pc.x, pc.y));
+    } else {
+      const pa = nodeIdToBoardXY(comp.a, m);
+      const pb = nodeIdToBoardXY(comp.b, m);
+      if (pa && pb) d = pointToSegmentDistance(boardX, boardY, pa.x, pa.y, pb.x, pb.y);
+    }
+    if (d <= maxR && (priority < bestPriority || (priority === bestPriority && d < bestDist))) {
+      bestComp = comp;
+      bestDist = d;
+      bestPriority = priority;
+    }
+  }
+
+  if (bestComp) {
+    const br = res.branches?.[bestComp.id];
+    const ep = getComponentEndpoints(bestComp);
+    const va = powerCut ? 0 : Number((res.nodeVoltages?.[ep.a] ?? 0).toFixed(2));
+    const vb = powerCut ? 0 : Number((res.nodeVoltages?.[ep.b] ?? 0).toFixed(2));
+    const voltageDrop = powerCut ? 0 : Number(Math.abs(br?.voltage ?? 0).toFixed(2));
+    const amps = Number((br?.amps ?? 0).toFixed(3));
+    const faultAmps = Number((br?.faultAmps ?? 0).toFixed(2));
+    const resistance = br ? br.resistance : getComponentResistance(bestComp);
+    const power = Number((br?.power ?? 0).toFixed(3));
+    return {
+      kind: 'component',
+      id: bestComp.id,
+      type: bestComp.type,
+      name: formatComponentDisplayName(bestComp),
+      voltage: voltageDrop,
+      nodeVoltageA: va,
+      nodeVoltageB: vb,
+      amps,
+      faultAmps,
+      resistance,
+      setResistance: br?.setResistance,
+      power,
+      energized: Boolean(br?.energized),
+      shorted: Boolean(br?.shorted),
+      brightness: br?.brightness ?? 0,
+      closed: br?.closed,
+      throwIndex: br?.throwIndex,
+      specimen: br?.specimen ?? null,
+      powerCut,
+    };
+  }
+
+  // 3. 空白实验台区域：返回整条电路摘要
+  const eq = computeEquivalentResistance(res);
+  return {
+    kind: 'board',
+    name: '整机电路总览',
+    voltage: Number((res.sourceVoltage ?? 0).toFixed(2)),
+    amps: Number((res.totalCurrent ?? 0).toFixed(3)),
+    faultAmps: Number((res.faultCurrent ?? 0).toFixed(2)),
+    resistance: eq.rEq,
+    resistanceLabel: eq.label,
+    power: Number(((res.sourceVoltage ?? 0) * (res.totalCurrent ?? 0)).toFixed(3)),
+    poweredBulbCount: res.poweredBulbCount ?? 0,
+    shorted: Boolean(res.shortCircuit),
+    powerCut,
+  };
 }

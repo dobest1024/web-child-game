@@ -230,6 +230,25 @@ class ChemAudioSystem {
       this.playTone(f, i === 3 ? 0.42 : 0.16, 'triangle', 0.19, i * 0.09);
     });
   }
+
+  playEffervescence() {
+    // 抗酸药片温和起泡“沙沙”微气泡声
+    this.playFilteredNoise({
+      freq: 3800,
+      freqEnd: 2400,
+      q: 1.1,
+      dur: 0.28,
+      vol: 0.055,
+      type: 'highpass',
+    });
+    this.playTone(620, 0.05, 'sine', 0.06, 0.03, 1180);
+    this.playTone(820, 0.05, 'sine', 0.05, 0.11, 1460);
+  }
+
+  playIonNeutralize() {
+    // 微观离子 H+ + OH- -> H2O 轻盈晶莹中和提示音
+    this.playTone(880, 0.07, 'sine', 0.065, 0, 1318.5);
+  }
 }
 
 export const sound = new ChemAudioSystem();

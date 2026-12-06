@@ -14,6 +14,12 @@ import {
   evaluateMission,
   calculateStars,
   sanitizeProgress,
+  computeMagneticFieldMT,
+  computeDipoleDecayCurve,
+  computeFaradayInduction,
+  computeIronFilingAlignment,
+  computeDomainAlignment,
+  computeDomainAngles,
 } from '../engine.js';
 import { CHAPTERS, LEVELS, SANDBOX_MODE } from '../levels.js';
 import { VOICE_MAP, VOICE_SCRIPTS } from '../voice-map.js';
@@ -270,6 +276,118 @@ test('Magnet Lab Electromagnetism Physics & Mission Engine', async (t) => {
       assert.ok(!keys.has(item.key), `Duplicate voice script key ${item.key}`);
       keys.add(item.key);
       assert.ok(typeof item.text === 'string' && item.text.length >= 8);
+    }
+  });
+
+  await t.test('computeMagneticFieldMT & computeDipoleDecayCurve obey 1/r^3 decay and polarity zones', () => {
+    const mag = { x: 0, y: 0, angle: 0, halfLength: 50, strength: 1 };
+
+    // 无磁场源时返回 0 mT 和中性区
+    const empty = computeMagneticFieldMT(100, 0, []);
+    assert.equal(empty.bMT, 0);
+    assert.equal(empty.polarityZone, 'neutral');
+
+    // 近 N 极 (+90, 0) vs 近 S 极 (-90, 0) vs 中垂面中性区 (0, -80)
+    const nearN = computeMagneticFieldMT(90, 0, [mag]);
+    const nearS = computeMagneticFieldMT(-90, 0, [mag]);
+    const midEq = computeMagneticFieldMT(0, -80, [mag]);
+
+    assert.equal(nearN.polarityZone, 'N');
+    assert.equal(nearN.polarityLabel, '近 N 极');
+    assert.equal(nearS.polarityZone, 'S');
+    assert.equal(nearS.polarityLabel, '近 S 极');
+    assert.equal(midEq.polarityZone, 'neutral');
+    assert.equal(midEq.polarityLabel, '中性区');
+    assert.ok(nearN.bMT > 15 && Math.abs(nearN.bMT - nearS.bMT) < 0.05);
+
+    // 远场 B(r) ∝ 1/r^3：距离加倍 (200px -> 400px) 时磁场衰减约 8 倍
+    const far1 = computeMagneticFieldMT(200, 0, [mag]);
+    const far2 = computeMagneticFieldMT(400, 0, [mag]);
+    const ratio = far1.bMT / far2.bMT;
+    assert.ok(ratio > 7.5 && ratio < 9.5, `Expected ~8x dipole 1/r^3 decay, got ${ratio}`);
+
+    // 沿轴线衰减曲线严格单调递减
+    const curve = computeDipoleDecayCurve([mag], { minCm: 3.5, maxCm: 12, stepCm: 1 });
+    assert.ok(curve.length >= 8);
+    for (let i = 1; i < curve.length; i += 1) {
+      assert.ok(curve[i].x > curve[i - 1].x);
+      assert.ok(curve[i].y < curve[i - 1].y, `Expected curve B(${curve[i].x}cm) < B(${curve[i - 1].x}cm)`);
+    }
+  });
+
+  await t.test('computeFaradayInduction obeys Faraday law (velocity, turns, distance, polarity)', () => {
+    // 静止磁铁 -> 感应电动势/电流/偏转/灯泡亮度严格为 0
+    const still = computeFaradayInduction(0, 50, 0);
+    assert.equal(still.emfMv, 0);
+    assert.equal(still.currentMa, 0);
+    assert.equal(still.galvanometerDeg, 0);
+    assert.equal(still.bulbBrightness, 0);
+    assert.equal(still.direction, 'zero');
+
+    // 推入 (+vel) -> 正偏转；拔出 (-vel) -> 负偏转；对称幅值相同
+    const pushIn = computeFaradayInduction(160, 50, 0);
+    const pullOut = computeFaradayInduction(-160, 50, 0);
+    assert.ok(pushIn.emfMv > 0 && pushIn.currentMa > 0 && pushIn.galvanometerDeg > 0);
+    assert.ok(pullOut.emfMv < 0 && pullOut.currentMa < 0 && pullOut.galvanometerDeg < 0);
+    assert.equal(pushIn.emfMv, -pullOut.emfMv);
+    assert.equal(pushIn.bulbBrightness, pullOut.bulbBrightness);
+    assert.ok(pushIn.bulbBrightness > 0.3);
+
+    // 匝数比例关系 (20 / 50 / 100 匝)
+    const t20 = computeFaradayInduction(120, 20, 10);
+    const t50 = computeFaradayInduction(120, 50, 10);
+    const t100 = computeFaradayInduction(120, 100, 10);
+    assert.ok(t100.emfMv > t50.emfMv && t50.emfMv > t20.emfMv);
+    assert.ok(Math.abs(t100.emfMv / t50.emfMv - 2) < 0.02);
+
+    // 磁极翻转 (polarity = -1) 翻转电流方向但灯泡亮度不变
+    const flipped = computeFaradayInduction(160, 50, 0, { polarity: -1 });
+    assert.equal(flipped.emfMv, -pushIn.emfMv);
+    assert.equal(flipped.bulbBrightness, pushIn.bulbBrightness);
+
+    // 远离线圈耦合衰减
+    const far = computeFaradayInduction(160, 50, 220);
+    assert.ok(Math.abs(far.emfMv) < Math.abs(pushIn.emfMv) * 0.1);
+  });
+
+  await t.test('computeIronFilingAlignment & computeDomainAlignment model filings and Weiss domains', () => {
+    const mag = { x: 0, y: 0, angle: 0, halfLength: 50, strength: 1 };
+
+    // 正上方磁感线水平向左 (angle = PI)，铁屑轴角应接近 0 (水平切线)
+    const topFiling = computeIronFilingAlignment(0, -80, [mag]);
+    assert.equal(topFiling.aligned, true);
+    assert.ok(topFiling.axisAngle < 0.05 || Math.abs(topFiling.axisAngle - Math.PI) < 0.05);
+    assert.ok(topFiling.strength > 0 && topFiling.opacity > 0.34);
+
+    // 无磁场源时不对齐
+    const noFieldFiling = computeIronFilingAlignment(0, -80, []);
+    assert.equal(noFieldFiling.aligned, false);
+
+    // 永久磁铁无外场仍保持高磁畴整齐度
+    const perm = computeDomainAlignment(0, 'magnet');
+    assert.ok(perm.alignmentFactor >= 0.94 && perm.isMagnetized === true);
+
+    // 软铁钉：无外场杂乱 (0)，强外场迅速对齐 (>0.85)
+    const nailZero = computeDomainAlignment(0, 'ironNail');
+    const nailMid = computeDomainAlignment(12, 'ironNail');
+    const nailStrong = computeDomainAlignment(45, 'ironNail');
+    assert.equal(nailZero.alignmentFactor, 0);
+    assert.equal(nailZero.isMagnetized, false);
+    assert.ok(nailMid.alignmentFactor > 0.45 && nailMid.isMagnetized === true);
+    assert.ok(nailStrong.alignmentFactor > 0.9);
+
+    // 非磁性铜币无磁畴
+    const copper = computeDomainAlignment(80, 'copperCoin');
+    assert.equal(copper.alignmentFactor, 0);
+    assert.equal(copper.isMagnetized, false);
+
+    // 磁畴角收敛验证
+    const seeds = [-2.5, -1.1, 0.4, 1.9, 2.8];
+    const unaligned = computeDomainAngles(seeds, 0, 0);
+    assert.deepEqual(unaligned, seeds);
+    const aligned = computeDomainAngles(seeds, 0, 1);
+    for (const a of aligned) {
+      assert.ok(Math.abs(a) < 1e-9);
     }
   });
 });

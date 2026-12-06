@@ -1,9 +1,10 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-lab-theme="bench">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>浮沉与密度实验室 - 阿基米德浮力与造船探究</title>
+  <link rel="stylesheet" href="/portal/lab-kit/lab-kit.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -17,7 +18,7 @@
   </header>
 
   <main class="container">
-    <!-- 3 大篇章 + 自由实验台导航 -->
+    <!-- 3 大篇章 + 专业实验装置与沙盒导航 -->
     <nav id="chapter-strip" class="chapter-strip" aria-label="篇章与沙盒导航"></nav>
     <!-- 当前篇章 4 关直选 / 沙盒预设 -->
     <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
@@ -35,6 +36,7 @@
 
         <div class="canvas-frame">
           <canvas id="stage-canvas" width="640" height="380" role="img" aria-label="浮沉与密度实时物理实验水箱画布"></canvas>
+          <span id="canvas-drag-hint" class="canvas-hint-chip">✋ 可直接上下拖拽水中物体感受浮力</span>
         </div>
 
         <div class="stage-tools">
@@ -45,161 +47,297 @@
             <span id="displaced-badge" class="status-pill displaced-pill">排水 +0 mL</span>
           </div>
         </div>
+
+        <!-- 仿真时间控制、定格对照与水压密度探针工具栏 -->
+        <div id="timebar-mount"></div>
+
+        <!-- 非阻塞 POE 先猜一猜假设验证条 -->
+        <div id="predict-mount"></div>
       </div>
 
-      <!-- 右侧实验控制台 -->
+      <!-- 右侧三标签精密实验控制台 -->
       <aside class="control-card">
-        <div class="controls-header">
-          <h2 class="panel-title">🎛️ 实验操作台</h2>
-          <span class="shortcut-tip">←/→ 调节 · V 力箭头 · Enter 验证</span>
+        <div id="rail-tabs-mount"></div>
+
+        <!-- 标签页 1：实验操控 -->
+        <div id="rail-pane-control" class="lk-rail-pane">
+          <div class="controls-header">
+            <h2 class="panel-title">🎛️ 实验操作台</h2>
+            <span class="shortcut-tip">←/→ 调节 · V 力箭头 · Space 暂停</span>
+          </div>
+
+          <div class="controls-stack">
+            <!-- 沙盒专业装置切换：单液水箱 / 四层密度塔 / 阿基米德称重台 / 潜艇压载舱 -->
+            <div id="ctrl-sandbox-mode" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🧪 精密实验装置切换</span>
+                <span id="sandbox-mode-val" class="ctrl-val">单液水箱</span>
+              </div>
+              <div class="seg-group apparatus-grid" role="group" aria-label="实验装置模式">
+                <button id="mode-single-btn" class="seg-btn active" type="button" data-tank-mode="single">🫙 单液实验箱</button>
+                <button id="mode-tower-btn" class="seg-btn" type="button" data-tank-mode="tower">🌈 四层密度塔</button>
+                <button id="mode-archimedes-btn" class="seg-btn" type="button" data-tank-mode="archimedes">⚖️ 阿基米德称重</button>
+                <button id="mode-submarine-btn" class="seg-btn" type="button" data-tank-mode="submarine">🚤 潜艇压载舱</button>
+              </div>
+            </div>
+
+            <!-- 装置①：阿基米德弹簧测力计 + 溢水杯控制 -->
+            <div id="ctrl-archimedes" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">⚖️ 选择悬挂物块（弹簧测力计）</span>
+                <span id="arch-block-val" class="ctrl-val">铝块 2.70 g/cm³</span>
+              </div>
+              <div id="arch-block-btns" class="seg-group five-wrap" role="group" aria-label="选择阿基米德实验物块"></div>
+
+              <div id="arch-custom-row" class="arch-sub-block" hidden>
+                <div class="ctrl-label-row">
+                  <label for="arch-density-slider" class="ctrl-label">🎛️ 自定义物块密度 ρ物</label>
+                  <span id="arch-density-val" class="ctrl-val">2.00 g/cm³</span>
+                </div>
+                <div class="slider-row">
+                  <button id="arch-density-dec" class="step-btn" type="button" aria-label="减小自定义密度">-0.2</button>
+                  <input id="arch-density-slider" class="lab-slider" type="range" min="0.40" max="8.00" step="0.05" value="2.00">
+                  <button id="arch-density-inc" class="step-btn" type="button" aria-label="增大自定义密度">+0.2</button>
+                </div>
+              </div>
+
+              <div class="arch-sub-block">
+                <div class="ctrl-label-row">
+                  <label for="arch-immersion-slider" class="ctrl-label">📏 浸入溢水杯深度（也可直接拖画布物块）</label>
+                  <span id="arch-immersion-val" class="ctrl-val teal-val">0% · 空中</span>
+                </div>
+                <div class="slider-row">
+                  <button id="arch-imm-0" class="step-btn" type="button">0%</button>
+                  <input id="arch-immersion-slider" class="lab-slider teal-slider" type="range" min="0" max="100" step="1" value="0">
+                  <button id="arch-imm-50" class="step-btn" type="button">50%</button>
+                  <button id="arch-imm-100" class="step-btn" type="button">100%</button>
+                </div>
+              </div>
+
+              <div id="arch-proof-banner" class="arch-proof-banner">
+                向下浸入物块，实时验证 F浮 = G空 - F拉 = G排水
+              </div>
+            </div>
+
+            <!-- 装置②：潜水艇压载水舱沙盒控制 -->
+            <div id="ctrl-submarine" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🚤 压载水舱阀门控制</span>
+                <span id="sub-ballast-val" class="ctrl-val teal-val">注水 35% · ρ艇 0.94</span>
+              </div>
+              <div class="valve-action-row">
+                <button id="sub-flood-btn" class="valve-flood-btn" type="button">💧 注水下潜 (+5%)</button>
+                <button id="sub-blow-btn" class="valve-blow-btn" type="button">💨 压缩空气排水 (-5%)</button>
+              </div>
+              <div class="slider-row">
+                <span class="mini-tag">0%</span>
+                <input id="sub-ballast-slider" class="lab-slider teal-slider" type="range" min="0" max="100" step="1" value="35" aria-label="压载水舱注水比例">
+                <span class="mini-tag">100%</span>
+              </div>
+              <div class="sub-env-row">
+                <button id="sub-neutral-btn" class="mini-ghost-btn accent-outline" type="button">⚖️ 一键调至悬浮平衡</button>
+                <div class="seg-group two compact-seg" role="group" aria-label="潜艇水域环境">
+                  <button id="sub-env-water" class="seg-btn active" type="button" data-sub-env="water">💧 淡水 1.00</button>
+                  <button id="sub-env-salt" class="seg-btn" type="button" data-sub-env="saltwater">🌊 海水 1.20</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 液体选择（第 4 关 & 沙盒单液 / 阿基米德模式） -->
+            <div id="ctrl-liquid" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">💧 切换水箱液体</span>
+                <span id="liquid-value" class="ctrl-val">淡水 1.00 g/cm³</span>
+              </div>
+              <div id="liquid-buttons" class="seg-group four" role="group" aria-label="选择水箱液体"></div>
+            </div>
+
+            <!-- 密度塔倒液（第 7 关 & 沙盒密度塔模式） -->
+            <div id="ctrl-tower-pour" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🌈 倒入分层液体</span>
+                <span id="tower-count-val" class="ctrl-val">已倒 0 / 3 层</span>
+              </div>
+              <div id="tower-pour-buttons" class="seg-group" role="group" aria-label="倒入密度塔液体"></div>
+              <button id="tower-clear-btn" class="mini-ghost-btn" type="button">🧹 清空量筒重新倒</button>
+            </div>
+
+            <!-- 盐罐加盐调节（第 5、6 关 & 沙盒盐水） -->
+            <div id="ctrl-salt" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🧂 盐水浓度调节</span>
+                <span id="salt-value" class="ctrl-val salt-val">已加 0 勺 · 1.00 g/cm³</span>
+              </div>
+              <div class="salt-action-row">
+                <button id="salt-add-btn" class="salt-primary-btn" type="button">🧂 加一勺盐</button>
+                <button id="salt-dilute-btn" class="salt-secondary-btn" type="button">💧 加清水稀释</button>
+              </div>
+              <div class="salt-meter" aria-hidden="true">
+                <div class="salt-meter-track">
+                  <div id="salt-meter-fill" class="salt-meter-fill" style="width: 0%"></div>
+                </div>
+                <div class="salt-meter-labels">
+                  <span>清水 1.00</span>
+                  <span>浓盐水 1.25 g/cm³</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 实验物体托盘 -->
+            <div id="ctrl-objects" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🧺 实验物体托盘（点击投入水箱）</span>
+                <button id="remove-obj-btn" class="mini-inline-btn" type="button" hidden>取出物体</button>
+              </div>
+              <div id="object-grid" class="object-grid" role="group" aria-label="实验物体托盘"></div>
+            </div>
+
+            <!-- 橡皮泥造船塑形（第 9-12 关 & 沙盒橡皮泥船） -->
+            <div id="ctrl-clay" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <label for="clay-slider" class="ctrl-label">🏺 橡皮泥塑形（圆球 ↔ 小碗 ↔ 大船）</label>
+                <span id="clay-stage-val" class="ctrl-val clay-val">实心圆球</span>
+              </div>
+              <div class="slider-row">
+                <button id="clay-dec" class="step-btn" type="button" aria-label="捏回更实心">-10</button>
+                <input id="clay-slider" class="lab-slider clay-slider" type="range" min="0" max="100" step="1" value="0">
+                <button id="clay-inc" class="step-btn" type="button" aria-label="捏成更大空心船">+10</button>
+              </div>
+              <div class="clay-scale-labels">
+                <span>🟠 圆球</span>
+                <span>🥣 小碗</span>
+                <span>⛵ 深舱大船</span>
+              </div>
+              <div id="clay-metrics" class="mini-telemetry-line">质量恒定 80 g · 船舱排水容积 50 cm³</div>
+            </div>
+
+            <!-- 玻璃弹珠载重器（第 10-12 关 & 沙盒橡皮泥船） -->
+            <div id="ctrl-marbles" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🔮 玻璃弹珠货舱（每颗 12 g）</span>
+                <span id="marble-value" class="ctrl-val marble-val">0 颗 · +0 g</span>
+              </div>
+              <div class="marble-action-row">
+                <button id="marble-add-btn" class="marble-primary-btn" type="button">+ 放弹珠</button>
+                <button id="marble-sub-btn" class="marble-secondary-btn" type="button">- 取弹珠</button>
+              </div>
+              <div id="marble-tray-dots" class="marble-dots" aria-hidden="true"></div>
+            </div>
+
+            <!-- 科学结论 / 预测选择题 -->
+            <div id="ctrl-choice" class="control-group choice-group" hidden>
+              <div class="ctrl-label-row">
+                <span id="choice-title" class="ctrl-label">🔎 选出正确的科学结论</span>
+              </div>
+              <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学结论选项"></div>
+            </div>
+
+            <!-- 高对比度 OLED 实时数字物理仪表盘 -->
+            <div id="sandbox-telemetry" class="sandbox-telemetry">
+              <div class="tele-grid">
+                <div class="tele-item">
+                  <span id="tele-k1" class="tele-k">⬇️ 重力 G重</span>
+                  <strong id="tele-weight" class="tele-v orange">0.00 N</strong>
+                </div>
+                <div class="tele-item">
+                  <span id="tele-k2" class="tele-k">⬆️ 当前浮力 F浮</span>
+                  <strong id="tele-buoy" class="tele-v blue">0.00 N</strong>
+                </div>
+                <div class="tele-item">
+                  <span id="tele-k3" class="tele-k">🌊 最大浮力 F浮max</span>
+                  <strong id="tele-max-buoy" class="tele-v teal">0.00 N</strong>
+                </div>
+                <div class="tele-item">
+                  <span id="tele-k4" class="tele-k">📏 水箱液面</span>
+                  <strong id="tele-level" class="tele-v cyan">300 mL</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
+
+          <div class="helper-row">
+            <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
+            <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
+          </div>
+
+          <div id="feedback-box" class="feedback-box" aria-live="polite">
+            动手投放物体或调节液体，观察水位刻度、密度尺与受力箭头的实时变化吧！
+          </div>
+
+          <!-- 过关后展示的科学原理卡 -->
+          <section id="science-card" class="science-card" hidden aria-live="polite">
+            <div class="science-card-head">
+              <span class="science-badge">📘 科学原理卡</span>
+              <strong id="science-title" class="science-title"></strong>
+            </div>
+            <p id="science-body" class="science-body"></p>
+            <div id="science-formula" class="science-formula"></div>
+            <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+          </section>
         </div>
 
-        <div class="controls-stack">
-          <!-- 沙盒模式切换：单液水箱 vs 四层密度塔 -->
-          <div id="ctrl-sandbox-mode" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🧪 实验容器切换</span>
-              <span id="sandbox-mode-val" class="ctrl-val">单液水箱</span>
-            </div>
-            <div class="seg-group two" role="group" aria-label="实验容器模式">
-              <button id="mode-single-btn" class="seg-btn active" type="button" data-tank-mode="single">🫙 单液实验箱</button>
-              <button id="mode-tower-btn" class="seg-btn" type="button" data-tank-mode="tower">🌈 四层密度塔</button>
-            </div>
-          </div>
+        <!-- 标签页 2：密度曲线与实验记录 -->
+        <div id="rail-pane-data" class="lk-rail-pane lk-pane-hidden">
+          <div id="buoyancy-chart-mount"></div>
+          <div id="submerged-chart-mount"></div>
+          <div id="data-notebook-mount"></div>
+        </div>
 
-          <!-- 液体选择（第 4 关 & 沙盒单液模式） -->
-          <div id="ctrl-liquid" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">💧 切换水箱液体</span>
-              <span id="liquid-value" class="ctrl-val">淡水 1.00 g/cm³</span>
-            </div>
-            <div id="liquid-buttons" class="seg-group four" role="group" aria-label="选择水箱液体"></div>
-          </div>
-
-          <!-- 密度塔倒液（第 7 关 & 沙盒密度塔模式） -->
-          <div id="ctrl-tower-pour" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🌈 倒入分层液体</span>
-              <span id="tower-count-val" class="ctrl-val">已倒 0 / 3 层</span>
-            </div>
-            <div id="tower-pour-buttons" class="seg-group" role="group" aria-label="倒入密度塔液体"></div>
-            <button id="tower-clear-btn" class="mini-ghost-btn" type="button">🧹 清空量筒重新倒</button>
-          </div>
-
-          <!-- 盐罐加盐调节（第 5、6 关 & 沙盒盐水） -->
-          <div id="ctrl-salt" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🧂 盐水浓度调节</span>
-              <span id="salt-value" class="ctrl-val salt-val">已加 0 勺 · 1.00 g/cm³</span>
-            </div>
-            <div class="salt-action-row">
-              <button id="salt-add-btn" class="salt-primary-btn" type="button">🧂 加一勺盐</button>
-              <button id="salt-dilute-btn" class="salt-secondary-btn" type="button">💧 加清水稀释</button>
-            </div>
-            <div class="salt-meter" aria-hidden="true">
-              <div class="salt-meter-track">
-                <div id="salt-meter-fill" class="salt-meter-fill" style="width: 0%"></div>
+        <!-- 标签页 3：阿基米德原理手册 -->
+        <div id="rail-pane-guide" class="lk-rail-pane lk-pane-hidden">
+          <div class="guide-oled-card">
+            <div class="guide-card-title">📐 流体静力学与阿基米德核心公式</div>
+            <div class="guide-formula-list">
+              <div class="guide-formula-row">
+                <span class="gf-name">密度定义</span>
+                <code class="gf-eq">ρ = m / V (g/cm³)</code>
               </div>
-              <div class="salt-meter-labels">
-                <span>清水 1.00</span>
-                <span>浓盐水 1.25 g/cm³</span>
+              <div class="guide-formula-row">
+                <span class="gf-name">阿基米德原理</span>
+                <code class="gf-eq">F浮 = G排 = ρ液 · g · V排</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">称重法测浮力</span>
+                <code class="gf-eq">F浮 = G空 - F拉</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">液体静水压强</span>
+                <code class="gf-eq">P = ρ液 · g · h (Pa)</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">浮沉判定</span>
+                <code class="gf-eq">ρ物 &lt; ρ液 漂浮 · = 悬浮 · &gt; 沉底</code>
               </div>
             </div>
           </div>
 
-          <!-- 实验物体托盘 -->
-          <div id="ctrl-objects" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🧺 实验物体托盘（点击投入水箱）</span>
-              <button id="remove-obj-btn" class="mini-inline-btn" type="button" hidden>取出物体</button>
+          <div class="guide-ref-card">
+            <div class="guide-ref-title">🧪 实验室常见物质密度速查表 (g/cm³)</div>
+            <div class="guide-ref-grid">
+              <div class="ref-chip"><span>🧽 泡沫</span><strong>0.18</strong></div>
+              <div class="ref-chip"><span>🪵 木块</span><strong>0.65</strong></div>
+              <div class="ref-chip liq"><span>🌻 食用油</span><strong>0.82</strong></div>
+              <div class="ref-chip"><span>🧊 冰块</span><strong>0.92</strong></div>
+              <div class="ref-chip liq"><span>💧 淡水</span><strong>1.00</strong></div>
+              <div class="ref-chip"><span>🥚 生鸡蛋</span><strong>1.08</strong></div>
+              <div class="ref-chip liq"><span>🧂 浓盐水</span><strong>1.25</strong></div>
+              <div class="ref-chip liq"><span>🍯 蜂蜜</span><strong>1.42</strong></div>
+              <div class="ref-chip"><span>🟠 橡皮泥</span><strong>1.60</strong></div>
+              <div class="ref-chip"><span>🪨 石块</span><strong>2.50</strong></div>
+              <div class="ref-chip"><span>🪙 铝块</span><strong>2.70</strong></div>
+              <div class="ref-chip"><span>🧲 铁块</span><strong>7.80</strong></div>
             </div>
-            <div id="object-grid" class="object-grid" role="group" aria-label="实验物体托盘"></div>
           </div>
 
-          <!-- 橡皮泥造船塑形（第 9-12 关 & 沙盒橡皮泥船） -->
-          <div id="ctrl-clay" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <label for="clay-slider" class="ctrl-label">🏺 橡皮泥塑形（圆球 ↔ 小碗 ↔ 大船）</label>
-              <span id="clay-stage-val" class="ctrl-val clay-val">实心圆球</span>
-            </div>
-            <div class="slider-row">
-              <button id="clay-dec" class="step-btn" type="button" aria-label="捏回更实心">-10</button>
-              <input id="clay-slider" class="lab-slider clay-slider" type="range" min="0" max="100" step="1" value="0">
-              <button id="clay-inc" class="step-btn" type="button" aria-label="捏成更大空心船">+10</button>
-            </div>
-            <div class="clay-scale-labels">
-              <span>🟠 圆球</span>
-              <span>🥣 小碗</span>
-              <span>⛵ 深舱大船</span>
-            </div>
-            <div id="clay-metrics" class="mini-telemetry-line">质量恒定 80 g · 船舱排水容积 50 cm³</div>
-          </div>
-
-          <!-- 玻璃弹珠载重器（第 10-12 关 & 沙盒橡皮泥船） -->
-          <div id="ctrl-marbles" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🔮 玻璃弹珠货舱（每颗 12 g）</span>
-              <span id="marble-value" class="ctrl-val marble-val">0 颗 · +0 g</span>
-            </div>
-            <div class="marble-action-row">
-              <button id="marble-add-btn" class="marble-primary-btn" type="button">+ 放弹珠</button>
-              <button id="marble-sub-btn" class="marble-secondary-btn" type="button">- 取弹珠</button>
-            </div>
-            <div id="marble-tray-dots" class="marble-dots" aria-hidden="true"></div>
-          </div>
-
-          <!-- 科学结论 / 预测选择题 -->
-          <div id="ctrl-choice" class="control-group choice-group" hidden>
-            <div class="ctrl-label-row">
-              <span id="choice-title" class="ctrl-label">🔎 选出正确的科学结论</span>
-            </div>
-            <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学结论选项"></div>
-          </div>
-
-          <!-- 自由实验台实时物理仪表盘 -->
-          <div id="sandbox-telemetry" class="sandbox-telemetry" hidden>
-            <div class="tele-grid">
-              <div class="tele-item">
-                <span class="tele-k">⬇️ 重力 G重</span>
-                <strong id="tele-weight" class="tele-v orange">0.00 N</strong>
-              </div>
-              <div class="tele-item">
-                <span class="tele-k">⬆️ 当前浮力 F浮</span>
-                <strong id="tele-buoy" class="tele-v blue">0.00 N</strong>
-              </div>
-              <div class="tele-item">
-                <span class="tele-k">🌊 最大浮力 F浮max</span>
-                <strong id="tele-max-buoy" class="tele-v teal">0.00 N</strong>
-              </div>
-              <div class="tele-item">
-                <span class="tele-k">📏 水箱液面</span>
-                <strong id="tele-level" class="tele-v">300 mL</strong>
-              </div>
+          <div class="guide-ref-card">
+            <div class="guide-ref-title">📘 已解锁关卡科学原理卡</div>
+            <div id="guide-science-list" class="guide-science-list">
+              <div class="guide-empty">完成任意关卡后，对应的阿基米德科学原理卡将自动收录在这里，方便随时复盘对照！</div>
             </div>
           </div>
         </div>
-
-        <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
-
-        <div class="helper-row">
-          <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
-          <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
-        </div>
-
-        <div id="feedback-box" class="feedback-box" aria-live="polite">
-          动手投放物体或调节液体，观察水位刻度、密度尺与受力箭头的实时变化吧！
-        </div>
-
-        <!-- 过关后展示的科学原理卡 -->
-        <section id="science-card" class="science-card" hidden aria-live="polite">
-          <div class="science-card-head">
-            <span class="science-badge">📘 科学原理卡</span>
-            <strong id="science-title" class="science-title"></strong>
-          </div>
-          <p id="science-body" class="science-body"></p>
-          <div id="science-formula" class="science-formula"></div>
-          <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
-        </section>
       </aside>
     </section>
   </main>

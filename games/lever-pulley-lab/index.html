@@ -1,10 +1,11 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-lab-theme="bench">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>杠杆与滑轮实验室 - 简单机械力学探究</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23fef3c7'/%3E%3Cpolygon points='32,34 18,54 46,54' fill='%23d97706'/%3E%3Crect x='8' y='26' width='48' height='8' rx='4' fill='%2392400e'/%3E%3Ccircle cx='16' cy='42' r='7' fill='%23ea580c'/%3E%3Ccircle cx='48' cy='42' r='7' fill='%230284c7'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/portal/lab-kit/lab-kit.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -18,13 +19,13 @@
   </header>
 
   <main class="container">
-    <!-- 3 大篇章导航 + 自由实验台 -->
+    <!-- 3 大篇章导航 + 三类杠杆工坊 + 自由实验台 -->
     <nav id="chapter-strip" class="chapter-strip" aria-label="篇章与模式导航"></nav>
-    <!-- 当前篇章 4 关直选 或 沙盒装置切换 -->
-    <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
+    <!-- 当前篇章 4 关直选 / 三类工具直选 / 沙盒装置切换 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡与装置直选"></nav>
 
     <section class="workspace">
-      <!-- 左侧实时物理实验舞台 -->
+      <!-- 左侧实时精密物理实验舞台 -->
       <div class="stage-card">
         <div class="question-bar">
           <div id="question-text" class="question-text">正在加载力学实验台...</div>
@@ -40,8 +41,9 @@
             width="660"
             height="400"
             role="img"
-            aria-label="杠杆平衡与滑轮树屋实时物理实验画布"
+            aria-label="杠杆平衡、三类杠杆实物工具与滑轮树屋实时物理实验画布"
           ></canvas>
+          <span id="canvas-hint-chip" class="canvas-hint-chip">👆 点击木杆刻度挂钩码 · 开启下方探针可测任意点力臂与力矩</span>
         </div>
 
         <div class="stage-tools">
@@ -54,132 +56,362 @@
             <span id="pill-tertiary" class="status-pill accent-pill" hidden></span>
           </div>
         </div>
+
+        <!-- 仿真时间控制、定格对照与力臂/测力探针工具栏 -->
+        <div id="timebar-mount" class="timebar-mount"></div>
+
+        <!-- 非阻塞 POE 先猜一猜概念预测条 -->
+        <div id="predict-mount" class="predict-mount"></div>
       </div>
 
-      <!-- 右侧实验控制台 -->
+      <!-- 右侧三标签精密实验控制台 -->
       <aside class="control-card">
-        <div class="controls-header">
-          <h2 id="panel-title" class="panel-title">🎛️ 杠杆实验台</h2>
-          <span id="shortcut-tip" class="shortcut-tip">←/→ 选刻度 · 空格挂码 · Enter 验证</span>
-        </div>
+        <div id="rail-tabs-mount"></div>
 
-        <div class="controls-stack">
-          <!-- ========== 杠杆控制区 ========== -->
-          <div id="lever-controls" class="mode-controls">
-            <!-- 移动支点 -->
-            <div id="ctrl-fulcrum" class="control-group" hidden>
-              <div class="ctrl-label-row">
-                <label for="fulcrum-slider" class="ctrl-label">🔺 移动三角形支点</label>
-                <span id="fulcrum-value" class="ctrl-val amber-val">刻度 5</span>
+        <!-- ==================== 标签页 1：🎛️ 机械操控 ==================== -->
+        <div id="rail-pane-control" class="lk-rail-pane">
+          <div class="controls-header">
+            <h2 id="panel-title" class="panel-title">🎛️ 杠杆实验台</h2>
+            <span id="shortcut-tip" class="shortcut-tip">←/→ 选刻度 · 空格挂码 · P 暂停 · Enter 验证</span>
+          </div>
+
+          <!-- 高对比度 OLED 实时力学与功遥测仪表 -->
+          <div id="oled-telemetry" class="sandbox-telemetry" aria-label="实时力学遥测读数">
+            <div class="tele-grid">
+              <div class="tele-item">
+                <span class="tele-k">⚖️ 省力倍数 MA</span>
+                <strong id="tele-ma" class="tele-v cyan">1.00×</strong>
               </div>
-              <div class="slider-row">
-                <button id="fulcrum-dec" class="step-btn" type="button" aria-label="支点左移一格">◀ 左移</button>
-                <input id="fulcrum-slider" class="lab-slider amber-slider" type="range" min="1" max="9" step="1" value="5">
-                <button id="fulcrum-inc" class="step-btn" type="button" aria-label="支点右移一格">右移 ▶</button>
+              <div class="tele-item">
+                <span class="tele-k">⚡ 输入总功 W总</span>
+                <strong id="tele-w-total" class="tele-v blue">0.0 J</strong>
               </div>
-              <p class="ctrl-hint">提示：也可以直接拖动木杆下方的金色三角形支点！</p>
+              <div class="tele-item">
+                <span class="tele-k">🎯 有用功 W有用</span>
+                <strong id="tele-w-useful" class="tele-v green">0.0 J</strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">📈 机械效率 η</span>
+                <strong id="tele-eff" class="tele-v amber">100.0%</strong>
+              </div>
             </div>
+          </div>
 
-            <!-- 砝码盘与刻度快捷操作 -->
-            <div id="ctrl-tray" class="control-group">
-              <div class="ctrl-label-row">
-                <span class="ctrl-label">🏋️ 砝码盘（点选后点木杆挂上）</span>
-                <span id="weight-count-badge" class="ctrl-val">已挂 0 个</span>
+          <div class="controls-stack">
+            <!-- ========== 杠杆控制区 ========== -->
+            <div id="lever-controls" class="mode-controls">
+              <!-- 移动支点 -->
+              <div id="ctrl-fulcrum" class="control-group" hidden>
+                <div class="ctrl-label-row">
+                  <label for="fulcrum-slider" class="ctrl-label">🔺 移动三角形支点</label>
+                  <span id="fulcrum-value" class="ctrl-val amber-val">刻度 5</span>
+                </div>
+                <div class="slider-row">
+                  <button id="fulcrum-dec" class="step-btn" type="button" aria-label="支点左移一格">◀ 左移</button>
+                  <input id="fulcrum-slider" class="lab-slider amber-slider" type="range" min="1" max="9" step="1" value="5">
+                  <button id="fulcrum-inc" class="step-btn" type="button" aria-label="支点右移一格">右移 ▶</button>
+                </div>
+                <p class="ctrl-hint">提示：也可以直接拖动木杆下方的金色三角形支点！</p>
               </div>
-              <div id="tray-buttons" class="tray-grid" role="group" aria-label="选择钩码重量"></div>
 
-              <div class="peg-bar">
-                <span id="selected-peg-label" class="peg-readout">当前聚焦刻度：8（右 3 格）</span>
-                <div class="peg-actions">
-                  <button id="hang-selected-btn" class="mini-btn primary" type="button">＋ 挂到此刻度</button>
-                  <button id="undo-weight-btn" class="mini-btn" type="button">↩ 取下</button>
-                  <button id="clear-weights-btn" class="mini-btn" type="button">🗑 清空</button>
+              <!-- 砝码盘与刻度快捷操作 -->
+              <div id="ctrl-tray" class="control-group">
+                <div class="ctrl-label-row">
+                  <span class="ctrl-label">🏋️ 砝码盘（点选后点木杆挂上）</span>
+                  <span id="weight-count-badge" class="ctrl-val">已挂 0 个</span>
+                </div>
+                <div id="tray-buttons" class="tray-grid" role="group" aria-label="选择钩码重量"></div>
+
+                <div class="peg-bar">
+                  <span id="selected-peg-label" class="peg-readout">当前聚焦刻度：8（右 3 格）</span>
+                  <div class="peg-actions">
+                    <button id="hang-selected-btn" class="mini-btn primary" type="button">＋ 挂到此刻度</button>
+                    <button id="undo-weight-btn" class="mini-btn" type="button">↩ 取下</button>
+                    <button id="clear-weights-btn" class="mini-btn" type="button">🗑 清空</button>
+                  </div>
                 </div>
               </div>
             </div>
+
+            <!-- ========== 滑轮控制区 ========== -->
+            <div id="pulley-controls" class="mode-controls" hidden>
+              <div class="control-group">
+                <div class="ctrl-label-row">
+                  <span class="ctrl-label">🎡 切换滑轮装置</span>
+                  <span id="pulley-segments-badge" class="ctrl-val green-val">1 股绳承重</span>
+                </div>
+                <div id="pulley-list" class="pulley-grid" role="radiogroup" aria-label="选择滑轮类型"></div>
+              </div>
+
+              <!-- 特色功能②：真实物理模式（含动滑轮自重与绳轴摩擦损耗） -->
+              <div id="ctrl-real-physics" class="control-group real-physics-group">
+                <div class="ctrl-label-row">
+                  <span class="ctrl-label">⚙️ 真实物理模式（滑轮自重与摩擦）</span>
+                  <span id="real-physics-badge" class="ctrl-val teal-val">理想 η = 100%</span>
+                </div>
+                <div class="physics-mode-switch" role="group" aria-label="选择理想或真实物理模式">
+                  <button id="physics-ideal-btn" class="seg-btn active" type="button" aria-pressed="true">
+                    ✨ 理想无摩擦 (η=100%)
+                  </button>
+                  <button id="physics-real-btn" class="seg-btn" type="button" aria-pressed="false">
+                    ⚙️ 真实物理 (含自重+摩擦)
+                  </button>
+                </div>
+
+                <div id="real-physics-params" class="real-params-box" hidden>
+                  <div class="mini-slider-block">
+                    <div class="ctrl-label-row">
+                      <label for="pulley-weight-slider" class="ctrl-label-sm">动滑轮自重 G动（每轮）</label>
+                      <span id="pulley-weight-val" class="ctrl-val warm-val">2.0 N</span>
+                    </div>
+                    <input id="pulley-weight-slider" class="lab-slider amber-slider" type="range" min="0.5" max="6" step="0.5" value="2">
+                  </div>
+                  <div class="mini-slider-block">
+                    <div class="ctrl-label-row">
+                      <label for="friction-coeff-slider" class="ctrl-label-sm">绳轴摩擦系数 μ</label>
+                      <span id="friction-coeff-val" class="ctrl-val warm-val">0.08</span>
+                    </div>
+                    <input id="friction-coeff-slider" class="lab-slider amber-slider" type="range" min="0" max="0.25" step="0.01" value="0.08">
+                  </div>
+                  <div id="real-physics-note" class="real-physics-note">
+                    真实拉力 F = (G物 + G动) / n + f · 增大物重可提高机械效率 η！
+                  </div>
+                </div>
+              </div>
+
+              <!-- 沙盒专属：自由调节动物重物 -->
+              <div id="ctrl-sandbox-load" class="control-group" hidden>
+                <div class="ctrl-label-row">
+                  <label for="load-slider" class="ctrl-label">🐼 自由调节吊篮重物 G物</label>
+                  <span id="load-value" class="ctrl-val amber-val">12 N</span>
+                </div>
+                <div class="slider-row">
+                  <button id="load-dec" class="step-btn" type="button" aria-label="减轻重物 2 牛">-2N</button>
+                  <input id="load-slider" class="lab-slider amber-slider" type="range" min="4" max="36" step="2" value="12">
+                  <button id="load-inc" class="step-btn" type="button" aria-label="加重重物 2 牛">+2N</button>
+                </div>
+                <div id="animal-presets" class="preset-row">
+                  <button class="preset-btn" type="button" data-animal="squirrel" data-load="6">🐿️ 6N</button>
+                  <button class="preset-btn" type="button" data-animal="panda" data-load="12">🐼 12N</button>
+                  <button class="preset-btn" type="button" data-animal="bigPanda" data-load="18">🎋 18N</button>
+                  <button class="preset-btn" type="button" data-animal="elephant" data-load="24">🐘 24N</button>
+                </div>
+              </div>
+
+              <!-- 弹簧测力计起吊控制 -->
+              <div id="ctrl-hoist" class="control-group">
+                <div class="ctrl-label-row">
+                  <label for="hoist-slider" class="ctrl-label">📏 拉动弹簧测力计起吊</label>
+                  <span id="hoist-value" class="ctrl-val green-val">0.0 / 2.0 m</span>
+                </div>
+                <div class="slider-row">
+                  <button id="hoist-down" class="step-btn" type="button" aria-label="放低吊篮">⬇ 放低</button>
+                  <input id="hoist-slider" class="lab-slider green-slider" type="range" min="0" max="2" step="0.1" value="0">
+                  <button id="hoist-up" class="step-btn" type="button" aria-label="拉升吊篮">拉升 ⬆</button>
+                </div>
+                <div class="hoist-quick-row">
+                  <button id="hoist-full-btn" class="hoist-btn" type="button">🚀 匀速吊上树屋</button>
+                  <button id="hoist-reset-btn" class="mini-btn" type="button">⬇ 放回地面</button>
+                </div>
+                <div id="scale-status" class="scale-status">
+                  弹簧测力计读数：<strong>6.0 N</strong> · 安全量程上限：<strong>10 N</strong>
+                </div>
+              </div>
+            </div>
+
+            <!-- ========== 特色功能①：三类杠杆工坊交互控制区 ========== -->
+            <div id="tool-controls" class="mode-controls" hidden>
+              <div class="control-group">
+                <div class="ctrl-label-row">
+                  <span class="ctrl-label">🔧 切换生活杠杆实物工具</span>
+                  <span id="tool-class-badge" class="ctrl-val amber-val">第一类杠杆</span>
+                </div>
+                <div id="tool-quick-grid" class="tool-quick-grid" role="radiogroup" aria-label="选择三类杠杆生活工具"></div>
+              </div>
+
+              <div class="control-group">
+                <div class="ctrl-label-row">
+                  <label for="tool-squeeze-slider" class="ctrl-label">✋ 交互发力动作（捏合 / 撬起）</label>
+                  <span id="tool-squeeze-val" class="ctrl-val green-val">0%</span>
+                </div>
+                <div class="slider-row">
+                  <button id="tool-reset-pose-btn" class="step-btn" type="button">↺ 松开</button>
+                  <input id="tool-squeeze-slider" class="lab-slider green-slider" type="range" min="0" max="100" step="1" value="0">
+                  <button id="tool-animate-btn" class="step-btn primary-step" type="button">▶ 发力</button>
+                </div>
+                <p class="ctrl-hint">提示：也可以直接在画布上按住手柄拖动，观察测力计指针伸缩！</p>
+              </div>
+
+              <div class="control-group">
+                <div class="ctrl-label-row">
+                  <label for="tool-load-slider" class="ctrl-label">🧱 调节物体阻力 F₂</label>
+                  <span id="tool-load-val" class="ctrl-val warm-val">24 N</span>
+                </div>
+                <div class="slider-row">
+                  <button id="tool-load-dec" class="step-btn" type="button">-2N</button>
+                  <input id="tool-load-slider" class="lab-slider amber-slider" type="range" min="6" max="48" step="1" value="24">
+                  <button id="tool-load-inc" class="step-btn" type="button">+2N</button>
+                </div>
+
+                <div class="ctrl-label-row" style="margin-top:4px;">
+                  <label for="tool-arm-slider" class="ctrl-label">📐 调节手握动力臂 L₁</label>
+                  <span id="tool-arm-val" class="ctrl-val">60 cm</span>
+                </div>
+                <div class="slider-row">
+                  <button id="tool-arm-dec" class="step-btn" type="button">◀ 缩短</button>
+                  <input id="tool-arm-slider" class="lab-slider" type="range" min="10" max="80" step="1" value="60">
+                  <button id="tool-arm-inc" class="step-btn" type="button">拉长 ▶</button>
+                </div>
+
+                <div id="tool-mechanics-summary" class="tool-mechanics-summary">
+                  动力 F₁ = 6.0 N · 阻力臂 L₂ = 15 cm · 距离比 0.25×
+                </div>
+              </div>
+            </div>
+
+            <!-- ========== 科学规律选择题 ========== -->
+            <div id="ctrl-choice" class="control-group choice-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🔎 选出正确的科学规律</span>
+              </div>
+              <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学规律选项"></div>
+            </div>
           </div>
 
-          <!-- ========== 滑轮控制区 ========== -->
-          <div id="pulley-controls" class="mode-controls" hidden>
-            <div class="control-group">
-              <div class="ctrl-label-row">
-                <span class="ctrl-label">🎡 切换滑轮装置</span>
-                <span id="pulley-segments-badge" class="ctrl-val green-val">1 股绳承重</span>
-              </div>
-              <div id="pulley-list" class="pulley-grid" role="radiogroup" aria-label="选择滑轮类型"></div>
-            </div>
+          <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
 
-            <!-- 沙盒专属：自由调节动物重物 -->
-            <div id="ctrl-sandbox-load" class="control-group" hidden>
-              <div class="ctrl-label-row">
-                <label for="load-slider" class="ctrl-label">🐼 自由调节吊篮重物</label>
-                <span id="load-value" class="ctrl-val amber-val">12 N</span>
-              </div>
-              <div class="slider-row">
-                <button id="load-dec" class="step-btn" type="button" aria-label="减轻重物 2 牛">-2N</button>
-                <input id="load-slider" class="lab-slider amber-slider" type="range" min="4" max="36" step="2" value="12">
-                <button id="load-inc" class="step-btn" type="button" aria-label="加重重物 2 牛">+2N</button>
-              </div>
-              <div id="animal-presets" class="preset-row">
-                <button class="preset-btn" type="button" data-animal="squirrel" data-load="6">🐿️ 6N</button>
-                <button class="preset-btn" type="button" data-animal="panda" data-load="12">🐼 12N</button>
-                <button class="preset-btn" type="button" data-animal="bigPanda" data-load="18">🎋 18N</button>
-                <button class="preset-btn" type="button" data-animal="elephant" data-load="24">🐘 24N</button>
-              </div>
-            </div>
-
-            <!-- 弹簧测力计起吊控制 -->
-            <div id="ctrl-hoist" class="control-group">
-              <div class="ctrl-label-row">
-                <label for="hoist-slider" class="ctrl-label">📏 拉动弹簧测力计起吊</label>
-                <span id="hoist-value" class="ctrl-val green-val">0.0 / 2.0 m</span>
-              </div>
-              <div class="slider-row">
-                <button id="hoist-down" class="step-btn" type="button" aria-label="放低吊篮">⬇ 放低</button>
-                <input id="hoist-slider" class="lab-slider green-slider" type="range" min="0" max="2" step="0.1" value="0">
-                <button id="hoist-up" class="step-btn" type="button" aria-label="拉升吊篮">拉升 ⬆</button>
-              </div>
-              <div class="hoist-quick-row">
-                <button id="hoist-full-btn" class="hoist-btn" type="button">🚀 匀速吊上树屋</button>
-                <button id="hoist-reset-btn" class="mini-btn" type="button">⬇ 放回地面</button>
-              </div>
-              <div id="scale-status" class="scale-status">
-                弹簧测力计读数：<strong>6.0 N</strong> · 安全量程上限：<strong>10 N</strong>
-              </div>
-            </div>
+          <div class="helper-row">
+            <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
+            <button id="card-toggle-btn" class="card-btn" type="button" hidden>📘 科学原理卡</button>
+            <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
           </div>
 
-          <!-- ========== 科学规律选择题 ========== -->
-          <div id="ctrl-choice" class="control-group choice-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🔎 选出正确的科学规律</span>
-            </div>
-            <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学规律选项"></div>
+          <div id="feedback-box" class="feedback-box" aria-live="polite">
+            动手挂上钩码或切换滑轮装置，实时观察力臂、拉力与距离的变化规律吧！
           </div>
+
+          <!-- 科学原理卡 -->
+          <section id="science-card" class="science-card" hidden aria-live="polite">
+            <div class="science-card-head">
+              <span class="science-badge">📘 科学原理卡</span>
+              <strong id="science-title" class="science-title"></strong>
+            </div>
+            <p id="science-body" class="science-body"></p>
+            <div id="science-formula" class="science-formula"></div>
+            <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+          </section>
         </div>
 
-        <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
+        <!-- ==================== 标签页 2：📊 力臂与机械效率 ==================== -->
+        <div id="rail-pane-data" class="lk-rail-pane">
+          <!-- 实时功与能量柱状对比 + MA/效率表 -->
+          <section id="work-energy-card" class="energy-card" aria-label="功与机械效率实时对比">
+            <div class="energy-head">
+              <span class="energy-title">⚡ 功与机械效率分析</span>
+              <span id="work-eq-badge" class="energy-eq-badge">W有用 + W额外 = W总</span>
+            </div>
 
-        <div class="helper-row">
-          <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
-          <button id="card-toggle-btn" class="card-btn" type="button" hidden>📘 科学原理卡</button>
-          <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
-        </div>
+            <div class="energy-bars">
+              <div class="energy-row">
+                <div class="energy-row-label">
+                  <span>🎯 有用功 W有用 = Gh</span>
+                  <strong id="val-useful" class="energy-num useful">0.0 J</strong>
+                </div>
+                <div class="energy-track">
+                  <div id="bar-useful" class="energy-fill useful" style="width: 0%"></div>
+                </div>
+              </div>
 
-        <div id="feedback-box" class="feedback-box" aria-live="polite">
-          动手挂上钩码或切换滑轮装置，实时观察力臂、拉力与距离的变化规律吧！
-        </div>
+              <div class="energy-row">
+                <div class="energy-row-label">
+                  <span id="label-extra">🔥 额外功 W额外（动滑轮重+摩擦）</span>
+                  <strong id="val-extra" class="energy-num extra">0.0 J</strong>
+                </div>
+                <div class="energy-track">
+                  <div id="bar-extra" class="energy-fill extra" style="width: 0%"></div>
+                </div>
+              </div>
 
-        <!-- 科学原理卡 -->
-        <section id="science-card" class="science-card" hidden aria-live="polite">
-          <div class="science-card-head">
-            <span class="science-badge">📘 科学原理卡</span>
-            <strong id="science-title" class="science-title"></strong>
+              <div class="energy-row">
+                <div class="energy-row-label">
+                  <span>⚡ 输入总功 W总 = Fs</span>
+                  <strong id="val-total" class="energy-num total">0.0 J</strong>
+                </div>
+                <div class="energy-track">
+                  <div id="bar-total" class="energy-fill total" style="width: 0%"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="gauge-pair">
+              <div class="mini-gauge">
+                <div class="mini-gauge-top">
+                  <span>💪 省力倍数 MA</span>
+                  <strong id="gauge-ma-val" class="mini-gauge-num cyan">1.00×</strong>
+                </div>
+                <div class="mini-gauge-track">
+                  <div id="gauge-ma-fill" class="mini-gauge-fill cyan" style="width: 25%"></div>
+                </div>
+                <span id="gauge-ma-note" class="mini-gauge-note">等臂不省力</span>
+              </div>
+
+              <div class="mini-gauge">
+                <div class="mini-gauge-top">
+                  <span>📈 机械效率 η</span>
+                  <strong id="gauge-eff-val" class="mini-gauge-num green">100.0%</strong>
+                </div>
+                <div class="mini-gauge-track">
+                  <div id="gauge-eff-fill" class="mini-gauge-fill green" style="width: 100%"></div>
+                </div>
+                <span id="gauge-eff-note" class="mini-gauge-note">理想无损耗</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- 实时数据曲线（杠杆反比例双曲线 / 滑轮 n vs F & s 对比） -->
+          <div id="lever-chart-wrap" class="chart-section">
+            <div id="lever-chart-mount"></div>
+            <p class="chart-caption">📈 保持阻力矩不变，动力臂 L₁ 越长，平衡所需动力 F₁ 呈反比例下降（点击「定格对照」可锁定参考双曲线）。</p>
           </div>
-          <p id="science-body" class="science-body"></p>
-          <div id="science-formula" class="science-formula"></div>
-          <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
-        </section>
+
+          <div id="pulley-chart-wrap" class="chart-section" hidden>
+            <div id="pulley-chart-mount"></div>
+            <p class="chart-caption">📊 承重绳段数 n 越多，所需拉力 F 越低、拉绳距离 s 越长；开启真实物理可对比理想 η=100% 虚线！</p>
+          </div>
+
+          <!-- 实验数据记录本 -->
+          <div id="notebook-mount"></div>
+        </div>
+
+        <!-- ==================== 标签页 3：📖 三类杠杆图鉴 ==================== -->
+        <div id="rail-pane-guide" class="lk-rail-pane">
+          <div class="guide-hero">
+            <div class="guide-hero-top">
+              <h3 class="guide-title">📖 三类杠杆实物图鉴</h3>
+              <button id="launch-workshop-btn" class="mini-btn primary" type="button">⚖️ 进入交互工坊</button>
+            </div>
+            <p class="guide-sub">点击下方任意生活工具，立即在左侧实验舞台展示发光力臂标注与弹簧测力计实时交互！</p>
+            <div class="legend-chip-row" aria-label="力臂颜色图例">
+              <span class="leg-chip o-chip">● 支点 O</span>
+              <span class="leg-chip f1-chip">→ 动力 F₁</span>
+              <span class="leg-chip f2-chip">→ 阻力 F₂</span>
+              <span class="leg-chip l1-chip">↔ 动力臂 L₁</span>
+              <span class="leg-chip l2-chip">↔ 阻力臂 L₂</span>
+            </div>
+          </div>
+
+          <div id="lever-atlas-list" class="atlas-list"></div>
+
+          <section id="guide-formulas-card" class="guide-formulas-card">
+            <div class="guide-formula-title">📐 简单机械核心物理公式</div>
+            <ul class="guide-formula-list">
+              <li><strong>杠杆平衡条件：</strong><code>F₁ · L₁ = F₂ · L₂</code></li>
+              <li><strong>机械利益（省力倍数）：</strong><code>MA = F阻力 / F动力 = L₁ / L₂</code></li>
+              <li><strong>真实滑轮拉力：</strong><code>F = (G物 + G动) / n + f</code></li>
+              <li><strong>机械效率：</strong><code>η = W有用 / W总 = (G物·h) / (F·s) × 100%</code></li>
+            </ul>
+          </section>
+        </div>
       </aside>
     </section>
   </main>

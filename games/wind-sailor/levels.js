@@ -1,4 +1,4 @@
-// 风力帆船航海记 - 关卡数据 (12 关)
+// 风力帆船航海记 - 12 关航海水道数据 + 篇章与风洞实验台预设
 
 export const LEVELS = [
   {
@@ -165,3 +165,108 @@ export const LEVELS = [
     hint: '完美的折线航法：上绕、中切、下穿、进港！',
   },
 ];
+
+export const CHAPTERS = [
+  {
+    id: 'ch1',
+    label: '🌊 初级航道 (1-4)',
+    color: '#0284c7',
+    levelIndices: [0, 1, 2, 3],
+    poeId: 'reach-vs-downwind',
+  },
+  {
+    id: 'ch2',
+    label: '🧭 逆风抢风 (5-8)',
+    color: '#0f766e',
+    levelIndices: [4, 5, 6, 7],
+    poeId: 'upwind-tacking',
+  },
+  {
+    id: 'ch3',
+    label: '🏆 终极海域 (9-12)',
+    color: '#1d4ed8',
+    levelIndices: [8, 9, 10, 11],
+    poeId: 'keel-purpose',
+  },
+];
+
+export const WIND_TUNNEL_PRESETS = [
+  {
+    id: 'preset-nogo',
+    label: '🚫 顶风失速 (20°)',
+    twaDeg: 20,
+    sailAngleDeg: 8,
+    windSpeedKt: 16,
+    keelEnabled: true,
+    note: '进入 0°~40° 顶风禁航区：气流对称扑向船头，帆面剧烈抖动失速，净前进推力为负。',
+  },
+  {
+    id: 'preset-upwind',
+    label: '⛵ 迎风抢风 (55°)',
+    twaDeg: 55,
+    sailAngleDeg: 18,
+    windSpeedKt: 16,
+    keelEnabled: true,
+    note: '迎风抢风经典姿态：帆面像飞机机翼一样产生巨大伯努利升力，龙骨抵消侧力，合力把船向前拉！',
+  },
+  {
+    id: 'preset-beam',
+    label: '🚀 横风极速 (100°)',
+    twaDeg: 100,
+    sailAngleDeg: 42,
+    windSpeedKt: 16,
+    keelEnabled: true,
+    note: '横风黄金高速区！视风更强、升力朝前分量最大，船速明显超过正顺风 (180°)！',
+  },
+  {
+    id: 'preset-downwind',
+    label: '🎈 正顺风 (180°)',
+    twaDeg: 180,
+    sailAngleDeg: 85,
+    windSpeedKt: 16,
+    keelEnabled: true,
+    note: '正顺风主要依靠风阻直推，升力为 0 且船越快视风越弱，速度反而不如横风高速区。',
+  },
+  {
+    id: 'preset-nokeel',
+    label: '⚠️ 关闭龙骨对比',
+    twaDeg: 55,
+    sailAngleDeg: 18,
+    windSpeedKt: 16,
+    keelEnabled: false,
+    note: '拆掉船底龙骨！同样 55° 迎风角下，失去水下侧向反力，船体瞬间大幅横向漂移！',
+  },
+];
+
+export const POE_QUESTIONS = {
+  'reach-vs-downwind': {
+    prompt: '顺风时（真风角 180°）和横风切风时（真风角约 95°~105°），哪种姿态常常能让帆船跑出最高船速？',
+    options: [
+      { id: 'downwind', label: '正顺风 (180°) 最快' },
+      { id: 'beam-reach', label: '横风切风 (~100°) 最快' },
+      { id: 'same', label: '两者速度一样' },
+    ],
+    correctId: 'beam-reach',
+    explain: '横风切风时弧形帆产生强大伯努利升力且视风叠加增强，极速曲线峰值在 95°~105°；正顺风仅靠阻力直推，船速越高相对风越弱！',
+  },
+  'upwind-tacking': {
+    prompt: '目标港口在正前方，而大风迎面吹来（顶风），帆船怎样才能成功逆风到达目的地？',
+    options: [
+      { id: 'straight', label: '收紧主帆正对风头硬冲' },
+      { id: 'tack', label: '保持 ≥45° 夹角走“之”字换舷' },
+      { id: 'loose', label: '放开船帆靠惯性漂过去' },
+    ],
+    correctId: 'tack',
+    explain: '0°~45° 是顶风禁航区，正冲只会抖帆倒退；保持 45°~60° 迎风角让伯努利升力与龙骨合力向前，再左右换舷 (Tack) 就能逆风前进！',
+  },
+  'keel-purpose': {
+    prompt: '迎风斜航时，如果关闭/拆掉船底水下的龙骨 (Keel)，帆船会发生什么变化？',
+    options: [
+      { id: 'faster', label: '减少水阻，向前冲得更快' },
+      { id: 'drift', label: '严重向侧下方横漂，前进变慢' },
+      { id: 'unchanged', label: '几乎不受影响' },
+    ],
+    correctId: 'drift',
+    explain: '迎风时气动升力有很大一部分指向侧面！龙骨在水下提供等大反向的侧向反力，把侧推力锁住，才只留下向前的净推力。',
+  },
+};

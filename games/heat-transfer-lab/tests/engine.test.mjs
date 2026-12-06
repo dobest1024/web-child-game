@@ -14,11 +14,14 @@ import {
   simulateThermosCooling,
   simulateSolarWarming,
   simulateSolarComparison,
+  computeSeaBreezeState,
+  sampleThermalTimeSeries,
+  sampleThermalField2D,
   evaluateMission,
   calculateStars,
   sanitizeProgress,
 } from '../engine.js';
-import { CHAPTERS, LEVELS, SANDBOX_MODE } from '../levels.js';
+import { CHAPTERS, LEVELS, SANDBOX_MODE, POE_PROMPTS, THERMAL_GUIDE_CARDS } from '../levels.js';
 import { VOICE_MAP, VOICE_SCRIPTS } from '../voice-map.js';
 
 test('Heat Transfer & Thermos Lab Physics Engine', async (t) => {
@@ -298,5 +301,123 @@ test('Heat Transfer & Thermos Lab Physics Engine', async (t) => {
       assert.ok(typeof item.key === 'string' && item.key.length > 0);
       assert.ok(typeof item.text === 'string' && item.text.length >= 10);
     }
+  });
+
+  await t.test('computeSeaBreezeState models daytime sea breeze (14:00) vs nighttime land breeze (22:00) driven by specific heat', () => {
+    const day = computeSeaBreezeState(14);
+    const night = computeSeaBreezeState(22);
+    const dawn = computeSeaBreezeState(6);
+    const wrapped = computeSeaBreezeState(38); // 38 % 24 === 14
+
+    assert.equal(day.regime, 'sea_breeze');
+    assert.equal(day.surfaceWindDir, 1);
+    assert.equal(day.circulationDir, 'ccw');
+    assert.equal(day.landPressure, 'low');
+    assert.equal(day.seaPressure, 'high');
+    assert.ok(day.landTempC > day.seaTempC + 8, `14:00 land (${day.landTempC}℃) should be much warmer than sea (${day.seaTempC}℃)`);
+    assert.ok(day.surfaceWindSpeedMs > 5);
+
+    assert.equal(night.regime, 'land_breeze');
+    assert.equal(night.surfaceWindDir, -1);
+    assert.equal(night.circulationDir, 'cw');
+    assert.equal(night.landPressure, 'high');
+    assert.equal(night.seaPressure, 'low');
+    assert.ok(night.landTempC < night.seaTempC - 2, `22:00 land (${night.landTempC}℃) should be cooler than sea (${night.seaTempC}℃)`);
+
+    // 海水比热容显著大于干沙土，因此海水 24h 温差远小于陆地
+    assert.ok(day.seaSpecificHeat > day.landSpecificHeat * 4);
+    const landSwing = day.landTempC - night.landTempC;
+    const seaSwing = Math.abs(day.seaTempC - night.seaTempC);
+    assert.ok(landSwing > seaSwing * 5, `Land diurnal swing (${landSwing}℃) >> sea swing (${seaSwing}℃)`);
+
+    assert.equal(dawn.timeLabel, '06:00');
+    assert.equal(wrapped.landTempC, day.landTempC);
+    assert.equal(wrapped.seaTempC, day.seaTempC);
+  });
+
+  await t.test('sampleThermalTimeSeries produces monotonic 3-channel rod & thermos curves for LiveChart', () => {
+    const rods = sampleThermalTimeSeries({
+      mode: 'rods',
+      elapsedSec: 15,
+      burnerOn: true,
+      sampleCount: 20,
+    });
+    assert.equal(rods.channels.copper.length, 20);
+    assert.equal(rods.channels.iron.length, 20);
+    assert.equal(rods.channels.wood.length, 20);
+    assert.ok(rods.latest.copper > rods.latest.iron);
+    assert.ok(rods.latest.iron > rods.latest.wood);
+    assert.ok(rods.channels.copper[19].y > rods.channels.copper[0].y);
+
+    const thermos = sampleThermalTimeSeries({
+      mode: 'thermos',
+      cupMaterial: 'vacuum',
+      wrapMaterial: 'foam',
+      hasLid: true,
+      hasFoil: true,
+      durationMin: 10,
+      sampleCount: 21,
+    });
+    assert.equal(thermos.channels.thermos.length, 21);
+    assert.equal(thermos.channels.openCup.length, 21);
+    assert.ok(
+      thermos.latest.thermos > thermos.latest.openCup + 25,
+      `Super thermos (${thermos.latest.thermos}℃) should vastly outperform open cup (${thermos.latest.openCup}℃)`,
+    );
+
+    const sbSeries = sampleThermalTimeSeries({ mode: 'seabreeze', seaHour: 14, sampleCount: 25 });
+    assert.equal(sbSeries.channels.land.length, 25);
+    assert.equal(sbSeries.channels.sea.length, 25);
+  });
+
+  await t.test('sampleThermalField2D returns accurate pinpoint T(℃), k(W/m·K), and flux across scenes', () => {
+    // 1. 铜棒近热端 vs 远端温度严格递减，且同 x 位置 铜 > 铁 > 木
+    const cuNear = sampleThermalField2D(0.24, 0.20, { sandboxScene: 'conduction', conductionMode: 'race', burnerOn: true, elapsedSec: 12 });
+    const cuFar = sampleThermalField2D(0.68, 0.20, { sandboxScene: 'conduction', conductionMode: 'race', burnerOn: true, elapsedSec: 12 });
+    const feMid = sampleThermalField2D(0.45, 0.50, { sandboxScene: 'conduction', conductionMode: 'race', burnerOn: true, elapsedSec: 12 });
+    const wdMid = sampleThermalField2D(0.45, 0.81, { sandboxScene: 'conduction', conductionMode: 'race', burnerOn: true, elapsedSec: 12 });
+
+    assert.equal(cuNear.k, 400);
+    assert.equal(feMid.k, 80);
+    assert.equal(wdMid.k, 0.15);
+    assert.ok(cuNear.tempC > cuFar.tempC, `copper near (${cuNear.tempC}℃) > far (${cuFar.tempC}℃)`);
+    assert.ok(cuNear.tempC > feMid.tempC && feMid.tempC > wdMid.tempC);
+    assert.ok(cuNear.xCm >= 0 && cuNear.xCm <= 20);
+
+    // 2. 保温杯内部热水远热于泡沫隔热外层
+    const thInner = sampleThermalField2D(148 / 640, 215 / 380, {
+      sandboxScene: 'thermos',
+      cupMaterial: 'vacuum',
+      wrapMaterial: 'foam',
+      hasLid: true,
+      hasFoil: true,
+    });
+    const thFoam = sampleThermalField2D(214 / 640, 215 / 380, {
+      sandboxScene: 'thermos',
+      cupMaterial: 'vacuum',
+      wrapMaterial: 'foam',
+      hasLid: true,
+      hasFoil: true,
+    });
+    assert.ok(thInner.tempC > 80);
+    assert.ok(thFoam.tempC < 32);
+    assert.ok(thInner.tempC > thFoam.tempC + 50);
+
+    // 3. 海陆风白天沙滩远热于海水，夜晚反之
+    const sbLandDay = sampleThermalField2D(0.75, 0.78, { sandboxScene: 'seabreeze', seaHour: 14 });
+    const sbSeaDay = sampleThermalField2D(0.25, 0.78, { sandboxScene: 'seabreeze', seaHour: 14 });
+    const sbLandNight = sampleThermalField2D(0.75, 0.78, { sandboxScene: 'seabreeze', seaHour: 22 });
+    const sbSeaNight = sampleThermalField2D(0.25, 0.78, { sandboxScene: 'seabreeze', seaHour: 22 });
+    assert.ok(sbLandDay.tempC > sbSeaDay.tempC + 8);
+    assert.ok(sbLandNight.tempC < sbSeaNight.tempC - 2);
+  });
+
+  await t.test('POE_PROMPTS covers all 12 levels and sea-breeze sandbox, and guide cards exist', () => {
+    for (let id = 1; id <= 12; id++) {
+      const p = POE_PROMPTS[`level_${id}`];
+      assert.ok(p && p.prompt && Array.isArray(p.options) && p.options.length >= 2 && p.correctId, `POE prompt missing for level_${id}`);
+    }
+    assert.ok(POE_PROMPTS.sandbox_seabreeze && POE_PROMPTS.sandbox_seabreeze.correctId === 'sea_to_land');
+    assert.ok(Array.isArray(THERMAL_GUIDE_CARDS) && THERMAL_GUIDE_CARDS.length >= 3);
   });
 });

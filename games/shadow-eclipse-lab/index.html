@@ -1,9 +1,10 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-lab-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>日影、月相与日食实验室 - 天文光影探究站</title>
+  <title>日影、月相与日食实验室 - 专业天文光影探究站</title>
+  <link rel="stylesheet" href="/portal/lab-kit/lab-kit.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -23,242 +24,406 @@
     <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
 
     <section class="workspace">
-      <!-- 左侧天文仿真画布舞台 -->
+      <!-- 左侧暗室天文仿真画布舞台 -->
       <div class="stage-card">
         <div class="question-bar">
-          <div id="question-text" class="question-text">正在校准天文光学实验台...</div>
+          <div id="question-text" class="question-text">正在校准专业天文光学实验台...</div>
           <div class="question-meta">
             <button id="speak-btn" class="pill-btn" type="button" aria-label="语音读题">🔊 读题</button>
             <span id="level-tag" class="level-tag">第 1 / 12 关</span>
           </div>
         </div>
 
-        <div class="canvas-frame">
-          <canvas id="stage-canvas" width="640" height="380" role="img" aria-label="日影日晷、手影光学与月相日月食双视窗天文画布"></canvas>
+        <div class="canvas-frame" id="canvas-frame">
+          <canvas id="stage-canvas" width="640" height="380" role="img" aria-label="日影日晷、四季太阳穹顶、手影光学、月相与日月食本影锥天文仿真画布"></canvas>
         </div>
 
+        <!-- 专业时间控制栏（暂停/倍速/单步/定格对照曲线/天文测角探针） -->
+        <div id="time-controller-mount"></div>
+
+        <!-- 舞台辅助工具 + 实时天文 OLED 状态胶囊 -->
         <div class="stage-tools">
           <div class="tool-btn-group">
             <button id="rays-toggle-btn" class="pill-btn active" type="button" aria-pressed="true">✨ 光线与几何引导：开</button>
-            <button id="autoplay-btn" class="pill-btn" type="button" aria-pressed="false" hidden>▶ 延时演示</button>
+            <button id="cone-view-toggle-btn" class="pill-btn cone-toggle-btn" type="button" aria-pressed="false" hidden>🌘 本影锥剖面</button>
           </div>
           <div class="status-pills">
-            <span id="status-badge-1" class="status-pill state-solar">☀️ 太阳高度 0°</span>
-            <span id="status-badge-2" class="status-pill state-info">📏 影长 0.00 m</span>
+            <span id="status-badge-1" class="status-pill state-solar">☀️ 高度角 0°</span>
+            <span id="status-badge-2" class="status-pill state-info">📏 影长 0.0 cm</span>
             <span id="status-badge-3" class="status-pill state-accent">🧭 影朝正北</span>
+            <span id="ghost-pin-badge" class="status-pill state-ghost" hidden>📌 对照曲线已定格</span>
           </div>
         </div>
       </div>
 
-      <!-- 右侧实验控制台 -->
+      <!-- 右侧：3 标签专业暗室天文观测台 -->
       <aside class="control-card">
-        <div class="controls-header">
-          <h2 class="panel-title">🔭 天文控制台</h2>
-          <span class="shortcut-tip">←/→ 调节 · ↑/↓ 倾角 · R 光线 · Enter 验证</span>
-        </div>
+        <div id="rail-tabs-mount"></div>
 
-        <div class="controls-stack">
-          <!-- 沙盒模式切换：日晷 / 手影 / 月相 / 日月食 -->
-          <div id="ctrl-sandbox-bench" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🧪 切换天文实验台</span>
-              <span id="sandbox-bench-val" class="ctrl-val">☀️ 日晷太阳</span>
-            </div>
-            <div class="seg-group four" role="group" aria-label="切换实验台场景">
-              <button class="seg-btn active" type="button" data-bench="solar">☀️ 日晷</button>
-              <button class="seg-btn" type="button" data-bench="lamp">🔦 手影</button>
-              <button class="seg-btn" type="button" data-bench="lunar">🌙 月相</button>
-              <button class="seg-btn" type="button" data-bench="eclipse">🌑 日月食</button>
-            </div>
+        <!-- Tab 1: 天文操控 -->
+        <div id="pane-control" class="lk-rail-pane">
+          <div class="controls-header">
+            <h2 class="panel-title">🎛️ 天文操控台</h2>
+            <span class="shortcut-tip">←/→ 调节 · ↑/↓ 倾角 · R 光线 · Space 演示</span>
           </div>
 
-          <!-- 1. 太阳时刻调节（日晷模式） -->
-          <div id="ctrl-sun-hour" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <label for="sun-hour-slider" class="ctrl-label">☀️ 太阳时刻（也可直接在画布拖动太阳）</label>
-              <span id="sun-hour-val" class="ctrl-val solar-val">07:30 · 上午</span>
-            </div>
-            <div class="slider-row">
-              <button id="sun-hour-dec" class="step-btn" type="button" aria-label="提前半小时">-30分</button>
-              <input id="sun-hour-slider" class="lab-slider solar-slider" type="range" min="6" max="18" step="0.25" value="7.5">
-              <button id="sun-hour-inc" class="step-btn" type="button" aria-label="推迟半小时">+30分</button>
-            </div>
-            <div class="scale-labels">
-              <span>🌅 清晨（东升）</span>
-              <span>☀️ 中天</span>
-              <span>🌇 傍晚（西落）</span>
-            </div>
-          </div>
+          <!-- 非阻塞 POE（先猜一猜）探究猜想条 -->
+          <div id="predict-gate-mount"></div>
 
-          <!-- 1b. 木杆高度（仅沙盒日晷模式） -->
-          <div id="ctrl-pole-height" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <label for="pole-height-slider" class="ctrl-label">🪵 日晷立杆高度</label>
-              <span id="pole-height-val" class="ctrl-val">1.2 m</span>
-            </div>
-            <div class="slider-row">
-              <button id="pole-height-dec" class="step-btn" type="button" aria-label="降低立杆">-0.2</button>
-              <input id="pole-height-slider" class="lab-slider" type="range" min="0.6" max="2.0" step="0.1" value="1.2">
-              <button id="pole-height-inc" class="step-btn" type="button" aria-label="升高立杆">+0.2</button>
-            </div>
-          </div>
-
-          <!-- 2. 手电筒与手影距离（手影剧场） -->
-          <div id="ctrl-lamp-dist" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <label for="lamp-dist-slider" class="ctrl-label">🔦 手电筒到小兔手影的距离（画布可拖动）</label>
-              <span id="lamp-dist-val" class="ctrl-val lamp-val">36 cm</span>
-            </div>
-            <div class="slider-row">
-              <button id="lamp-dist-dec" class="step-btn" type="button" aria-label="拉近手电筒">-2 cm</button>
-              <input id="lamp-dist-slider" class="lab-slider lamp-slider" type="range" min="10" max="44" step="1" value="36">
-              <button id="lamp-dist-inc" class="step-btn" type="button" aria-label="拉远手电筒">+2 cm</button>
-            </div>
-            <div class="scale-labels">
-              <span>🔦 紧贴手影</span>
-              <span>📏 光学滑轨</span>
-              <span>🔦 远离手影</span>
-            </div>
-            <div id="lamp-metrics-line" class="mini-telemetry-line">物高 10 cm · 当前放大 1.83 倍 · 幕布影高 18.3 cm</div>
-          </div>
-
-          <!-- 2b. 手影造型与幕布距离（仅沙盒手影模式） -->
-          <div id="ctrl-puppet-sandbox" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🎭 切换手影剧场造型</span>
-              <span id="puppet-val" class="ctrl-val">🐰 小白兔</span>
-            </div>
-            <div id="puppet-buttons" class="seg-group three" role="group" aria-label="切换手影造型">
-              <button class="seg-btn active" type="button" data-puppet="rabbit">🐰 小白兔</button>
-              <button class="seg-btn" type="button" data-puppet="bird">🦅 展翅鸟</button>
-              <button class="seg-btn" type="button" data-puppet="dog">🐶 小旺狗</button>
-            </div>
-            <div class="ctrl-label-row" style="margin-top: 4px;">
-              <label for="hand-screen-slider" class="ctrl-label">🖼️ 手影到幕布距离</label>
-              <span id="hand-screen-val" class="ctrl-val">30 cm</span>
-            </div>
-            <div class="slider-row">
-              <input id="hand-screen-slider" class="lab-slider" type="range" min="15" max="45" step="1" value="30">
-            </div>
-          </div>
-
-          <!-- 3. 月球公转轨道角（月相站 & 日月食天文台） -->
-          <div id="ctrl-moon-orbit" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <label for="moon-orbit-slider" class="ctrl-label">🌙 月球公转位置（可直接拖动月球）</label>
-              <span id="moon-orbit-val" class="ctrl-val lunar-val">25° · 蛾眉月</span>
-            </div>
-            <div class="slider-row">
-              <button id="moon-orbit-dec" class="step-btn" type="button" aria-label="顺时针转15度">-15°</button>
-              <input id="moon-orbit-slider" class="lab-slider lunar-slider" type="range" min="0" max="360" step="1" value="25">
-              <button id="moon-orbit-inc" class="step-btn" type="button" aria-label="逆时针转15度">+15°</button>
-            </div>
-            <div class="scale-labels">
-              <span>日地之间</span>
-              <span>逆时针公转一周</span>
-              <span>回到起点</span>
-            </div>
-          </div>
-
-          <!-- 4. 月地距离调节（近地点 ↔ 远地点，日全食 vs 日环食） -->
-          <div id="ctrl-moon-dist" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <label for="moon-dist-slider" class="ctrl-label">🪐 月地距离（椭圆轨道近/远地点）</label>
-              <span id="moon-dist-val" class="ctrl-val eclipse-val">较近（近地点侧）</span>
-            </div>
-            <div class="slider-row">
-              <button id="moon-dist-dec" class="step-btn" type="button" aria-label="拉近月球">拉近</button>
-              <input id="moon-dist-slider" class="lab-slider eclipse-slider" type="range" min="0.86" max="1.16" step="0.01" value="0.95">
-              <button id="moon-dist-inc" class="step-btn" type="button" aria-label="拉远月球">拉远</button>
-            </div>
-            <div class="scale-labels">
-              <span>🌑 离地球更近</span>
-              <span>标准距离</span>
-              <span>💍 离地球更远</span>
-            </div>
-          </div>
-
-          <!-- 5. 白道轨道倾角高度校准（为什么不是每个月都有日月食） -->
-          <div id="ctrl-alignment-offset" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <label for="alignment-offset-slider" class="ctrl-label">📐 轨道高度倾角对齐（白道面）</label>
-              <span id="alignment-offset-val" class="ctrl-val offset-val">偏移 +9°</span>
-            </div>
-            <div class="slider-row">
-              <button id="alignment-dec" class="step-btn" type="button" aria-label="减少倾角">-1°</button>
-              <input id="alignment-offset-slider" class="lab-slider offset-slider" type="range" min="-15" max="15" step="1" value="0">
-              <button id="alignment-inc" class="step-btn" type="button" aria-label="增加倾角">+1°</button>
-            </div>
-            <div class="scale-labels">
-              <span>⬆️ 偏上（-15°）</span>
-              <span>🎯 中心共面（0°）</span>
-              <span>⬇️ 偏下（+15°）</span>
-            </div>
-          </div>
-
-          <!-- 终极关（第 12 关）双奇观观察打卡条 -->
-          <div id="ctrl-eclipse-checklist" class="control-group checklist-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">📋 天文台观测打卡进度</span>
-            </div>
-            <div class="checklist-pills">
-              <span id="chk-solar-eclipse" class="chk-pill">⏳ 尚未观察到日食</span>
-              <span id="chk-lunar-eclipse" class="chk-pill">⏳ 尚未观察到红月亮月全食</span>
-            </div>
-          </div>
-
-          <!-- 科学结论选择题 -->
-          <div id="ctrl-choice" class="control-group choice-group" hidden>
-            <div class="ctrl-label-row">
-              <span id="choice-title" class="ctrl-label">🔎 选出正确的科学结论</span>
-            </div>
-            <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学结论选项"></div>
-          </div>
-
-          <!-- 自由实验台实时天文仪表盘 -->
-          <div id="sandbox-telemetry" class="sandbox-telemetry" hidden>
-            <div class="tele-grid">
-              <div class="tele-item">
-                <span id="tele-k-1" class="tele-k">☀️ 太阳高度角</span>
-                <strong id="tele-v-1" class="tele-v gold">0°</strong>
+          <div class="controls-stack">
+            <!-- 沙盒模式切换：6 大天文实验台 -->
+            <div id="ctrl-sandbox-bench" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🧪 切换天文实验台</span>
+                <span id="sandbox-bench-val" class="ctrl-val">☀️ 日晷太阳</span>
               </div>
-              <div class="tele-item">
-                <span id="tele-k-2" class="tele-k">📏 地面影长</span>
-                <strong id="tele-v-2" class="tele-v indigo">0.00 m</strong>
-              </div>
-              <div class="tele-item">
-                <span id="tele-k-3" class="tele-k">🧭 太阳方位</span>
-                <strong id="tele-v-3" class="tele-v teal">正东</strong>
-              </div>
-              <div class="tele-item">
-                <span id="tele-k-4" class="tele-k">🎯 影子朝向</span>
-                <strong id="tele-v-4" class="tele-v purple">正西</strong>
+              <div class="seg-group three" role="group" aria-label="切换实验台场景">
+                <button class="seg-btn active" type="button" data-bench="solar">☀️ 日晷</button>
+                <button class="seg-btn" type="button" data-bench="dome">🌐 四季穹顶</button>
+                <button class="seg-btn" type="button" data-bench="cone">🌘 本影锥</button>
+                <button class="seg-btn" type="button" data-bench="lamp">🔦 手影</button>
+                <button class="seg-btn" type="button" data-bench="lunar">🌙 月相</button>
+                <button class="seg-btn" type="button" data-bench="eclipse">🌑 日月食</button>
               </div>
             </div>
+
+            <!-- Pro 新实验台 ①：23.5° 地轴倾斜与四季太阳轨迹穹顶 -->
+            <div id="ctrl-season-dome" class="control-group dome-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🌐 节气赤纬（23.5° 地轴倾斜）</span>
+                <span id="dome-season-val" class="ctrl-val solar-val">☀️ 夏至 +23.5°</span>
+              </div>
+              <div id="season-buttons" class="seg-group three" role="group" aria-label="选择节气赤纬">
+                <button class="seg-btn active" type="button" data-season="summer">☀️ 夏至 +23.5°</button>
+                <button class="seg-btn" type="button" data-season="spring">🌸 春秋分 0°</button>
+                <button class="seg-btn" type="button" data-season="winter">❄️ 冬至 -23.5°</button>
+              </div>
+
+              <div class="ctrl-label-row" style="margin-top: 2px;">
+                <span class="ctrl-label">📍 全球观测站纬度</span>
+                <span id="dome-lat-val" class="ctrl-val cyan-val">北纬 40°N</span>
+              </div>
+              <div id="latitude-buttons" class="seg-group three" role="group" aria-label="选择观测纬度">
+                <button class="seg-btn active" type="button" data-lat="40">🇨🇳 40°N 北中纬</button>
+                <button class="seg-btn" type="button" data-lat="0">🌴 0° 赤道</button>
+                <button class="seg-btn" type="button" data-lat="-35">🇦🇺 35°S 南半球</button>
+              </div>
+
+              <div id="dome-metrics-line" class="mini-telemetry-line">
+                正午高度角 73.5° · 昼长 14.9h · 正午影长 29.6 cm (朝正北)
+              </div>
+              <button id="dome-pin-season-btn" class="secondary-action-btn full-w" type="button">
+                📌 定格当前节气曲线（再切冬至/夏至同图对比）
+              </button>
+            </div>
+
+            <!-- 1. 太阳时刻调节（日晷 & 四季穹顶共用） -->
+            <div id="ctrl-sun-hour" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <label for="sun-hour-slider" class="ctrl-label">☀️ 太阳时刻（也可直接在画布拖动太阳）</label>
+                <span id="sun-hour-val" class="ctrl-val solar-val">07:30 · 上午</span>
+              </div>
+              <div class="slider-row">
+                <button id="sun-hour-dec" class="step-btn" type="button" aria-label="提前半小时">-30分</button>
+                <input id="sun-hour-slider" class="lab-slider solar-slider" type="range" min="6" max="18" step="0.25" value="7.5">
+                <button id="sun-hour-inc" class="step-btn" type="button" aria-label="推迟半小时">+30分</button>
+              </div>
+              <div class="scale-labels">
+                <span>🌅 06:00 东升</span>
+                <span>☀️ 12:00 正午</span>
+                <span>🌇 18:00 西落</span>
+              </div>
+            </div>
+
+            <!-- 1b. 木杆高度（沙盒日晷 & 四季穹顶） -->
+            <div id="ctrl-pole-height" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <label for="pole-height-slider" class="ctrl-label">🪵 日晷表杆高度</label>
+                <span id="pole-height-val" class="ctrl-val">120 cm (1.2 m)</span>
+              </div>
+              <div class="slider-row">
+                <button id="pole-height-dec" class="step-btn" type="button" aria-label="降低立杆">-0.2</button>
+                <input id="pole-height-slider" class="lab-slider" type="range" min="0.6" max="2.0" step="0.1" value="1.2">
+                <button id="pole-height-inc" class="step-btn" type="button" aria-label="升高立杆">+0.2</button>
+              </div>
+            </div>
+
+            <!-- Pro 新实验台 ②：本影 / 半影光线锥缩放刻度尺 -->
+            <div id="ctrl-cone-zoom" class="control-group cone-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🌘 本影 / 半影光线锥剖面模式</span>
+                <span id="cone-kind-val" class="ctrl-val eclipse-val">💍 日环食（尖端悬空）</span>
+              </div>
+              <div id="cone-target-buttons" class="seg-group two" role="group" aria-label="切换日食本影锥或月食地球本影">
+                <button class="seg-btn active" type="button" data-cone-target="solar">🌑 日食本影锥 (月→地)</button>
+                <button class="seg-btn" type="button" data-cone-target="lunar">🩸 月食本影锥 (地→月)</button>
+              </div>
+
+              <div class="ctrl-label-row" style="margin-top: 2px;">
+                <label for="cone-dist-slider" class="ctrl-label">📏 地月距离刻度尺（画布可左右拖动月球）</label>
+                <span id="cone-dist-val" class="ctrl-val cyan-val">40.5 万km</span>
+              </div>
+              <div class="slider-row">
+                <button id="cone-dist-dec" class="step-btn" type="button" aria-label="拉近5000公里">-5千km</button>
+                <input id="cone-dist-slider" class="lab-slider eclipse-slider" type="range" min="355000" max="410000" step="1000" value="405000">
+                <button id="cone-dist-inc" class="step-btn" type="button" aria-label="拉远5000公里">+5千km</button>
+              </div>
+              <div class="scale-labels">
+                <span>🌑 近地点 36万km</span>
+                <span>⚖️ 37.96万km 临界</span>
+                <span>💍 远地点 40.5万km</span>
+              </div>
+              <div id="cone-dist-presets" class="seg-group three" role="group" aria-label="典型地月距离快捷切换">
+                <button class="seg-btn" type="button" data-dist-km="360000">🌑 近地点 36万</button>
+                <button class="seg-btn" type="button" data-dist-km="379600">⚖️ 临界 38万</button>
+                <button class="seg-btn active" type="button" data-dist-km="405000">💍 远地点 40.5万</button>
+              </div>
+              <div id="cone-metrics-line" class="mini-telemetry-line">
+                本影锥长 37.32万km · 本影尖端悬空 2.55万km · 视直径比 0.94×
+              </div>
+            </div>
+
+            <!-- 2. 手电筒与手影距离（手影剧场） -->
+            <div id="ctrl-lamp-dist" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <label for="lamp-dist-slider" class="ctrl-label">🔦 手电筒到小兔手影的距离（画布可拖动）</label>
+                <span id="lamp-dist-val" class="ctrl-val lamp-val">36 cm</span>
+              </div>
+              <div class="slider-row">
+                <button id="lamp-dist-dec" class="step-btn" type="button" aria-label="拉近手电筒">-2 cm</button>
+                <input id="lamp-dist-slider" class="lab-slider lamp-slider" type="range" min="10" max="44" step="1" value="36">
+                <button id="lamp-dist-inc" class="step-btn" type="button" aria-label="拉远手电筒">+2 cm</button>
+              </div>
+              <div class="scale-labels">
+                <span>🔦 紧贴手影</span>
+                <span>📏 光学滑轨</span>
+                <span>🔦 远离手影</span>
+              </div>
+              <div id="lamp-metrics-line" class="mini-telemetry-line">物高 10 cm · 当前放大 1.83 倍 · 幕布影高 18.3 cm</div>
+            </div>
+
+            <!-- 2b. 手影造型与幕布距离（仅沙盒手影模式） -->
+            <div id="ctrl-puppet-sandbox" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🎭 切换手影剧场造型</span>
+                <span id="puppet-val" class="ctrl-val">🐰 小白兔</span>
+              </div>
+              <div id="puppet-buttons" class="seg-group three" role="group" aria-label="切换手影造型">
+                <button class="seg-btn active" type="button" data-puppet="rabbit">🐰 小白兔</button>
+                <button class="seg-btn" type="button" data-puppet="bird">🦅 展翅鸟</button>
+                <button class="seg-btn" type="button" data-puppet="dog">🐶 小旺狗</button>
+              </div>
+              <div class="ctrl-label-row" style="margin-top: 4px;">
+                <label for="hand-screen-slider" class="ctrl-label">🖼️ 手影到幕布距离</label>
+                <span id="hand-screen-val" class="ctrl-val">30 cm</span>
+              </div>
+              <div class="slider-row">
+                <input id="hand-screen-slider" class="lab-slider" type="range" min="15" max="45" step="1" value="30">
+              </div>
+            </div>
+
+            <!-- 3. 月球公转轨道角（月相站 & 日月食天文台） -->
+            <div id="ctrl-moon-orbit" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <label for="moon-orbit-slider" class="ctrl-label">🌙 月球公转位置（可直接拖动月球）</label>
+                <span id="moon-orbit-val" class="ctrl-val lunar-val">25° · 蛾眉月</span>
+              </div>
+              <div class="slider-row">
+                <button id="moon-orbit-dec" class="step-btn" type="button" aria-label="顺时针转15度">-15°</button>
+                <input id="moon-orbit-slider" class="lab-slider lunar-slider" type="range" min="0" max="360" step="1" value="25">
+                <button id="moon-orbit-inc" class="step-btn" type="button" aria-label="逆时针转15度">+15°</button>
+              </div>
+              <div class="scale-labels">
+                <span>日地之间</span>
+                <span>逆时针公转一周</span>
+                <span>回到起点</span>
+              </div>
+            </div>
+
+            <!-- 4. 月地距离调节（近地点 ↔ 远地点，日全食 vs 日环食） -->
+            <div id="ctrl-moon-dist" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <label for="moon-dist-slider" class="ctrl-label">🪐 月地距离（椭圆轨道近/远地点）</label>
+                <span id="moon-dist-val" class="ctrl-val eclipse-val">较近（36.9 万km）</span>
+              </div>
+              <div class="slider-row">
+                <button id="moon-dist-dec" class="step-btn" type="button" aria-label="拉近月球">拉近</button>
+                <input id="moon-dist-slider" class="lab-slider eclipse-slider" type="range" min="0.86" max="1.16" step="0.01" value="0.95">
+                <button id="moon-dist-inc" class="step-btn" type="button" aria-label="拉远月球">拉远</button>
+              </div>
+              <div class="scale-labels">
+                <span>🌑 近地点 (全食)</span>
+                <span>标准距离</span>
+                <span>💍 远地点 (环食)</span>
+              </div>
+            </div>
+
+            <!-- 5. 白道轨道倾角高度校准 -->
+            <div id="ctrl-alignment-offset" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <label for="alignment-offset-slider" class="ctrl-label">📐 轨道高度倾角对齐（白道面）</label>
+                <span id="alignment-offset-val" class="ctrl-val offset-val">偏移 +9°</span>
+              </div>
+              <div class="slider-row">
+                <button id="alignment-dec" class="step-btn" type="button" aria-label="减少倾角">-1°</button>
+                <input id="alignment-offset-slider" class="lab-slider offset-slider" type="range" min="-15" max="15" step="1" value="0">
+                <button id="alignment-inc" class="step-btn" type="button" aria-label="增加倾角">+1°</button>
+              </div>
+              <div class="scale-labels">
+                <span>⬆️ 偏上（-15°）</span>
+                <span>🎯 中心共面（0°）</span>
+                <span>⬇️ 偏下（+15°）</span>
+              </div>
+            </div>
+
+            <!-- 终极关（第 12 关）双奇观观察打卡条 -->
+            <div id="ctrl-eclipse-checklist" class="control-group checklist-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">📋 天文台观测打卡进度</span>
+              </div>
+              <div class="checklist-pills">
+                <span id="chk-solar-eclipse" class="chk-pill">⏳ 尚未观察到日食</span>
+                <span id="chk-lunar-eclipse" class="chk-pill">⏳ 尚未观察到红月亮月全食</span>
+              </div>
+            </div>
+
+            <!-- 科学结论选择题 -->
+            <div id="ctrl-choice" class="control-group choice-group" hidden>
+              <div class="ctrl-label-row">
+                <span id="choice-title" class="ctrl-label">🔎 选出正确的科学结论</span>
+              </div>
+              <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学结论选项"></div>
+            </div>
+
+            <!-- 实时天文 OLED 精密遥测仪（全场景常驻） -->
+            <div id="sandbox-telemetry" class="sandbox-telemetry">
+              <div class="tele-grid">
+                <div class="tele-item">
+                  <span id="tele-k-1" class="tele-k">☀️ 太阳高度角</span>
+                  <strong id="tele-v-1" class="tele-v amber">0.0°</strong>
+                </div>
+                <div class="tele-item">
+                  <span id="tele-k-2" class="tele-k">🧭 方位角</span>
+                  <strong id="tele-v-2" class="tele-v cyan">90.0°</strong>
+                </div>
+                <div class="tele-item">
+                  <span id="tele-k-3" class="tele-k">📏 日晷影长</span>
+                  <strong id="tele-v-3" class="tele-v teal">120.0 cm</strong>
+                </div>
+                <div class="tele-item">
+                  <span id="tele-k-4" class="tele-k">🌐 纬度 / 节气</span>
+                  <strong id="tele-v-4" class="tele-v purple">40°N · 夏至</strong>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
 
-        <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
+          <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
 
-        <div class="helper-row">
-          <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
-          <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
-        </div>
-
-        <div id="feedback-box" class="feedback-box" aria-live="polite">
-          动手拖动天体或调节控制台，实时观察日影、月相望远镜与三球本影的奇妙变化吧！
-        </div>
-
-        <!-- 过关后展示的科学原理卡 -->
-        <section id="science-card" class="science-card" hidden aria-live="polite">
-          <div class="science-card-head">
-            <span class="science-badge">📘 科学原理卡</span>
-            <strong id="science-title" class="science-title"></strong>
+          <div class="helper-row">
+            <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
+            <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
           </div>
-          <p id="science-body" class="science-body"></p>
-          <div id="science-formula" class="science-formula"></div>
-          <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
-        </section>
+
+          <div id="feedback-box" class="feedback-box" aria-live="polite">
+            动手拖动天体或调节控制台，实时观察日影、四季穹顶、月相望远镜与本影锥的奇妙变化吧！
+          </div>
+
+          <!-- 过关后展示的科学原理卡 -->
+          <section id="science-card" class="science-card" hidden aria-live="polite">
+            <div class="science-card-head">
+              <span class="science-badge">📘 科学原理卡</span>
+              <strong id="science-title" class="science-title"></strong>
+            </div>
+            <p id="science-body" class="science-body"></p>
+            <div id="science-formula" class="science-formula"></div>
+            <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+          </section>
+        </div>
+
+        <!-- Tab 2: 日影曲线与记录 -->
+        <div id="pane-data" class="lk-rail-pane">
+          <div class="probe-status-card">
+            <div class="probe-status-head">
+              <span class="pro-badge cyan">🔭 天文测角与本影探针</span>
+              <span id="data-season-tag" class="probe-tag-pill">40°N · 夏至 +23.5°</span>
+            </div>
+            <div id="probe-summary-line" class="probe-summary-text">
+              点击画布下方「🔭 天文测角探针」拖动，可实时测量太阳高度/方位角、影长比或本影/半影光照百分比！
+            </div>
+          </div>
+
+          <!-- 实时日晷影长全天 U 形曲线 (06:00–18:00 vs cm) -->
+          <div id="shadow-chart-mount"></div>
+
+          <!-- 实时太阳高度角全天弧线 (06:00–18:00 vs °) -->
+          <div id="altitude-chart-mount"></div>
+
+          <!-- 天文观测数据记录本（支持 A/B 对比与实验报告生成） -->
+          <div id="notebook-mount"></div>
+        </div>
+
+        <!-- Tab 3: 四季穹顶与本影锥 -->
+        <div id="pane-guide" class="lk-rail-pane">
+          <section class="pro-bench-box">
+            <div class="ctrl-label-row">
+              <span class="panel-title">🚀 进阶天文观测台</span>
+              <button id="return-mission-btn" class="tiny-btn" type="button" hidden>↩ 返回闯关</button>
+            </div>
+
+            <!-- 新可视化 ① 入口卡：四季太阳轨迹穹顶 -->
+            <div class="pro-feature-card dome-card">
+              <div class="pro-card-head">
+                <span class="pro-badge amber">🌐 23.5° 地轴倾斜</span>
+                <strong class="pro-card-title">四季太阳轨迹 3D 天球穹顶</strong>
+              </div>
+              <p class="pro-card-desc">
+                同时对比<strong>夏至 (+23.5°)</strong>、<strong>春秋分 (0°)</strong>与<strong>冬至 (-23.5°)</strong>三条彩色太阳轨迹弧！切换<strong>北纬 40°N / 赤道 0° / 南纬 35°S</strong>，亲眼看正午日影如何随季节伸缩、跨赤道南北翻转！
+              </p>
+              <div class="quick-chip-row">
+                <button class="tiny-btn" type="button" data-quick-dome="summer:40">☀️ 夏至 40°N</button>
+                <button class="tiny-btn" type="button" data-quick-dome="spring:0">🌴 赤道直射 0°</button>
+                <button class="tiny-btn" type="button" data-quick-dome="winter:-35">🇦🇺 南半球盛夏</button>
+              </div>
+              <button id="launch-dome-btn" class="pro-launch-btn amber" type="button">🌐 打开四季太阳穹顶实验台</button>
+            </div>
+
+            <!-- 新可视化 ② 入口卡：本影/半影光线锥缩放刻度尺 -->
+            <div class="pro-feature-card cone-card">
+              <div class="pro-card-head">
+                <span class="pro-badge purple">🌘 几何光学剖面</span>
+                <strong class="pro-card-title">本影 / 半影光线锥缩放刻度尺</strong>
+              </div>
+              <p class="pro-card-desc">
+                放大太阳边缘切线光线，直观区分<strong>深色本影锥 (Umbra)</strong>、<strong>浅灰半影锥 (Penumbra)</strong>与<strong>伪本影 (Antumbra)</strong>！滑动地月距离 <strong>36万km → 40.5万km</strong>，亲眼揭秘日全食如何变成日环食！
+              </p>
+              <div class="quick-chip-row">
+                <button class="tiny-btn" type="button" data-quick-cone="solar:360000">🌑 36万km 日全食</button>
+                <button class="tiny-btn" type="button" data-quick-cone="solar:405000">💍 40.5万km 日环食</button>
+                <button class="tiny-btn" type="button" data-quick-cone="lunar:384400">🩸 地球本影红月亮</button>
+              </div>
+              <button id="launch-cone-btn" class="pro-launch-btn purple" type="button">🌘 打开本影锥光线剖面仪</button>
+            </div>
+          </section>
+
+          <!-- 天文光学公式与原理速查 -->
+          <section class="control-group">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">📚 天文光学公式速查</span>
+              <span class="ctrl-val cyan-val">α = 90° − |φ − δ|</span>
+            </div>
+            <div id="astro-ref-list" class="ref-card-list"></div>
+          </section>
+
+          <!-- 已解锁的 12 关科学原理档案 -->
+          <section class="control-group">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🏅 已解锁科学原理档案</span>
+              <span id="unlocked-count-val" class="ctrl-val">0 / 12</span>
+            </div>
+            <div id="unlocked-cards-list" class="unlocked-list"></div>
+          </section>
+        </div>
       </aside>
     </section>
   </main>

@@ -153,17 +153,86 @@ const AREA_ALIASES = {
   large: 3,
 };
 
+export const DRY_ICE_SUBLIMATION_C = -78.5;
+
+export const ALTITUDE_PRESSURE_PRESETS = [
+  {
+    id: 'plateau',
+    name: '珠峰高原',
+    emoji: '🏔️',
+    altitudeM: 5500,
+    pressureAtm: 0.52,
+    desc: '海拔 5500 米高寒稀薄空气（0.52 atm），气压降低，水在约 82.6℃ 就提前沸腾！',
+  },
+  {
+    id: 'sealevel',
+    name: '标准海平面',
+    emoji: '🌊',
+    altitudeM: 0,
+    pressureAtm: 1.0,
+    desc: '海拔 0 米标准大气压（1.00 atm），纯净水在 100.0℃ 沸腾。',
+  },
+  {
+    id: 'cooker',
+    name: '高压锅密闭舱',
+    emoji: '🍲',
+    altitudeM: 0,
+    pressureAtm: 2.0,
+    desc: '密闭限压阀加压至 2.00 atm，水的沸点升高到约 120.3℃，食物更快炖熟！',
+  },
+];
+
+const CLAUSIUS_R = 8.31446;
+const CLAUSIUS_DH_VAP = 41600; // J/mol（匹配 IAPWS 蒸汽表 0.3~2.5 atm 区间）
+const BOIL_T0_K = 373.15;
+
 /**
- * 根据摄氏温度判断水的三态：
- * <= 0℃ -> 'solid' (冰)
- * 1..99℃ (0 < tempC < 100) -> 'liquid' (水)
- * >= 100℃ -> 'gas' (水蒸气)
+ * 基于简化克劳修斯-克拉佩龙方程（Clausius–Clapeyron）计算不同气压下水的沸点（℃）。
+ * - 0.52 atm（海拔 5500m 珠峰高原）≈ 82.7℃
+ * - 0.57 atm（高海拔营地）≈ 85.0℃
+ * - 1.00 atm（标准海平面）= 100.0℃
+ * - 2.00 atm（高压锅密闭舱）≈ 120.3℃
  */
-export function getWaterState(tempC) {
+export function computeBoilingPointC(pressureAtm = 1.0) {
+  const raw = Number(pressureAtm);
+  const p = Number.isFinite(raw) ? Math.max(0.1, Math.min(5.0, raw)) : 1.0;
+  if (Math.abs(p - 1.0) < 1e-9) return 100.0;
+  const invT = (1 / BOIL_T0_K) - (CLAUSIUS_R / CLAUSIUS_DH_VAP) * Math.log(p);
+  const tempC = (1 / invT) - 273.15;
+  return Math.round(tempC * 10) / 10;
+}
+
+/**
+ * 根据气压估算对应海拔高度（米）；气压 >= 1.0 atm 视为海平面或加压密闭舱（0 m）。
+ */
+export function computeAltitudeFromPressure(pressureAtm = 1.0) {
+  const raw = Number(pressureAtm);
+  const p = Number.isFinite(raw) ? Math.max(0.1, Math.min(5.0, raw)) : 1.0;
+  if (p >= 1.0) return 0;
+  return Math.round(-8400 * Math.log(p));
+}
+
+/**
+ * 计算分子均方根热运动速率（m/s），体现温度越高分子平均动能越大。
+ */
+export function computeMolecularSpeedMs(tempC = 20, molarMassKg = 0.018015) {
+  const t = Number.isFinite(Number(tempC)) ? Number(tempC) : 20;
+  const tK = Math.max(80, t + 273.15);
+  return Math.round(Math.sqrt((3 * CLAUSIUS_R * tK) / molarMassKg));
+}
+
+/**
+ * 根据摄氏温度（及可选气压）判断水的三态：
+ * <= 0℃ -> 'solid' (冰)
+ * (0, boilingPointC) -> 'liquid' (水)
+ * >= boilingPointC (标准气压为 100℃) -> 'gas' (水蒸气)
+ */
+export function getWaterState(tempC, pressureAtm = 1.0) {
   const t = Number(tempC);
   if (!Number.isFinite(t)) return 'liquid';
   if (t <= 0) return 'solid';
-  if (t >= 100) return 'gas';
+  const boilC = pressureAtm === 1.0 ? 100 : computeBoilingPointC(pressureAtm);
+  if (t >= boilC) return 'gas';
   return 'liquid';
 }
 
@@ -647,4 +716,568 @@ export function evaluateSandboxStep(prevSim = createSandboxState(), patch = {}) 
     discoveredCount: discoveredTransitions.length,
     totalTransitions: ALL_TRANSITIONS.length,
   };
+}
+
+// ============================================================================
+// Pro 热学扩展引擎：潜热平台升温/降温曲线、干冰升华/凝华霜晶、空间红外测温
+// ============================================================================
+
+const CURVE_CONSTANTS = {
+  cIce: 0.16,
+  latentMelt: 4.6,
+  cLiquid: 0.085,
+  latentBoil: 6.8,
+  cSteam: 0.14,
+  minTempC: -30,
+  maxTempC: 130,
+};
+
+function clampFloat(val, min, max, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function classifyCurvePhase(tempC, meltFrac, boilFrac, boilingPointC, heatPower = 0) {
+  if (tempC < -1e-6 || (Math.abs(tempC) <= 1e-6 && meltFrac <= 1e-6 && heatPower <= 0)) {
+    return {
+      phase: 'solid',
+      latentStatus: 'none',
+      isPlateau: false,
+      plateauLabel: '固态冰升降温',
+    };
+  }
+  if (Math.abs(tempC) <= 1e-4 && ((meltFrac > 1e-6 && meltFrac < 1 - 1e-6) || (heatPower > 0 && meltFrac < 1 - 1e-6) || (heatPower < 0 && meltFrac > 1e-6))) {
+    const latentStatus = heatPower < 0 ? 'freezing' : 'melting';
+    return {
+      phase: 'melting_plateau',
+      latentStatus,
+      isPlateau: true,
+      plateauLabel: latentStatus === 'freezing'
+        ? '0℃ 冰水共存 · 凝固放热平台'
+        : '0℃ 冰水共存 · 熔化吸热平台',
+    };
+  }
+  if (tempC > 1e-4 && tempC < boilingPointC - 1e-4) {
+    return {
+      phase: 'liquid',
+      latentStatus: 'none',
+      isPlateau: false,
+      plateauLabel: '液态水升降温',
+    };
+  }
+  if (Math.abs(tempC - boilingPointC) <= 1e-4 && ((boilFrac > 1e-6 && boilFrac < 1 - 1e-6) || (heatPower > 0 && boilFrac < 1 - 1e-6) || (heatPower < 0 && boilFrac > 1e-6))) {
+    const latentStatus = heatPower < 0 ? 'condensing' : 'boiling';
+    return {
+      phase: 'boiling_plateau',
+      latentStatus,
+      isPlateau: true,
+      plateauLabel: latentStatus === 'condensing'
+        ? `${boilingPointC.toFixed(1)}℃ 气液共存 · 液化放热平台`
+        : `${boilingPointC.toFixed(1)}℃ 气液共存 · 沸腾吸热平台`,
+    };
+  }
+  if (tempC >= boilingPointC - 1e-6 && boilFrac >= 1 - 1e-6) {
+    return {
+      phase: 'gas',
+      latentStatus: 'none',
+      isPlateau: false,
+      plateauLabel: '水蒸气过热区',
+    };
+  }
+  return {
+    phase: tempC <= 0 ? 'solid' : 'liquid',
+    latentStatus: 'none',
+    isPlateau: false,
+    plateauLabel: tempC <= 0 ? '固态冰区' : '液态水区',
+  };
+}
+
+/**
+ * 创建升温/降温潜热曲线初始状态。
+ */
+export function createHeatingCurveState(options = {}) {
+  const pressureAtm = clampFloat(options.pressureAtm, 0.2, 4.0, 1.0);
+  const boilingPointC = computeBoilingPointC(pressureAtm);
+  const minTempC = clampFloat(options.minTempC, -60, 0, CURVE_CONSTANTS.minTempC);
+  const maxTempC = clampFloat(options.maxTempC, 80, 160, CURVE_CONSTANTS.maxTempC);
+  const tempC = clampFloat(options.startTempC ?? options.tempC, minTempC, maxTempC, -20);
+
+  let meltFrac;
+  let boilFrac;
+  if (tempC < 0) {
+    meltFrac = 0;
+    boilFrac = 0;
+  } else if (Math.abs(tempC) <= 1e-6) {
+    meltFrac = clampFloat(options.meltFrac, 0, 1, 0);
+    boilFrac = 0;
+  } else if (tempC < boilingPointC) {
+    meltFrac = 1;
+    boilFrac = 0;
+  } else if (Math.abs(tempC - boilingPointC) <= 1e-6) {
+    meltFrac = 1;
+    boilFrac = clampFloat(options.boilFrac, 0, 1, 0);
+  } else {
+    meltFrac = 1;
+    boilFrac = 1;
+  }
+
+  const info = classifyCurvePhase(tempC, meltFrac, boilFrac, boilingPointC, 0);
+  return {
+    timeS: clampFloat(options.timeS, 0, 10000, 0),
+    tempC: Math.round(tempC * 100) / 100,
+    meltFrac: Math.round(meltFrac * 1000) / 1000,
+    boilFrac: Math.round(boilFrac * 1000) / 1000,
+    pressureAtm: Math.round(pressureAtm * 100) / 100,
+    boilingPointC,
+    heatEnergyKJ: clampFloat(options.heatEnergyKJ, -10000, 10000, 0),
+    minTempC,
+    maxTempC,
+    ...info,
+  };
+}
+
+/**
+ * 潜热平台升温/降温曲线单步推进：
+ * - 加热（heatPower > 0）：固态冰升温 → 0℃ 熔化潜热平台（温度保持 0℃）→ 液态水升温 → 沸点汽化潜热平台（温度保持 T_boil）→ 过热蒸汽
+ * - 冷却（heatPower < 0）：蒸汽降温 → 沸点液化潜热平台 → 液态水降温 → 0℃ 凝固潜热平台 → 固态冰降温
+ */
+export function computeHeatingCurveStep(prevState, options = {}) {
+  const base = prevState && prevState.meltFrac !== undefined
+    ? prevState
+    : createHeatingCurveState(prevState || {});
+
+  const dt = Math.max(0, clampFloat(options.dt, 0, 10, 0.25));
+  const heatPower = clampFloat(options.heatPower, -5, 5, 1.0);
+  const pressureAtm = options.pressureAtm !== undefined
+    ? clampFloat(options.pressureAtm, 0.2, 4.0, base.pressureAtm)
+    : base.pressureAtm;
+  const boilingPointC = computeBoilingPointC(pressureAtm);
+  const minTempC = base.minTempC ?? CURVE_CONSTANTS.minTempC;
+  const maxTempC = base.maxTempC ?? CURVE_CONSTANTS.maxTempC;
+
+  let tempC = Number(base.tempC);
+  let meltFrac = Number(base.meltFrac);
+  let boilFrac = Number(base.boilFrac);
+
+  // 若实验过程中实时改变了气压，使沸点移动：修正液体/蒸汽状态边界
+  if (tempC > boilingPointC && boilFrac < 1) {
+    tempC = boilingPointC;
+  } else if (tempC < boilingPointC && boilFrac > 0) {
+    boilFrac = 0;
+  }
+
+  let remainingQ = heatPower * dt;
+  const { cIce, latentMelt, cLiquid, latentBoil, cSteam } = CURVE_CONSTANTS;
+  let guard = 0;
+
+  while (Math.abs(remainingQ) > 1e-7 && guard < 12) {
+    guard += 1;
+    if (remainingQ > 0) {
+      if (tempC < -1e-6) {
+        const need = (0 - tempC) * cIce;
+        if (remainingQ >= need) {
+          tempC = 0;
+          remainingQ -= need;
+        } else {
+          tempC += remainingQ / cIce;
+          remainingQ = 0;
+        }
+      } else if (Math.abs(tempC) <= 1e-6 && meltFrac < 1 - 1e-6) {
+        const need = (1 - meltFrac) * latentMelt;
+        if (remainingQ >= need) {
+          meltFrac = 1;
+          tempC = 0;
+          remainingQ -= need;
+        } else {
+          meltFrac += remainingQ / latentMelt;
+          tempC = 0;
+          remainingQ = 0;
+        }
+      } else if (tempC < boilingPointC - 1e-6) {
+        meltFrac = 1;
+        const need = (boilingPointC - tempC) * cLiquid;
+        if (remainingQ >= need) {
+          tempC = boilingPointC;
+          remainingQ -= need;
+        } else {
+          tempC += remainingQ / cLiquid;
+          remainingQ = 0;
+        }
+      } else if (Math.abs(tempC - boilingPointC) <= 1e-6 && boilFrac < 1 - 1e-6) {
+        meltFrac = 1;
+        const need = (1 - boilFrac) * latentBoil;
+        if (remainingQ >= need) {
+          boilFrac = 1;
+          tempC = boilingPointC;
+          remainingQ -= need;
+        } else {
+          boilFrac += remainingQ / latentBoil;
+          tempC = boilingPointC;
+          remainingQ = 0;
+        }
+      } else {
+        meltFrac = 1;
+        boilFrac = 1;
+        const need = Math.max(0, (maxTempC - tempC) * cSteam);
+        if (remainingQ >= need) {
+          tempC = maxTempC;
+          remainingQ = 0;
+        } else {
+          tempC += remainingQ / cSteam;
+          remainingQ = 0;
+        }
+      }
+    } else {
+      const coolQ = -remainingQ;
+      if (tempC > boilingPointC + 1e-6) {
+        const need = (tempC - boilingPointC) * cSteam;
+        if (coolQ >= need) {
+          tempC = boilingPointC;
+          remainingQ += need;
+        } else {
+          tempC -= coolQ / cSteam;
+          remainingQ = 0;
+        }
+      } else if (Math.abs(tempC - boilingPointC) <= 1e-6 && boilFrac > 1e-6) {
+        const need = boilFrac * latentBoil;
+        if (coolQ >= need) {
+          boilFrac = 0;
+          tempC = boilingPointC;
+          remainingQ += need;
+        } else {
+          boilFrac -= coolQ / latentBoil;
+          tempC = boilingPointC;
+          remainingQ = 0;
+        }
+      } else if (tempC > 1e-6) {
+        boilFrac = 0;
+        const need = tempC * cLiquid;
+        if (coolQ >= need) {
+          tempC = 0;
+          remainingQ += need;
+        } else {
+          tempC -= coolQ / cLiquid;
+          remainingQ = 0;
+        }
+      } else if (Math.abs(tempC) <= 1e-6 && meltFrac > 1e-6) {
+        boilFrac = 0;
+        const need = meltFrac * latentMelt;
+        if (coolQ >= need) {
+          meltFrac = 0;
+          tempC = 0;
+          remainingQ += need;
+        } else {
+          meltFrac -= coolQ / latentMelt;
+          tempC = 0;
+          remainingQ = 0;
+        }
+      } else {
+        meltFrac = 0;
+        boilFrac = 0;
+        const need = Math.max(0, (tempC - minTempC) * cIce);
+        if (coolQ >= need) {
+          tempC = minTempC;
+          remainingQ = 0;
+        } else {
+          tempC -= coolQ / cIce;
+          remainingQ = 0;
+        }
+      }
+    }
+  }
+
+  tempC = Math.max(minTempC, Math.min(maxTempC, tempC));
+  meltFrac = Math.max(0, Math.min(1, meltFrac));
+  boilFrac = Math.max(0, Math.min(1, boilFrac));
+
+  const info = classifyCurvePhase(tempC, meltFrac, boilFrac, boilingPointC, heatPower);
+  const timeS = Math.round(((base.timeS || 0) + dt) * 100) / 100;
+  const heatEnergyKJ = Math.round(((base.heatEnergyKJ || 0) + heatPower * dt * 10) * 10) / 10;
+
+  return {
+    timeS,
+    tempC: Math.round(tempC * 100) / 100,
+    meltFrac: Math.round(meltFrac * 1000) / 1000,
+    boilFrac: Math.round(boilFrac * 1000) / 1000,
+    pressureAtm: Math.round(pressureAtm * 100) / 100,
+    boilingPointC,
+    heatEnergyKJ,
+    minTempC,
+    maxTempC,
+    ...info,
+  };
+}
+
+/**
+ * 干冰升华（-78.5℃ 固态 CO₂ 直接变气态，跳过液态）与金属杯凝华霜晶物理计算。
+ */
+export function computeDryIceState(options = {}) {
+  const benchMode = options.benchMode === 'frost' ? 'frost' : 'sublimation';
+
+  if (benchMode === 'frost') {
+    const cupTempC = clampNum(options.cupTempC, -30, 25, -14);
+    const humidityPct = clampNum(options.humidityPct, 15, 98, 80);
+    const roomTempC = clampNum(options.roomTempC, 10, 35, 22);
+    const frosting = cupTempC <= 0 && humidityPct >= 45;
+    const heavyFrost = cupTempC <= -10 && humidityPct >= 50;
+    const dewOnly = cupTempC > 0 && cupTempC <= 12 && humidityPct >= 45;
+    const frostRate = frosting
+      ? Math.round(clampFloat(((0 - cupTempC) / 25) * (humidityPct / 100) * 1.35, 0.08, 1, 0.5) * 100) / 100
+      : 0;
+    const crystalDensity = frosting
+      ? Math.round(clampFloat(0.2 + ((0 - cupTempC) / 22) * (humidityPct / 100), 0.15, 1, 0.6) * 100) / 100
+      : 0;
+
+    let summary = '金属杯温度较高或空气较干燥，杯壁保持干爽无结霜。';
+    if (heavyFrost) {
+      summary = `极冷金属杯（${cupTempC}℃）遭遇湿润空气（湿度 ${humidityPct}%），水蒸气跳过液态直接凝华长出璀璨六角白霜晶体！`;
+    } else if (frosting) {
+      summary = `金属杯低于冰点（${cupTempC}℃），空气中水蒸气开始在杯壁凝华出薄霜，继续降温到 -10℃ 以下白霜更密！`;
+    } else if (dewOnly) {
+      summary = `金属杯在 0℃ 以上偏冷（${cupTempC}℃），空气水蒸气液化结出透明小露珠（液化，而非凝华白霜）。`;
+    }
+
+    return {
+      benchMode: 'frost',
+      sublimationTempC: DRY_ICE_SUBLIMATION_C,
+      cupTempC,
+      humidityPct,
+      roomTempC,
+      frosting,
+      heavyFrost,
+      dewOnly,
+      frostRate,
+      crystalDensity,
+      processId: frosting ? 'deposition' : (dewOnly ? 'condensation' : null),
+      phasePath: frosting ? 'gas->solid' : (dewOnly ? 'gas->liquid' : 'gas->gas'),
+      skipsLiquid: frosting,
+      summary,
+    };
+  }
+
+  const pellets = clampNum(options.pellets, 0, 6, 3);
+  const medium = options.medium === 'air' ? 'air' : 'water';
+  const mediumTempC = clampNum(options.mediumTempC, -20, 80, 45);
+  const tempDelta = Math.max(0, mediumTempC - DRY_ICE_SUBLIMATION_C);
+  const mediumGain = medium === 'water' ? 1.45 : 0.68;
+  const sublimating = pellets > 0 && mediumTempC > DRY_ICE_SUBLIMATION_C;
+  const sublimationRate = sublimating
+    ? Math.round(pellets * (tempDelta / 100) * mediumGain * 100) / 100
+    : 0;
+  const fogDensity = sublimating
+    ? Math.round(clampFloat((sublimationRate / 4.2) * (medium === 'water' ? 1.15 : 0.7), 0.14, 1, 0.5) * 100) / 100
+    : 0;
+
+  let summary = '点击「投入干冰块」，把 -78.5℃ 的固态二氧化碳放入容器观察直接升华！';
+  if (sublimating) {
+    summary = medium === 'water'
+      ? `${pellets} 颗 -78.5℃ 干冰在 ${mediumTempC}℃ 温水中剧烈吸热，跳过液态直接升华为 CO₂ 气体！冷雾比空气重，沿杯口瀑布般向下倾泻。`
+      : `${pellets} 颗 -78.5℃ 干冰在 ${mediumTempC}℃ 空气中直接升华成 CO₂ 气体（跳过液态），周围水汽遇冷凝出贴地流动的冷白雾！`;
+  }
+
+  return {
+    benchMode: 'sublimation',
+    sublimationTempC: DRY_ICE_SUBLIMATION_C,
+    pellets,
+    medium,
+    mediumTempC,
+    co2SurfaceTempC: pellets > 0 ? DRY_ICE_SUBLIMATION_C : mediumTempC,
+    sublimating,
+    sublimationRate,
+    fogDensity,
+    heavySinking: sublimating,
+    processId: sublimating ? 'sublimation' : null,
+    phasePath: sublimating ? 'solid->gas' : 'solid->solid',
+    skipsLiquid: true,
+    summary,
+  };
+}
+
+/**
+ * 红外点温枪（CanvasProbe）空间温度场采样器：
+ * 根据画布归一化坐标 (nx, ny) 与当前实验场景，返回局部实测温度、区域名称、局部物态与分子热运动速率。
+ */
+export function sampleThermalProbe(context = {}, nx = 0.5, ny = 0.5) {
+  const x = clampFloat(nx, 0, 1, 0.5);
+  const y = clampFloat(ny, 0, 1, 0.5);
+  const scene = context.scene || 'beaker';
+  const tempC = Number.isFinite(Number(context.tempC)) ? Number(context.tempC) : 22;
+  const skyTempC = Number.isFinite(Number(context.skyTempC)) ? Number(context.skyTempC) : 20;
+  const pressureAtm = Number.isFinite(Number(context.pressureAtm)) ? Number(context.pressureAtm) : 1.0;
+  const boilC = computeBoilingPointC(pressureAtm);
+  const showMicro = context.showMicroscope !== false;
+  const macroMaxX = showMicro ? 0.59 : 0.88;
+
+  const pack = (localTemp, zoneLabel, phaseLabel, molarMass = 0.018015) => {
+    const rounded = Math.round(localTemp * 10) / 10;
+    const speedMs = computeMolecularSpeedMs(rounded, molarMass);
+    let accent = '#34d399';
+    if (rounded <= -40) accent = '#a78bfa';
+    else if (rounded <= 0) accent = '#38bdf8';
+    else if (rounded <= 15) accent = '#22d3ee';
+    else if (rounded >= boilC - 2) accent = '#ef4444';
+    else if (rounded >= 55) accent = '#fb923c';
+    return {
+      tempC: rounded,
+      zoneLabel,
+      phaseLabel,
+      speedMs,
+      accent,
+      valueText: `${rounded.toFixed(1)} ℃`,
+      subText: `${zoneLabel} · ${phaseLabel} (${speedMs}m/s)`,
+    };
+  };
+
+  // 若探针拖到右侧温度计或微观镜头区域，读取样本核心温度
+  if (x > macroMaxX) {
+    if (scene === 'dryice') {
+      const t = context.subMode === 'frost'
+        ? (context.cupTempC ?? -14)
+        : ((context.pellets ?? 0) > 0 ? DRY_ICE_SUBLIMATION_C : (context.mediumTempC ?? 45));
+      return pack(t, '样本微镜区', context.subMode === 'frost' ? '凝华霜晶样本' : 'CO₂ 升华样本', context.subMode === 'frost' ? 0.018015 : 0.04401);
+    }
+    const st = getWaterState(tempC, pressureAtm);
+    return pack(tempC, '微观样本区', STATE_INFO[st].shortName);
+  }
+
+  // 归一化到宏观区域局部坐标 (lx, ly) in [0, 1]
+  const lx = clampFloat((x - 0.015) / Math.max(0.2, macroMaxX - 0.015), 0, 1, 0.5);
+  const ly = clampFloat((y - 0.025) / 0.95, 0, 1, 0.5);
+
+  if (scene === 'dryice') {
+    if (context.subMode === 'frost') {
+      const cupT = Number(context.cupTempC ?? -14);
+      const hum = Number(context.humidityPct ?? 80);
+      const inCup = Math.abs(lx - 0.52) < 0.22 && ly > 0.36 && ly < 0.78;
+      const onRim = Math.abs(lx - 0.52) < 0.28 && ly > 0.34 && ly < 0.80 && !inCup;
+      if (inCup) {
+        return pack(cupT - 1.5, '金属杯内冰盐槽', cupT <= 0 ? '极冷冰盐浴' : '冷水内芯');
+      }
+      if (onRim) {
+        const phase = cupT <= 0 && hum >= 45 ? '凝华白霜晶体' : (cupT <= 12 && hum >= 45 ? '液化小露珠' : '金属杯外壁');
+        return pack(cupT + 0.8, '金属杯外壁', phase);
+      }
+      return pack(22 - (1 - Math.abs(lx - 0.52)) * 2, '湿润室内空气', `水汽湿度 ${hum}%`);
+    }
+    // 干冰升华造雾台
+    const pellets = Number(context.pellets ?? 3);
+    const medT = Number(context.mediumTempC ?? 45);
+    const isWater = context.medium !== 'air';
+    const inPelletZone = pellets > 0 && Math.abs(lx - 0.52) < 0.19 && ly > 0.54 && ly < 0.74;
+    const inVessel = Math.abs(lx - 0.52) < 0.24 && ly > 0.36 && ly < 0.76;
+    const inFogPlume = pellets > 0 && ((Math.abs(lx - 0.52) < 0.42 && ly > 0.26 && ly < 0.86) && !inVessel);
+    if (inPelletZone) {
+      return pack(DRY_ICE_SUBLIMATION_C, '干冰颗粒核心', '固态 CO₂ 直接升华', 0.04401);
+    }
+    if (inVessel) {
+      const cooled = isWater ? Math.max(4, medT - pellets * 3.5) : Math.max(-35, medT - pellets * 9);
+      return pack(cooled, isWater ? '干冰温水浴' : '干冰冷气槽', isWater ? '剧烈冒 CO₂ 气泡' : '低温 CO₂ 气体', isWater ? 0.018015 : 0.04401);
+    }
+    if (inFogPlume) {
+      const fogT = Math.max(-18, 8 - pellets * 3.2 + (ly - 0.5) * 8);
+      return pack(fogT, '下沉白雾瀑布', 'CO₂ 携微小水滴', 0.04401);
+    }
+    return pack(22.0, '实验台空气', '常温空气');
+  }
+
+  if (scene === 'weather' || scene === 'waterCycle') {
+    if (ly < 0.42) {
+      const phase = skyTempC <= -5 ? '高空冰晶雪花' : (skyTempC <= 10 ? '高空液化云滴' : '高空湿润气流');
+      return pack(skyTempC, '高空云层区', phase);
+    }
+    if (ly > 0.72 && lx < 0.58) {
+      return pack(tempC, '受热湖海表面', tempC >= 30 ? '强烈蒸发水面' : '液态湖面');
+    }
+    const midT = tempC * 0.55 + skyTempC * 0.45;
+    return pack(midT, '水汽上升气流', '上升水蒸气');
+  }
+
+  if (scene === 'cola') {
+    if (Math.abs(lx - 0.5) < 0.16 && ly > 0.36 && ly < 0.82) {
+      const phase = tempC >= 24 && skyTempC <= 6 ? '外壁液化水珠' : '冰镇铝罐表面';
+      return pack(skyTempC, '冰可乐罐壁', phase);
+    }
+    return pack(tempC, '室内暖湿空气', '气态水蒸气');
+  }
+
+  if (scene === 'breath') {
+    if (lx > 0.35 && lx < 0.76 && ly > 0.42 && ly < 0.72) {
+      const mixT = 36 * 0.55 + skyTempC * 0.45;
+      return pack(mixT, '口鼻呼气羽流', skyTempC <= 5 ? '液化白雾小水滴' : '透明水蒸气');
+    }
+    return pack(skyTempC, '室外环境空气', skyTempC <= 0 ? '严寒空气' : '室外空气');
+  }
+
+  if (scene === 'mirror') {
+    if (lx < 0.42 && ly > 0.38 && ly < 0.66) {
+      return pack(tempC, '吹风机热风口', tempC >= 45 ? '高速暖风气流' : '常温气流');
+    }
+    if (lx > 0.4 && lx < 0.78 && ly > 0.18 && ly < 0.72) {
+      return pack(20 + (tempC - 20) * 0.55, '浴室玻璃镜面', tempC >= 45 ? '水膜快速蒸发' : '凝结白雾水珠');
+    }
+    return pack(24, '浴室空气', '潮湿空气');
+  }
+
+  if (scene === 'clothesline' || scene === 'towel') {
+    if (ly < 0.28 && (lx < 0.25 || lx > 0.75)) {
+      return pack(tempC + 8, '太阳辐射区', '热辐射供能');
+    }
+    if (Math.abs(lx - 0.55) < 0.24 && ly > 0.30 && ly < 0.68) {
+      // 蒸发吸热，湿布表面比气温略低 2~4℃
+      return pack(tempC - 2.5, '湿织物蒸发面', '蒸发吸热降温');
+    }
+    return pack(tempC, '周围气流环境', '空气对流');
+  }
+
+  // 默认：beaker / sandbox / pressure（烧杯 / 高原气压 / 高压锅）
+  const st = getWaterState(tempC, pressureAtm);
+  const inFlameOrIce = Math.abs(lx - 0.52) < 0.20 && ly > 0.68 && ly < 0.88;
+  const inBeakerCore = Math.abs(lx - 0.52) < 0.24 && ly >= 0.38 && ly <= 0.68;
+  const inSteamZone = Math.abs(lx - 0.52) < 0.24 && ly >= 0.18 && ly < 0.38;
+  const inLidOrCloud = Math.abs(lx - 0.52) < 0.28 && ly < 0.18;
+
+  if (inFlameOrIce) {
+    if (tempC <= 5) {
+      return pack(Math.min(-4, tempC - 4), '冰块制冷槽', '吸热制冷源');
+    }
+    if (tempC > 26) {
+      const flameT = Math.min(320, 120 + (tempC - 26) * 2.1);
+      return pack(flameT, '酒精灯外焰区', '高温热源辐射');
+    }
+    return pack(24.0, '酒精灯底座', '未点燃常温');
+  }
+
+  if (inLidOrCloud && (scene === 'sandbox' || context.hasSkyTemp)) {
+    const phase = skyTempC <= -5 ? '极冷凝华面' : (skyTempC <= 10 ? '低温液化冷凝面' : '上方冷盖/云层');
+    return pack(skyTempC, '冷盖/高空云层', phase);
+  }
+
+  if (inBeakerCore) {
+    // 烧杯内部存在轻微垂直热对流梯度（底部略高，顶层略低）
+    const grad = tempC > 26 ? (ly - 0.52) * 5.0 : 0;
+    if (context.plateauPhase === 'melting_plateau') {
+      return pack(0.0, '冰水共存界面', '0℃ 熔化/凝固潜热平台');
+    }
+    if (context.plateauPhase === 'boiling_plateau') {
+      return pack(boilC, '沸腾气液核心', `${boilC.toFixed(1)}℃ 沸腾潜热平台`);
+    }
+    if (st === 'solid') {
+      return pack(tempC, '烧杯固态冰芯', '固态冰晶格');
+    }
+    if (st === 'gas') {
+      return pack(Math.max(boilC, tempC + grad * 0.4), '剧烈沸腾区', `气液沸腾 (${pressureAtm.toFixed(2)} atm)`);
+    }
+    return pack(clampFloat(tempC + grad, 0.2, boilC - 0.2, tempC), '烧杯液态水核心', '液态热对流');
+  }
+
+  if (inSteamZone) {
+    if (tempC >= 55) {
+      const steamT = Math.min(tempC, boilC) - (0.38 - ly) * 45;
+      return pack(Math.max(28, steamT), '上升水蒸气羽流', tempC >= boilC ? '高温蒸汽柱' : '温热蒸发水汽');
+    }
+    return pack(22 + (tempC - 22) * 0.2, '烧杯上方空气', '环境空气');
+  }
+
+  return pack(22.0, '实验室空气', `标准室温 (${pressureAtm.toFixed(2)} atm)`);
 }

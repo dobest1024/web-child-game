@@ -12,8 +12,16 @@ import {
   evaluateMission,
   calculateStars,
   sanitizeProgress,
+  classifyDetailedPH,
+  solveAcidBaseEquilibrium,
+  computeTitrationStep,
+  generateTitrationCurve,
+  computeIonCounts,
+  LIFE_SCENARIOS,
+  evaluateLifeScenario,
+  sampleProbeAtPH,
 } from '../engine.js';
-import { CHAPTERS, LEVELS, SANDBOX_MODE } from '../levels.js';
+import { CHAPTERS, LEVELS, SANDBOX_MODE, POE_PROMPTS, ION_GUIDE_CARDS } from '../levels.js';
 import { VOICE_MAP, VOICE_SCRIPTS } from '../voice-map.js';
 
 test('Acid-Base Lab Chemistry & Mission Engine', async (t) => {
@@ -283,5 +291,167 @@ test('Acid-Base Lab Chemistry & Mission Engine', async (t) => {
       seen.add(entry.key);
       assert.ok(typeof entry.text === 'string' && entry.text.length >= 10);
     }
+  });
+
+  await t.test('computeTitrationStep produces classic S-curve jump across pH 7, weak-acid buffering, and water dilution', () => {
+    // 1. 强酸 (pH 2.0) + 强碱滴定：经典锐跃 S 型曲线
+    const step0 = computeTitrationStep({ initialPH: 2.0, titrantType: 'base', drops: 0, curveMode: 'strong' });
+    const step5 = computeTitrationStep({ initialPH: 2.0, titrantType: 'base', drops: 5, curveMode: 'strong' });
+    const step9 = computeTitrationStep({ initialPH: 2.0, titrantType: 'base', drops: 9, curveMode: 'strong' });
+    const step10 = computeTitrationStep({ initialPH: 2.0, titrantType: 'base', drops: 10, curveMode: 'strong' });
+    const step11 = computeTitrationStep({ initialPH: 2.0, titrantType: 'base', drops: 11, curveMode: 'strong' });
+    const step16 = computeTitrationStep({ initialPH: 2.0, titrantType: 'base', drops: 16, curveMode: 'strong' });
+
+    assert.equal(step0.ph, 2.0);
+    assert.ok(step5.ph > step0.ph && step5.ph < 3.0);
+    assert.ok(step9.ph > step5.ph && step9.ph < 4.0);
+    assert.equal(step10.ph, 7.0);
+    assert.equal(step10.classification, 'neutral');
+    assert.equal(step10.isNearEquivalence, true);
+    assert.ok(step11.ph > 10.0, `Expected sharp S-curve jump past pH 10 at drop 11, got ${step11.ph}`);
+    assert.ok(step16.ph > step11.ph && step16.ph < 13.0);
+
+    // 验证等当点附近单滴跳变斜率显著大于前后平缓区（真正的 S 型曲线！）
+    const jumpNearEq = step11.ph - step9.ph;
+    const slopeEarly = step5.ph - step0.ph;
+    const slopeLate = step16.ph - step11.ph;
+    assert.ok(jumpNearEq > slopeEarly * 4, `Expected sharp S jump (${jumpNearEq}) >> early slope (${slopeEarly})`);
+    assert.ok(jumpNearEq > slopeLate * 4, `Expected sharp S jump (${jumpNearEq}) >> late slope (${slopeLate})`);
+
+    // 2. 反向强碱 (pH 12.0) + 强酸滴定：镜像下降 S 型曲线
+    const baseEq = computeTitrationStep({ initialPH: 12.0, titrantType: 'acid', drops: 10, curveMode: 'strong' });
+    const basePast = computeTitrationStep({ initialPH: 12.0, titrantType: 'acid', drops: 11, curveMode: 'strong' });
+    assert.equal(baseEq.ph, 7.0);
+    assert.ok(basePast.ph < 4.0);
+
+    // 3. 纯净水稀释：向 7 靠拢但绝不越过 7
+    const waterAcid = computeTitrationStep({ initialPH: 2.0, titrantType: 'water', drops: 20, curveMode: 'strong' });
+    assert.ok(waterAcid.ph > 2.0 && waterAcid.ph < 7.0);
+    const waterBase = computeTitrationStep({ initialPH: 12.0, titrantType: 'water', drops: 20, curveMode: 'strong' });
+    assert.ok(waterBase.ph < 12.0 && waterBase.ph > 7.0);
+
+    // 4. 多试剂反向回调（dropsAdded）
+    const overshoot = computeTitrationStep({
+      initialPH: 2.0,
+      dropsAdded: { base: 14 },
+      curveMode: 'strong',
+    });
+    const pulledBack = computeTitrationStep({
+      initialPH: 2.0,
+      dropsAdded: { base: 14, acid: 4 },
+      curveMode: 'strong',
+    });
+    assert.ok(overshoot.ph > 10.5);
+    assert.equal(pulledBack.ph, 7.0);
+
+    // 5. Henderson-Hasselbalch 弱酸半等当点 pH ≈ pKa
+    const halfEqAcetic = solveAcidBaseEquilibrium({
+      strongBaseM: 0.005,
+      weakAcids: [{ c: 0.01, pKa: 4.76 }],
+    });
+    assert.ok(Math.abs(halfEqAcetic - 4.76) < 0.05, `Expected half-equivalence pH ≈ 4.76, got ${halfEqAcetic}`);
+
+    // 6. 批量曲线生成
+    const curve = generateTitrationCurve({ initialPH: 2.0, titrantType: 'base', maxDrops: 15, step: 1, curveMode: 'strong' });
+    assert.equal(curve.length, 16);
+    assert.equal(curve[0].y, 2.0);
+    assert.equal(curve[10].y, 7.0);
+  });
+
+  await t.test('computeIonCounts models [H+], [OH-], Kw equilibrium, and particle counts accurately', () => {
+    const acidIons = computeIonCounts(2.0, 28);
+    const neutralIons = computeIonCounts(7.0, 28);
+    const baseIons = computeIonCounts(12.0, 28);
+
+    // 粒子总数守恒
+    for (const s of [acidIons, neutralIons, baseIons]) {
+      assert.equal(s.hCount + s.ohCount + s.h2oCount, 28);
+      assert.ok(Math.abs(s.hConc * s.ohConc - 1e-14) < 1e-24);
+    }
+
+    // 酸性 H+ 占主导；中性 H+ == OH- 且 H2O 最多；碱性 OH- 占主导
+    assert.equal(acidIons.dominantIon, 'H+');
+    assert.ok(acidIons.hCount > acidIons.ohCount * 5);
+    assert.equal(neutralIons.dominantIon, 'balanced');
+    assert.equal(neutralIons.hCount, neutralIons.ohCount);
+    assert.ok(neutralIons.h2oCount > acidIons.h2oCount);
+    assert.equal(baseIons.dominantIon, 'OH-');
+    assert.ok(baseIons.ohCount > baseIons.hCount * 5);
+  });
+
+  await t.test('classifyDetailedPH and sampleProbeAtPH support 5-tier classification and 3-indicator predictions', () => {
+    assert.equal(classifyDetailedPH(1.5).label, '强酸');
+    assert.equal(classifyDetailedPH(4.5).label, '弱酸');
+    assert.equal(classifyDetailedPH(7.0).label, '中性');
+    assert.equal(classifyDetailedPH(9.0).label, '弱碱');
+    assert.equal(classifyDetailedPH(12.5).label, '强碱');
+
+    const probeAcid = sampleProbeAtPH(2.2, '柠檬汁');
+    assert.equal(probeAcid.valueText, 'pH 2.20 · 强酸');
+    assert.match(probeAcid.subText, /甘蓝:鲜红色/);
+    assert.match(probeAcid.subText, /石蕊:红色/);
+    assert.match(probeAcid.subText, /酚酞:无色/);
+
+    const probeBase = sampleProbeAtPH(10.2, '肥皂水');
+    assert.equal(probeBase.valueText, 'pH 10.20 · 弱碱');
+    assert.match(probeBase.subText, /酚酞:深粉红色/);
+  });
+
+  await t.test('LIFE_SCENARIOS (antacid & acidRain) validate realistic therapeutic and soil remediation targets', () => {
+    assert.ok(LIFE_SCENARIOS.antacid && LIFE_SCENARIOS.acidRain);
+    assert.equal(SANDBOX_MODE.lifePresets.length, 2);
+
+    // 1. 胃酸抗酸药片中和：从 pH 2.0 温和升入 pH 4.5–6.5
+    const gastricInit = evaluateLifeScenario('antacid', 2.0, {});
+    assert.equal(gastricInit.status, 'tooAcid');
+    assert.equal(gastricInit.passed, false);
+
+    let antacidReachedOptimal = false;
+    for (let drops = 1; drops <= 12; drops++) {
+      const step = computeTitrationStep({
+        initialPH: 2.0,
+        solutionId: 'gastricAcid',
+        dropsAdded: { antacid: drops },
+      });
+      const check = evaluateLifeScenario('antacid', step.ph, { antacid: drops });
+      if (check.status === 'optimal' && check.passed) {
+        antacidReachedOptimal = true;
+      }
+    }
+    assert.equal(antacidReachedOptimal, true, 'Antacid titration must smoothly reach comfortable pH 4.5–6.5');
+
+    const gastricOver = evaluateLifeScenario('antacid', 8.0, { antacid: 20 });
+    assert.equal(gastricOver.status, 'tooBase');
+    assert.equal(gastricOver.passed, false);
+
+    // 2. 酸雨土壤修复：从 pH 4.2 用草木灰/石灰水恢复至 pH 6.5–7.2
+    const soilInit = evaluateLifeScenario('acidRain', 4.2, {});
+    assert.equal(soilInit.status, 'tooAcid');
+    assert.equal(soilInit.passed, false);
+
+    let soilRestored = false;
+    for (let drops = 1; drops <= 12; drops++) {
+      const step = computeTitrationStep({
+        initialPH: 4.2,
+        solutionId: 'soilWater',
+        dropsAdded: { woodAsh: drops },
+      });
+      const check = evaluateLifeScenario('acidRain', step.ph, { woodAsh: drops });
+      if (check.status === 'optimal' && check.passed) {
+        soilRestored = true;
+      }
+    }
+    assert.equal(soilRestored, true, 'Wood ash / limewater must restore acid-rain soil into healthy pH 6.5–7.2');
+
+    const soilOver = evaluateLifeScenario('acidRain', 8.5, { limewater: 12 });
+    assert.equal(soilOver.status, 'tooBase');
+    assert.equal(soilOver.passed, false);
+
+    // 3. POE 猜想覆盖全部 12 关与生活实验，且包含指南卡
+    for (const lv of LEVELS) {
+      assert.ok(POE_PROMPTS[lv.id]?.prompt && POE_PROMPTS[lv.id].options.length >= 2, `Missing POE for level ${lv.id}`);
+    }
+    assert.ok(POE_PROMPTS['life-antacid'] && POE_PROMPTS['life-acidRain']);
+    assert.ok(Array.isArray(ION_GUIDE_CARDS) && ION_GUIDE_CARDS.length >= 3);
   });
 });

@@ -17,6 +17,10 @@ export const BALLOON_MASS_KG = 0.16; // 实验热气球球皮与吊篮总质量 
 export const BALLOON_CLOUD_ALTITUDE_M = 80; // 云层高度阈值 80 m
 export const BALLOON_MAX_ALTITUDE_M = 120; // 画布最大升空高度 120 m
 
+export const LAND_SPECIFIC_HEAT_J_KG_K = 830; // 干沙土/陆地比热容 J/(kg·K)（比热容小，昼热夜冷变化快）
+export const SEA_SPECIFIC_HEAT_J_KG_K = 4186; // 海水比热容 J/(kg·K)（比热容大，昼夜温差小）
+export const ROD_LENGTH_CM = 20; // 导热实验棒标准长度 20 cm
+
 export const MATERIALS = {
   copper: {
     id: 'copper',
@@ -712,6 +716,8 @@ export function computeLabSnapshot(labState, level = null) {
     durationMin: Number(state.thermosMin ?? THERMOS_DURATION_MIN),
   });
 
+  const seaBreeze = computeSeaBreezeState(state.seaHour ?? 14);
+
   return {
     scene,
     conduction,
@@ -719,6 +725,660 @@ export function computeLabSnapshot(labState, level = null) {
     convection,
     solar,
     thermos,
+    seaBreeze,
+  };
+}
+
+/**
+ * 海陆风昼夜热对流物理模型（比热容差异驱动气压与风向反转）：
+ * - 陆地沙土比热容小（830 J/(kg·K)），白天受阳光照射升温极快，夜晚散热降温极快；
+ * - 海水比热容大（4186 J/(kg·K)），昼夜温度波动很小且略有滞后；
+ * - 白天陆热海凉 → 陆地热空气上升形成低压，海面冷空气下沉补给，近地面吹【海风 (海→陆)】；
+ * - 夜晚陆凉海暖 → 海面暖空气上升形成低压，陆地冷空气下沉补给，近地面吹【陆风 (陆→海)】。
+ */
+export function computeSeaBreezeState(hourOfDay = 14) {
+  const rawH = Number.isFinite(Number(hourOfDay)) ? Number(hourOfDay) : 14;
+  const h = ((rawH % 24) + 24) % 24;
+
+  // 14:00 陆地最高 ~36℃，02:00 最低 ~14℃；海水均值 23.8℃，波动 ±1.4℃ 且滞后 2h
+  const landTempC = roundTo(25.0 + 11.0 * Math.sin(((h - 8) / 24) * Math.PI * 2), 1);
+  const seaTempC = roundTo(23.8 + 1.4 * Math.sin(((h - 10) / 24) * Math.PI * 2), 1);
+  const deltaTempC = roundTo(landTempC - seaTempC, 1);
+
+  let regime = 'calm';
+  let surfaceWindDir = 0; // +1: 海→陆（向右）, -1: 陆→海（向左）, 0: 静风
+  let circulationDir = 'calm';
+  let landPressure = 'equal';
+  let seaPressure = 'equal';
+  let phaseLabel = '昼夜静风过渡';
+  let windLabel = '海陆温差小 · 静风转换';
+  let summary = '此时海陆温度几乎相等，空气几乎无水平气压差，海风与陆风正处于转换静风期。';
+
+  if (deltaTempC >= 1.0) {
+    regime = 'sea_breeze';
+    surfaceWindDir = 1;
+    circulationDir = 'ccw';
+    landPressure = 'low';
+    seaPressure = 'high';
+    phaseLabel = '白天海风';
+    windLabel = '海风 → 海洋吹向陆地';
+    summary = '沙土比热容小、升温远快于海水：陆地热空气变轻上升，海面较凉空气贴地吹向陆地形成海风！';
+  } else if (deltaTempC <= -1.0) {
+    regime = 'land_breeze';
+    surfaceWindDir = -1;
+    circulationDir = 'cw';
+    landPressure = 'high';
+    seaPressure = 'low';
+    phaseLabel = '夜晚陆风';
+    windLabel = '陆风 ← 陆地吹向海洋';
+    summary = '夜晚沙土散热远快于海水，海面保持温暖：暖海上方空气上升，较凉陆地空气贴地吹向大海形成陆风！';
+  }
+
+  const absDelta = Math.abs(deltaTempC);
+  const surfaceWindSpeedMs = roundTo(
+    regime === 'calm'
+      ? clamp(absDelta * 0.4, 0, 0.5)
+      : clamp(0.8 + absDelta * 0.68, 0.8, 9.5),
+    1,
+  );
+  const circulationStrength = roundTo(clamp(absDelta / 11, 0, 1), 3);
+  const isDaytime = h >= 6 && h < 18.5;
+  const sunElevation = isDaytime ? roundTo(Math.max(0, Math.sin(((h - 6) / 12.5) * Math.PI)), 3) : 0;
+
+  const totalMin = Math.round(h * 60) % (24 * 60);
+  const timeLabel = `${String(Math.floor(totalMin / 60)).padStart(2, '0')}:${String(totalMin % 60).padStart(2, '0')}`;
+
+  return {
+    hourOfDay: roundTo(h, 2),
+    timeLabel,
+    isDaytime,
+    sunElevation,
+    landTempC,
+    seaTempC,
+    deltaTempC,
+    landSpecificHeat: LAND_SPECIFIC_HEAT_J_KG_K,
+    seaSpecificHeat: SEA_SPECIFIC_HEAT_J_KG_K,
+    regime,
+    phaseLabel,
+    windLabel,
+    surfaceWindDir,
+    surfaceWindSpeedMs,
+    circulationDir,
+    circulationStrength,
+    landPressure,
+    seaPressure,
+    summary,
+  };
+}
+
+/**
+ * 3 通道同步热学 T-t 实时曲线采样器（纯函数，服务 LiveChart 与单元测试）：
+ * - 'rods' / 'handle'：同步输出 紫铜(copper) / 铁(iron) / 木头(wood) 三通道温升曲线
+ * - 'thermos'：同步输出 当前杯内水温(thermos) vs 普通敞口杯对照(openCup) vs 裸金属对照(bareMetal)
+ * - 'convection'：上层 / 中层 / 底层三层水温曲线
+ * - 'solar'：黑杯 / 白杯 / 银杯三色吸热曲线
+ * - 'balloon'：气囊内温 / 起飞临界温 / 外部气温曲线
+ * - 'seabreeze'：24 小时陆地沙土温度 vs 海洋温度昼夜曲线
+ */
+export function sampleThermalTimeSeries({
+  mode = 'rods',
+  elapsedSec = 15,
+  burnerOn = true,
+  samplePos = 1.0,
+  materials = ['copper', 'iron', 'wood'],
+  sampleCount = 24,
+  ambientTempC = AMBIENT_TEMP_C,
+  hotEndTempC = HOT_END_TEMP_C,
+  cupMaterial = 'glass',
+  wrapMaterial = 'none',
+  hasLid = false,
+  hasFoil = false,
+  durationMin = THERMOS_DURATION_MIN,
+  heaterPos = 'bottom',
+  sunOn = true,
+  burnerPower = 70,
+  seaHour = 14,
+} = {}) {
+  const count = Math.max(2, Math.floor(Number(sampleCount) || 24));
+
+  if (mode === 'thermos') {
+    const mins = Math.max(0, Number(durationMin) || THERMOS_DURATION_MIN);
+    const cur = simulateThermosCooling({
+      cupMaterial,
+      wrapMaterial,
+      hasLid,
+      hasFoil,
+      durationMin: mins,
+      ambientTempC,
+    });
+    const openGlass = simulateThermosCooling({
+      cupMaterial: 'glass',
+      wrapMaterial: 'none',
+      hasLid: false,
+      hasFoil: false,
+      durationMin: mins,
+      ambientTempC,
+    });
+    const bareMetal = simulateThermosCooling({
+      cupMaterial: 'metal',
+      wrapMaterial: 'none',
+      hasLid: false,
+      hasFoil: false,
+      durationMin: mins,
+      ambientTempC,
+    });
+
+    const thermosPts = [];
+    const openCupPts = [];
+    const bareMetalPts = [];
+    const tStart = cur.startTempC;
+    const tAmb = cur.ambientTempC;
+
+    for (let i = 0; i < count; i++) {
+      const t = roundTo((mins * i) / (count - 1), 2);
+      thermosPts.push({ x: t, y: roundTo(tAmb + (tStart - tAmb) * Math.exp(-cur.lossCoeff * t), 1) });
+      openCupPts.push({ x: t, y: roundTo(tAmb + (tStart - tAmb) * Math.exp(-openGlass.lossCoeff * t), 1) });
+      bareMetalPts.push({ x: t, y: roundTo(tAmb + (tStart - tAmb) * Math.exp(-bareMetal.lossCoeff * t), 1) });
+    }
+
+    return {
+      mode: 'thermos',
+      xLabel: '保温时间',
+      xUnit: 'min',
+      yLabel: '水温',
+      yUnit: '℃',
+      channels: {
+        thermos: thermosPts,
+        openCup: openCupPts,
+        bareMetal: bareMetalPts,
+      },
+      latest: {
+        thermos: thermosPts[thermosPts.length - 1].y,
+        openCup: openCupPts[openCupPts.length - 1].y,
+        bareMetal: bareMetalPts[bareMetalPts.length - 1].y,
+      },
+    };
+  }
+
+  if (mode === 'convection') {
+    const maxT = Math.max(1, Number(elapsedSec) || 0);
+    const top = [];
+    const mid = [];
+    const bottom = [];
+    for (let i = 0; i < count; i++) {
+      const t = roundTo((maxT * i) / (count - 1), 2);
+      const c = computeConvection({ heaterPos, elapsedSec: t, ambientTempC });
+      top.push({ x: t, y: c.topTempC });
+      mid.push({ x: t, y: c.midTempC });
+      bottom.push({ x: t, y: c.bottomTempC });
+    }
+    return {
+      mode: 'convection',
+      xLabel: '加热时间',
+      xUnit: 's',
+      yLabel: '水温',
+      yUnit: '℃',
+      channels: { top, mid, bottom },
+      latest: {
+        top: top[top.length - 1].y,
+        mid: mid[mid.length - 1].y,
+        bottom: bottom[bottom.length - 1].y,
+      },
+    };
+  }
+
+  if (mode === 'solar') {
+    const mins = Math.max(1, Number(durationMin) || SOLAR_DURATION_MIN);
+    const black = [];
+    const white = [];
+    const silver = [];
+    for (let i = 0; i < count; i++) {
+      const t = roundTo((mins * i) / (count - 1), 2);
+      black.push({ x: t, y: simulateSolarWarming({ colorId: 'black', sunOn, durationMin: t }).finalTempC });
+      white.push({ x: t, y: simulateSolarWarming({ colorId: 'white', sunOn, durationMin: t }).finalTempC });
+      silver.push({ x: t, y: simulateSolarWarming({ colorId: 'silver', sunOn, durationMin: t }).finalTempC });
+    }
+    return {
+      mode: 'solar',
+      xLabel: '光照时间',
+      xUnit: 'min',
+      yLabel: '杯内水温',
+      yUnit: '℃',
+      channels: { black, white, silver },
+      latest: {
+        black: black[black.length - 1].y,
+        white: white[white.length - 1].y,
+        silver: silver[silver.length - 1].y,
+      },
+    };
+  }
+
+  if (mode === 'balloon') {
+    const maxP = Math.max(10, clamp(Number(burnerPower) || 0, 0, 100));
+    const inner = [];
+    const takeoff = [];
+    const ambient = [];
+    for (let i = 0; i < count; i++) {
+      const p = roundTo((maxP * i) / (count - 1), 1);
+      const c = computeConvection({ burnerPower: p, ambientTempC });
+      inner.push({ x: p, y: c.innerTempC });
+      takeoff.push({ x: p, y: c.takeoffTempC });
+      ambient.push({ x: p, y: c.ambientTempC });
+    }
+    return {
+      mode: 'balloon',
+      xLabel: '燃烧器火力',
+      xUnit: '%',
+      yLabel: '气囊温度',
+      yUnit: '℃',
+      channels: { inner, takeoff, ambient },
+      latest: {
+        inner: inner[inner.length - 1].y,
+        takeoff: takeoff[takeoff.length - 1].y,
+        ambient: ambient[ambient.length - 1].y,
+      },
+    };
+  }
+
+  if (mode === 'seabreeze') {
+    const ptsCount = Math.max(13, count);
+    const land = [];
+    const sea = [];
+    const current = computeSeaBreezeState(seaHour);
+    for (let i = 0; i < ptsCount; i++) {
+      const h = roundTo((24 * i) / (ptsCount - 1), 2);
+      const sb = computeSeaBreezeState(h);
+      land.push({ x: h, y: sb.landTempC });
+      sea.push({ x: h, y: sb.seaTempC });
+    }
+    return {
+      mode: 'seabreeze',
+      xLabel: '昼夜时刻',
+      xUnit: 'h',
+      yLabel: '表层温度',
+      yUnit: '℃',
+      channels: { land, sea },
+      latest: {
+        land: current.landTempC,
+        sea: current.seaTempC,
+      },
+    };
+  }
+
+  // 默认 'rods' / 'handle'：同步输出三通道导热棒温度曲线（铜 / 铁 / 木）
+  const matIds = (Array.isArray(materials) && materials.length > 0 ? materials : ['copper', 'iron', 'wood'])
+    .filter((id) => Boolean(MATERIALS[id]));
+  const safeElapsed = Math.max(0, Number(elapsedSec) || 0);
+  const pos = mode === 'handle' ? 0.25 : clamp(Number(samplePos) || 1.0, 0, 1);
+  const channels = {};
+  const latest = {};
+
+  for (const id of matIds) {
+    const diff = computeEffectiveDiffusivity(MATERIALS[id].k);
+    const pts = [];
+    if (safeElapsed <= 0) {
+      pts.push({ x: 0, y: roundTo(ambientTempC, 1) });
+    } else {
+      for (let i = 0; i < count; i++) {
+        const t = roundTo((safeElapsed * i) / (count - 1), 2);
+        const activeT = burnerOn ? t : 0;
+        const temp = roundTo(computeRodTempAt(pos, activeT, diff, ambientTempC, hotEndTempC), 1);
+        pts.push({ x: t, y: temp });
+      }
+    }
+    channels[id] = pts;
+    latest[id] = pts[pts.length - 1].y;
+  }
+
+  return {
+    mode: mode === 'handle' ? 'handle' : 'rods',
+    xLabel: '加热时间',
+    xUnit: 's',
+    yLabel: mode === 'handle' ? '握柄温度' : '棒端温度',
+    yUnit: '℃',
+    channels,
+    latest,
+  };
+}
+
+/**
+ * 2D 红外点温准星空间温度场采样器（纯函数，服务可拖动 CanvasProbe 与单元测试）：
+ * 将画布归一化坐标 (nx, ny) ∈ [0,1]×[0,1] 映射到当前 640×380 热学舞台装置，
+ * 返回精确点温 T(℃)、局域导热系数 k(W/m·K)、热流方向与区域标注。
+ */
+export function sampleThermalField2D(nx, ny, labState = {}, level = null) {
+  const cnx = clamp(Number.isFinite(Number(nx)) ? Number(nx) : 0.5, 0, 1);
+  const cny = clamp(Number.isFinite(Number(ny)) ? Number(ny) : 0.5, 0, 1);
+  const px = cnx * 640;
+  const py = cny * 380;
+
+  const state = labState || {};
+  const scene = state.sandboxScene || level?.scene || 'conduction';
+  const condMode = state.conductionMode || level?.conductionMode || 'race';
+
+  let region = '实验室空气';
+  let tempC = AMBIENT_TEMP_C;
+  let k = 0.026;
+  let kLabel = '0.026 W/(m·K)';
+  let fluxDir = '· 热平衡';
+  let fluxAngleDeg = null;
+  let xCm = null;
+  let tempRange = [20, 120];
+
+  if (scene === 'conduction' && condMode === 'race') {
+    const activeTime = state.burnerOn ? Math.max(0, Number(state.elapsedSec) || 0) : 0;
+    const rodStartX = 124;
+    const rodLen = 340;
+    let matchedRod = false;
+
+    for (let idx = 0; idx < MATERIAL_ORDER.length; idx++) {
+      const y = 66 + idx * 58;
+      if (px >= rodStartX - 4 && px <= rodStartX + rodLen + 4 && py >= y - 10 && py <= y + 28) {
+        const mat = MATERIALS[MATERIAL_ORDER[idx]];
+        const pos = clamp((px - rodStartX) / rodLen, 0, 1);
+        const diff = computeEffectiveDiffusivity(mat.k);
+        tempC = computeRodTempAt(pos, activeTime, diff, AMBIENT_TEMP_C, HOT_END_TEMP_C);
+        k = mat.k;
+        kLabel = `${mat.k} W/(m·K)`;
+        xCm = roundTo(pos * ROD_LENGTH_CM, 1);
+        region = `${mat.name}棒 (x=${xCm} cm)`;
+        fluxDir = state.burnerOn
+          ? (mat.category === 'good' ? '→ 向右快速导热' : '→ 缓慢热传导')
+          : '· 未加热（室温）';
+        fluxAngleDeg = state.burnerOn ? 0 : null;
+        matchedRod = true;
+        break;
+      }
+    }
+
+    if (!matchedRod) {
+      if (state.burnerOn && px >= 84 && px <= 136 && py >= 288 && py <= 338) {
+        region = '酒精灯火焰热源';
+        tempC = 185;
+        k = 0.026;
+        kLabel = '火焰高温区';
+        fluxDir = '↑ 向上加热导热柱';
+        fluxAngleDeg = -90;
+      } else if (px >= 90 && px <= 126 && py >= 48 && py <= 318) {
+        const hotNow = state.burnerOn
+          ? AMBIENT_TEMP_C + (HOT_END_TEMP_C - AMBIENT_TEMP_C) * (1 - Math.exp(-activeTime / 0.5))
+          : AMBIENT_TEMP_C;
+        region = '金属共热导热柱';
+        tempC = hotNow;
+        k = 400;
+        kLabel = '400 W/(m·K)';
+        fluxDir = state.burnerOn ? '→ 向五根棒导热' : '· 待点燃';
+        fluxAngleDeg = state.burnerOn ? 0 : null;
+      } else {
+        const distFlame = Math.hypot(px - 110, py - 305);
+        tempC = state.burnerOn && distFlame < 85 ? AMBIENT_TEMP_C + (1 - distFlame / 85) * 14 : AMBIENT_TEMP_C;
+        region = '实验台环境空气';
+      }
+    }
+  } else if (scene === 'conduction' && condMode === 'handle') {
+    const activeTime = Math.max(18, Number(state.elapsedSec) || 18);
+    const mat = MATERIALS[state.handleMaterial] || MATERIALS.iron;
+    if (px >= 284 && px <= 540 && py >= 170 && py <= 220) {
+      const pos = clamp((px - 286) / 250, 0, 1);
+      const diff = computeEffectiveDiffusivity(mat.k);
+      tempC = computeRodTempAt(pos, activeTime, diff, AMBIENT_TEMP_C, HOT_END_TEMP_C);
+      k = mat.k;
+      kLabel = `${mat.k} W/(m·K)`;
+      xCm = roundTo(pos * ROD_LENGTH_CM, 1);
+      region = `${mat.name}锅柄 (x=${xCm} cm)`;
+      fluxDir = mat.category === 'good' ? '→ 热流直冲握柄' : '⇥ 不良导体阻热';
+      fluxAngleDeg = 0;
+    } else if (px >= 76 && px <= 294 && py >= 174 && py <= 262) {
+      region = '滚烫金属锅身';
+      tempC = HOT_END_TEMP_C;
+      k = 80;
+      kLabel = '80 W/(m·K)';
+      fluxDir = '→ 向锅柄热传导';
+      fluxAngleDeg = 0;
+    } else if (px >= 95 && px <= 275 && py >= 262 && py <= 302) {
+      region = '灶头燃气火焰';
+      tempC = 190;
+      k = 0.026;
+      kLabel = '炉火热源';
+      fluxDir = '↑ 加热锅底';
+      fluxAngleDeg = -90;
+    }
+  } else if (scene === 'convection') {
+    tempRange = [20, 100];
+    const conv = computeConvection({
+      heaterPos: state.heaterPos || 'off',
+      elapsedSec: Number(state.convectionSec ?? 25),
+    });
+    const bx = 198;
+    const waterTopY = 104;
+    const waterH = 204;
+    const bw = 224;
+    if (conv.heaterPos === 'bottom' && px >= bx + 20 && px <= bx + bw - 20 && py >= 312 && py <= 340) {
+      region = '底部电加热板';
+      tempC = 105;
+      k = 80;
+      kLabel = '80 W/(m·K)';
+      fluxDir = '↑ 加热底层冷水';
+      fluxAngleDeg = -90;
+    } else if (conv.heaterPos === 'top' && px >= bx + 48 && px <= bx + bw - 48 && py >= 102 && py <= 130) {
+      region = '顶部电加热环';
+      tempC = 102;
+      k = 80;
+      kLabel = '80 W/(m·K)';
+      fluxDir = '↔ 热量滞留水面';
+      fluxAngleDeg = 0;
+    } else if (px >= bx && px <= bx + bw && py >= waterTopY && py <= waterTopY + waterH) {
+      const fy = clamp((py - waterTopY) / waterH, 0, 1);
+      tempC = fy < 0.5
+        ? conv.topTempC + (conv.midTempC - conv.topTempC) * (fy * 2)
+        : conv.midTempC + (conv.bottomTempC - conv.midTempC) * ((fy - 0.5) * 2);
+      k = 0.6;
+      kLabel = '0.60 W/(m·K) 水';
+      const layerName = fy < 0.33 ? '烧杯上层水' : (fy < 0.67 ? '烧杯中层水' : '烧杯底层水');
+      region = layerName;
+      if (conv.heaterPos === 'bottom') {
+        const dxCenter = Math.abs(px - (bx + bw / 2));
+        fluxDir = dxCenter < 46 ? '↑ 热水变轻上升' : '↓ 冷水变重下沉';
+        fluxAngleDeg = dxCenter < 46 ? -90 : 90;
+      } else if (conv.heaterPos === 'top') {
+        fluxDir = fy < 0.35 ? '↔ 热水浮顶滞留' : '· 底层无对流';
+        fluxAngleDeg = fy < 0.35 ? 0 : null;
+      } else {
+        fluxDir = '· 水体静止平衡';
+      }
+    }
+  } else if (scene === 'balloon') {
+    const conv = computeConvection({ burnerPower: Number(state.burnerPower) || 0 });
+    const altM = Number.isFinite(Number(state.balloonAltM)) ? Number(state.balloonAltM) : conv.targetAltitudeM;
+    const basketBottomY = 320 - (clamp(altM / BALLOON_MAX_ALTITUDE_M, 0, 1) * (320 - 58));
+    const envCenterY = basketBottomY - 84;
+    const distEnv = Math.hypot(px - 285, py - envCenterY);
+    if (distEnv <= 56) {
+      region = '热气球气囊内部';
+      tempC = conv.innerTempC;
+      k = 0.026;
+      kLabel = `ρ=${conv.innerDensityKgM3} kg/m³`;
+      fluxDir = conv.canLift ? '↑ 浮力>重力 上升' : '↑ 空气受热膨胀';
+      fluxAngleDeg = -90;
+    } else if (conv.burnerPower > 2 && Math.hypot(px - 285, py - (basketBottomY - 36)) <= 28) {
+      region = '燃烧器喷火口';
+      tempC = 140 + conv.burnerPower * 0.6;
+      k = 0.026;
+      kLabel = '火焰热源';
+      fluxDir = '↑ 加热气囊空气';
+      fluxAngleDeg = -90;
+    } else {
+      region = py > 336 ? '起飞草地' : '高空外部冷空气';
+      tempC = py > 336 ? AMBIENT_TEMP_C : roundTo(AMBIENT_TEMP_C - (1 - cny) * 2.5, 1);
+      k = 0.026;
+      kLabel = `ρ=${conv.ambientDensityKgM3} kg/m³`;
+      fluxDir = '· 周围冷空气';
+    }
+  } else if (scene === 'solar') {
+    tempRange = [20, 55];
+    const active = state.solarColor || 'black';
+    let displayColors = ['white', 'black', 'silver'];
+    if (active === 'white') displayColors = ['black', 'white', 'silver'];
+    else if (active === 'silver') displayColors = ['black', 'silver', 'white'];
+    else if (active !== 'black') displayColors = ['black', active, 'silver'];
+    const comp = simulateSolarComparison({
+      colors: displayColors,
+      sunOn: Boolean(state.sunOn),
+      durationMin: Number(state.solarMin ?? SOLAR_DURATION_MIN),
+    });
+    const xs = [165, 315, 465];
+    let hitCup = false;
+    for (let i = 0; i < comp.results.length; i++) {
+      const cx = xs[i];
+      if (Math.abs(px - cx) <= 46 && py >= 210 && py <= 325) {
+        const res = comp.results[i];
+        region = `${res.colorName}内水`;
+        tempC = res.finalTempC;
+        k = 0.6;
+        kLabel = `吸热率 ${Math.round(res.absorptivity * 100)}%`;
+        fluxDir = !state.sunOn
+          ? '· 太阳灯关闭'
+          : (res.reflectivity > 0.3 ? '↗ 反射大部分辐射' : '↓ 强吸收太阳辐射');
+        fluxAngleDeg = !state.sunOn ? null : (res.reflectivity > 0.3 ? -45 : 90);
+        hitCup = true;
+        break;
+      }
+    }
+    if (!hitCup && Math.hypot(px - 76, py - 76) <= 36) {
+      region = '模拟太阳辐射灯';
+      tempC = state.sunOn ? 95 : 22;
+      k = 0.026;
+      kLabel = '电磁波辐射源';
+      fluxDir = state.sunOn ? '↘ 真空也能热辐射' : '· 已关闭';
+      fluxAngleDeg = state.sunOn ? 45 : null;
+    }
+  } else if (scene === 'seabreeze') {
+    tempRange = [12, 40];
+    const sb = computeSeaBreezeState(state.seaHour ?? 14);
+    if (px < 320 && py >= 238) {
+      region = '表层海水 (比热容大)';
+      tempC = sb.seaTempC;
+      k = 0.6;
+      kLabel = 'c=4186 J/(kg·K)';
+      fluxDir = sb.regime === 'land_breeze' ? '↑ 暖海加热上方空气' : '↓ 较凉海水降温';
+      fluxAngleDeg = sb.regime === 'land_breeze' ? -90 : 90;
+    } else if (px >= 320 && py >= 238) {
+      region = '海岸沙土陆地 (比热容小)';
+      tempC = sb.landTempC;
+      k = 0.35;
+      kLabel = 'c=830 J/(kg·K)';
+      fluxDir = sb.regime === 'sea_breeze' ? '↑ 热陆加热空气上升' : '↓ 冷陆冷却空气下沉';
+      fluxAngleDeg = sb.regime === 'sea_breeze' ? -90 : 90;
+    } else if (py >= 148 && py < 238) {
+      const landMix = clamp((px - 120) / 400, 0, 1);
+      tempC = sb.seaTempC + (sb.landTempC - sb.seaTempC) * landMix;
+      region = sb.regime === 'sea_breeze' ? '近地面海风走廊' : (sb.regime === 'land_breeze' ? '近地面陆风走廊' : '海陆过渡气流');
+      k = 0.026;
+      kLabel = `风速 ${sb.surfaceWindSpeedMs} m/s`;
+      fluxDir = sb.regime === 'sea_breeze' ? '→ 海风吹向陆地' : (sb.regime === 'land_breeze' ? '← 陆风吹向海洋' : '· 静风转换');
+      fluxAngleDeg = sb.surfaceWindDir === 1 ? 0 : (sb.surfaceWindDir === -1 ? 180 : null);
+    } else {
+      const landMix = clamp((px - 120) / 400, 0, 1);
+      tempC = sb.seaTempC + (sb.landTempC - sb.seaTempC) * landMix - 4.2;
+      region = '高空回流大气层';
+      k = 0.026;
+      kLabel = '对流高空回流';
+      fluxDir = sb.regime === 'sea_breeze' ? '← 高空回流（陆→海）' : (sb.regime === 'land_breeze' ? '→ 高空回流（海→陆）' : '· 高空弱气流');
+      fluxAngleDeg = sb.surfaceWindDir === 1 ? 180 : (sb.surfaceWindDir === -1 ? 0 : null);
+    }
+  } else {
+    // 'thermos' 保温杯横截面多层温度探测
+    tempRange = [20, 95];
+    const th = simulateThermosCooling({
+      cupMaterial: state.cupMaterial || 'glass',
+      wrapMaterial: state.wrapMaterial || 'none',
+      hasLid: Boolean(state.hasLid),
+      hasFoil: Boolean(state.hasFoil),
+      durationMin: Number(state.thermosMin ?? THERMOS_DURATION_MIN),
+    });
+    const cx = 148;
+    const cupTopY = 128;
+    const cupW = 112;
+    const cupH = 166;
+    const dx = Math.abs(px - cx);
+    const wrapPad = th.wrapMaterial === 'foam' ? 18 : (th.wrapMaterial === 'cotton' ? 14 : (th.wrapMaterial === 'paper' ? 9 : 0));
+    const cupKMap = { metal: 80, glass: 1.1, ceramic: 1.5, vacuum: 0.001 };
+    const wrapKMap = { none: 0.026, paper: 0.08, cotton: 0.045, foam: 0.035 };
+
+    if (dx <= cupW / 2 + 8 && py >= cupTopY - 28 && py <= cupTopY + 12) {
+      if (th.hasLid) {
+        region = '密封保温杯盖';
+        tempC = AMBIENT_TEMP_C + (th.finalTempC - AMBIENT_TEMP_C) * 0.16;
+        k = 0.15;
+        kLabel = '0.15 W/(m·K)';
+        fluxDir = '⇥ 封堵杯口热对流';
+      } else {
+        region = '敞口逃逸热蒸汽';
+        tempC = AMBIENT_TEMP_C + (th.finalTempC - AMBIENT_TEMP_C) * 0.72;
+        k = 0.026;
+        kLabel = '对流蒸汽通道';
+        fluxDir = '↑ 热蒸汽对流逃逸';
+        fluxAngleDeg = -90;
+      }
+    } else if (dx <= cupW / 2 - 12 && py >= cupTopY + 24 && py <= cupTopY + cupH - 12) {
+      region = '保温杯内热水核心';
+      tempC = th.finalTempC;
+      k = 0.6;
+      kLabel = '0.60 W/(m·K) 水';
+      fluxDir = th.finalTempC >= 78 ? '🛡️ 热量牢牢锁住' : '↗ 热量持续散失';
+    } else if (dx <= cupW / 2 + 2 && py >= cupTopY + 6 && py <= cupTopY + cupH + 2) {
+      const cupInfo = CUP_MATERIALS[th.cupMaterial];
+      region = `${cupInfo.name}杯壁`;
+      const wallRatio = th.cupMaterial === 'vacuum' ? 0.25 : (th.cupMaterial === 'metal' ? 0.86 : 0.55);
+      tempC = AMBIENT_TEMP_C + (th.finalTempC - AMBIENT_TEMP_C) * wallRatio;
+      k = cupKMap[th.cupMaterial] ?? 1.1;
+      kLabel = th.cupMaterial === 'vacuum' ? '≈0 真空绝热' : `${k} W/(m·K)`;
+      fluxDir = th.cupMaterial === 'vacuum' ? '⇥ 真空切断传导' : (px >= cx ? '→ 向外热传导' : '← 向外热传导');
+      fluxAngleDeg = th.cupMaterial === 'vacuum' ? null : (px >= cx ? 0 : 180);
+    } else if (th.hasFoil && dx <= cupW / 2 + 8 && py >= cupTopY + 8 && py <= cupTopY + cupH + 6) {
+      region = '亮银反射铝箔层';
+      tempC = AMBIENT_TEMP_C + (th.finalTempC - AMBIENT_TEMP_C) * 0.22;
+      k = 237;
+      kLabel = '高反射率 96%';
+      fluxDir = '↺ 反射热辐射回杯内';
+      fluxAngleDeg = px >= cx ? 180 : 0;
+    } else if (wrapPad > 0 && dx <= cupW / 2 + wrapPad + 2 && py >= cupTopY + 10 && py <= cupTopY + cupH + 8) {
+      const wrapInfo = WRAP_MATERIALS[th.wrapMaterial];
+      region = `${wrapInfo.name}隔热层`;
+      const outerRatio = th.wrapMaterial === 'foam' ? 0.1 : (th.wrapMaterial === 'cotton' ? 0.16 : 0.28);
+      tempC = AMBIENT_TEMP_C + (th.finalTempC - AMBIENT_TEMP_C) * outerRatio;
+      k = wrapKMap[th.wrapMaterial] ?? 0.05;
+      kLabel = `${k} W/(m·K)`;
+      fluxDir = '⇥ 微气泡隔绝传导';
+    } else {
+      region = '实验室环境空气';
+      tempC = AMBIENT_TEMP_C;
+      k = 0.026;
+      kLabel = '0.026 W/(m·K)';
+      fluxDir = '· 室温环境';
+    }
+  }
+
+  const finalTempC = roundTo(tempC, 1);
+  const thermal = tempToThermalRGB(finalTempC, tempRange[0], tempRange[1]);
+  const metricText = kLabel.includes('W/(m·K)') ? `k=${kLabel}` : kLabel;
+
+  return {
+    nx: roundTo(cnx, 3),
+    ny: roundTo(cny, 3),
+    px: roundTo(px, 1),
+    py: roundTo(py, 1),
+    scene,
+    region,
+    tempC: finalTempC,
+    k,
+    kLabel,
+    fluxDir,
+    fluxAngleDeg,
+    xCm,
+    accent: thermal.css,
+    valueText: `${finalTempC.toFixed(1)} ℃`,
+    subText: `${region} · ${metricText} · ${fluxDir}`,
   };
 }
 

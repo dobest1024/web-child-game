@@ -848,3 +848,270 @@ export function sanitizeProgress(raw, totalLevels = 12) {
   }
   return clean;
 }
+
+function normalizeFieldSources(sources, options = {}) {
+  if (Array.isArray(sources)) {
+    return {
+      magnets: sources,
+      barriers: Array.isArray(options.barriers) ? options.barriers : [],
+      ambientField: options.ambientField || null,
+    };
+  }
+  if (sources && typeof sources === 'object') {
+    return {
+      magnets: Array.isArray(sources.magnets) ? sources.magnets : [],
+      barriers: Array.isArray(options.barriers)
+        ? options.barriers
+        : (Array.isArray(sources.barriers) ? sources.barriers : []),
+      ambientField: options.ambientField !== undefined ? options.ambientField : (sources.ambientField || null),
+    };
+  }
+  return {
+    magnets: [],
+    barriers: Array.isArray(options.barriers) ? options.barriers : [],
+    ambientField: options.ambientField || null,
+  };
+}
+
+/**
+ * 2D 霍尔高斯计磁感应强度计算（毫特斯拉 mT）：
+ * 基于偶极子 N/S 磁荷场（远场严格满足 B(r) ∝ 1/r³），
+ * 返回矢量分量、合磁感应强度 bMT、磁场方向角 angleDeg、到最近磁体距离 distanceCm 及极性主导区。
+ */
+export function computeMagneticFieldMT(x, y, sources = [], options = {}) {
+  const px = Number(x) || 0;
+  const py = Number(y) || 0;
+  const { magnets, barriers, ambientField } = normalizeFieldSources(sources, options);
+  const pxPerCm = Number.isFinite(options.pxPerCm) && options.pxPerCm > 0 ? options.pxPerCm : 20;
+  const mtScale = Number.isFinite(options.mtScale) && options.mtScale > 0 ? options.mtScale : 3.2;
+
+  const field = computeMagneticFieldAt(px, py, magnets, {
+    barriers,
+    ambientField,
+    softening: options.softening,
+    scale: options.scale,
+  });
+
+  const bx = Math.round(field.bx * mtScale * 100) / 100;
+  const by = Math.round(field.by * mtScale * 100) / 100;
+  const bMT = Math.round(field.magnitude * mtScale * 100) / 100;
+  const angleRad = field.angle;
+  const angleDeg = field.magnitude > 1e-6
+    ? (Math.round((((angleRad * 180) / Math.PI) % 360 + 360) % 360) % 360)
+    : 0;
+
+  let nearestMag = null;
+  let bestCenterDist = Infinity;
+  let bestPoleDist = Infinity;
+  let dominantDN = Infinity;
+  let dominantDS = Infinity;
+
+  for (const mag of magnets) {
+    if (!mag || mag.active === false) continue;
+    const strength = mag.strength === undefined ? 1 : Number(mag.strength);
+    if (!Number.isFinite(strength) || strength <= 0) continue;
+    const { nx, ny, sx, sy } = getMagnetPoles(mag);
+    const cx = (nx + sx) / 2;
+    const cy = (ny + sy) / 2;
+    const dCenter = Math.hypot(px - cx, py - cy);
+    const dN = Math.hypot(px - nx, py - ny);
+    const dS = Math.hypot(px - sx, py - sy);
+    const dPole = Math.min(dN, dS);
+    if (dPole < bestPoleDist) {
+      bestPoleDist = dPole;
+      bestCenterDist = dCenter;
+      nearestMag = mag;
+      dominantDN = dN;
+      dominantDS = dS;
+    }
+  }
+
+  let polarityZone = 'neutral';
+  let polarityLabel = '中性区';
+  if (nearestMag && bMT >= 0.08) {
+    const imbalance = Math.abs(dominantDN - dominantDS) / Math.max(1, dominantDN + dominantDS);
+    if (imbalance >= 0.12) {
+      if (dominantDN < dominantDS) {
+        polarityZone = 'N';
+        polarityLabel = '近 N 极';
+      } else {
+        polarityZone = 'S';
+        polarityLabel = '近 S 极';
+      }
+    }
+  }
+
+  const distancePx = Number.isFinite(bestCenterDist) ? Math.round(bestCenterDist * 10) / 10 : 0;
+  const distanceCm = Number.isFinite(bestCenterDist) ? Math.round((bestCenterDist / pxPerCm) * 100) / 100 : 0;
+  const poleDistanceCm = Number.isFinite(bestPoleDist) ? Math.round((bestPoleDist / pxPerCm) * 100) / 100 : 0;
+
+  return {
+    bx,
+    by,
+    bMT,
+    magnitude: bMT,
+    angleRad,
+    angleDeg,
+    distancePx,
+    distanceCm,
+    poleDistanceCm,
+    polarityZone,
+    polarityLabel,
+  };
+}
+
+/**
+ * 沿主磁体轴线采样理论 B(r) 距离衰减曲线（默认单位 cm 与 mT），
+ * 用于与霍尔高斯计拖动实测点同图对照 1/r³ 衰减规律。
+ */
+export function computeDipoleDecayCurve(sources = [], options = {}) {
+  const { magnets, barriers, ambientField } = normalizeFieldSources(sources, options);
+  const active = magnets.filter((m) => m && m.active !== false && (m.strength === undefined || Number(m.strength) > 0));
+  if (active.length === 0) return [];
+
+  const primary = active[0];
+  const pxPerCm = Number.isFinite(options.pxPerCm) && options.pxPerCm > 0 ? options.pxPerCm : 20;
+  const { nx, ny, sx, sy } = getMagnetPoles(primary);
+  const cx = (nx + sx) / 2;
+  const cy = (ny + sy) / 2;
+  const halfLen = Math.hypot(nx - sx, ny - sy) / 2;
+  const axis = Math.atan2(ny - sy, nx - sx);
+
+  const minCm = Number.isFinite(options.minCm) ? options.minCm : Math.max(2.5, Math.ceil(((halfLen + 16) / pxPerCm) * 2) / 2);
+  const maxCm = Number.isFinite(options.maxCm) ? options.maxCm : 14;
+  const stepCm = Number.isFinite(options.stepCm) && options.stepCm > 0 ? options.stepCm : 0.5;
+
+  const points = [];
+  for (let rCm = minCm; rCm <= maxCm + 1e-6; rCm += stepCm) {
+    const r = Math.round(rCm * 100) / 100;
+    const px = cx + Math.cos(axis) * r * pxPerCm;
+    const py = cy + Math.sin(axis) * r * pxPerCm;
+    const sample = computeMagneticFieldMT(px, py, { magnets: active, barriers, ambientField }, options);
+    points.push({ x: r, y: sample.bMT });
+  }
+  return points;
+}
+
+/**
+ * 法拉第电磁感应定律纯计算模型：E = -N * dΦ/dt
+ * - 磁铁静止 (magnetVelX === 0) 时感应电动势、电流、指针偏转与灯泡亮度严格为 0；
+ * - 推入 (vel > 0) 偏正，拔出 (vel < 0) 偏负；
+ * - 与线圈匝数 turns 成正比，与距离线圈耦合区 distFromCoil 按高斯包络衰减；
+ * - 磁极反转 (options.polarity = -1) 或楞次穿透换向 (options.lenzFactor) 翻转电流方向。
+ */
+export function computeFaradayInduction(magnetVelX = 0, turns = 50, distFromCoil = 0, options = {}) {
+  const safeVel = Number.isFinite(Number(magnetVelX)) ? Number(magnetVelX) : 0;
+  const safeTurns = Math.max(0, Math.min(200, Number.isFinite(Number(turns)) ? Number(turns) : 50));
+  const safeDist = Math.abs(Number.isFinite(Number(distFromCoil)) ? Number(distFromCoil) : 0);
+  const sigma = Number.isFinite(options.sigma) && options.sigma > 0 ? options.sigma : 105;
+  const polarity = Number(options.polarity) < 0 ? -1 : 1;
+  const lenzFactor = Number.isFinite(Number(options.lenzFactor)) ? Number(options.lenzFactor) : 1;
+  const resistanceOhm = Number.isFinite(options.resistanceOhm) && options.resistanceOhm > 0 ? options.resistanceOhm : 10;
+
+  const coupling = Math.exp(-((safeDist / sigma) ** 2));
+  const rawEmf = polarity * lenzFactor * (safeTurns / 50) * safeVel * coupling * 0.65;
+  const emfMv = Math.abs(rawEmf) < 0.05 ? 0 : Math.round(rawEmf * 10) / 10;
+  const currentMa = emfMv === 0 ? 0 : Math.round((emfMv / resistanceOhm) * 100) / 100;
+  const galvanometerDeg = emfMv === 0
+    ? 0
+    : Math.round(Math.max(-55, Math.min(55, currentMa * 2.2)) * 10) / 10;
+  const bulbBrightness = emfMv === 0
+    ? 0
+    : Math.round(Math.min(1, Math.pow(Math.abs(emfMv) / 160, 0.85)) * 1000) / 1000;
+  const direction = emfMv > 0 ? 'positive' : (emfMv < 0 ? 'negative' : 'zero');
+
+  return {
+    emfMv,
+    currentMa,
+    galvanometerDeg,
+    bulbBrightness,
+    coupling: Math.round(coupling * 1000) / 1000,
+    direction,
+  };
+}
+
+/**
+ * 铁屑撒播器单颗铁屑对齐角计算：
+ * 铁屑在局部静磁场中被感应磁化，顺着磁感线切线方向排列（0..π 对称轴角）。
+ */
+export function computeIronFilingAlignment(x, y, sources = [], options = {}) {
+  const { magnets, barriers, ambientField } = normalizeFieldSources(sources, options);
+  const field = computeMagneticFieldAt(x, y, magnets, {
+    barriers,
+    ambientField,
+    softening: options.softening,
+    scale: options.scale,
+  });
+  const sat = Number.isFinite(options.satMagnitude) && options.satMagnitude > 0 ? options.satMagnitude : 2.5;
+  const minMag = Number.isFinite(options.minMagnitude) && options.minMagnitude >= 0 ? options.minMagnitude : 0.05;
+  const axisAngle = ((field.angle % Math.PI) + Math.PI) % Math.PI;
+  const strength = Math.min(1, field.magnitude / sat);
+  const aligned = field.magnitude >= minMag;
+  const opacity = aligned ? 0.34 + strength * 0.64 : 0.22;
+
+  return {
+    angle: field.angle,
+    axisAngle,
+    magnitude: field.magnitude,
+    strength: Math.round(strength * 1000) / 1000,
+    aligned,
+    opacity: Math.round(opacity * 1000) / 1000,
+  };
+}
+
+/**
+ * 微观磁畴排列度计算（0 = 完全杂乱无序，1 = 高度整齐定向）：
+ * - 永久磁铁：即使无外磁场也保持高度整齐 (≥ 0.94)；
+ * - 软铁/铁钉/回形针/钢尺/镍币：随外磁场 bMT 按 tanh 磁化曲线迅速对齐；
+ * - 非铁磁性材质：无铁磁磁畴，排列度恒为 0。
+ */
+export function computeDomainAlignment(fieldMagnitudeMT = 0, material = 'ironNail', options = {}) {
+  const mat = String(material || 'ironNail');
+  if (mat === 'magnet' || mat === 'permanent' || mat === 'hardSteel') {
+    return {
+      alignmentFactor: 0.96,
+      isMagnetized: true,
+      stateLabel: '永久磁化（磁畴高度整齐）',
+    };
+  }
+
+  const softFerro = mat === 'softIron' || mat === 'ironCore' || isFerromagnetic(mat);
+  if (!softFerro) {
+    return {
+      alignmentFactor: 0,
+      isMagnetized: false,
+      stateLabel: '非铁磁性（无铁磁磁畴）',
+    };
+  }
+
+  const b = Math.max(0, Number.isFinite(Number(fieldMagnitudeMT)) ? Number(fieldMagnitudeMT) : 0);
+  const bSat = Number.isFinite(options.bSatMT) && options.bSatMT > 0 ? options.bSatMT : 18;
+  const perm = MATERIALS[mat]?.permeability ?? 1.0;
+  const raw = Math.tanh((b * perm) / bSat);
+  const alignmentFactor = Math.round(Math.min(0.98, raw) * 1000) / 1000;
+  const isMagnetized = alignmentFactor >= 0.25;
+  let stateLabel = '未磁化（磁畴杂乱无序）';
+  if (alignmentFactor >= 0.78) stateLabel = '强磁化（磁畴整齐定向）';
+  else if (alignmentFactor >= 0.25) stateLabel = '部分磁化（磁畴偏转对齐）';
+
+  return {
+    alignmentFactor,
+    isMagnetized,
+    stateLabel,
+  };
+}
+
+/**
+ * 根据磁畴排列度将一组随机初角平滑对齐到外磁场方向 fieldAngle。
+ */
+export function computeDomainAngles(randomAngles = [], fieldAngle = 0, alignmentFactor = 0) {
+  const factor = Math.max(0, Math.min(1, Number.isFinite(Number(alignmentFactor)) ? Number(alignmentFactor) : 0));
+  const target = Number.isFinite(Number(fieldAngle)) ? Number(fieldAngle) : 0;
+  const list = Array.isArray(randomAngles) ? randomAngles : [];
+  return list.map((ang) => {
+    const a = Number.isFinite(Number(ang)) ? Number(ang) : 0;
+    let diff = ((target - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (diff < -Math.PI) diff += Math.PI * 2;
+    return a + diff * factor;
+  });
+}

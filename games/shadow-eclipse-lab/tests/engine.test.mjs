@@ -2,15 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LUNAR_PHASES,
+  AXIAL_TILT_DEG,
+  SEASON_PRESETS,
+  LATITUDE_PRESETS,
   computeSolarShadow,
   computeLampShadow,
   computeLunarPhase,
   computeEclipseState,
+  computeSolarPosition,
+  computeDailyShadowCurve,
+  computeEclipseConeMetrics,
+  moonDistScaleToKm,
+  moonDistKmToScale,
+  sampleShadowConeZone,
   evaluateMission,
   calculateStars,
   sanitizeProgress,
 } from '../engine.js';
-import { CHAPTERS, LEVELS, SANDBOX_MODE } from '../levels.js';
+import { CHAPTERS, LEVELS, SANDBOX_MODE, POE_PROMPTS } from '../levels.js';
 import { VOICE_MAP, VOICE_SCRIPTS } from '../voice-map.js';
 
 test('Shadow, Lunar Phase & Eclipse Astronomy Engine', async (t) => {
@@ -270,6 +279,156 @@ test('Shadow, Lunar Phase & Eclipse Astronomy Engine', async (t) => {
     for (const item of VOICE_SCRIPTS) {
       assert.ok(typeof item.key === 'string' && item.key.length > 0);
       assert.ok(typeof item.text === 'string' && item.text.length >= 12);
+    }
+  });
+
+  await t.test('SEASON_PRESETS and computeSolarPosition accurately model 23.5° axial tilt across latitudes and seasons', () => {
+    assert.equal(AXIAL_TILT_DEG, 23.5);
+    assert.equal(SEASON_PRESETS.length, 4);
+    assert.equal(LATITUDE_PRESETS.length, 3);
+
+    const summer = SEASON_PRESETS.find((s) => s.id === 'summer');
+    const spring = SEASON_PRESETS.find((s) => s.id === 'spring');
+    const autumn = SEASON_PRESETS.find((s) => s.id === 'autumn');
+    const winter = SEASON_PRESETS.find((s) => s.id === 'winter');
+    assert.equal(summer.declinationDeg, 23.5);
+    assert.equal(spring.declinationDeg, 0);
+    assert.equal(autumn.declinationDeg, 0);
+    assert.equal(winter.declinationDeg, -23.5);
+
+    // 北半球中纬 40°N 正午太阳高度角：90° - |40° - δ|
+    const n40Summer = computeSolarPosition(12, 40, 23.5);
+    const n40Equinox = computeSolarPosition(12, 40, 0);
+    const n40Winter = computeSolarPosition(12, 40, -23.5);
+
+    assert.ok(Math.abs(n40Summer.altitudeDeg - 73.5) < 0.05);
+    assert.ok(Math.abs(n40Equinox.altitudeDeg - 50.0) < 0.05);
+    assert.ok(Math.abs(n40Winter.altitudeDeg - 26.5) < 0.05);
+    assert.equal(n40Summer.sunDirection, '正南');
+    assert.equal(n40Summer.shadowDirection, '正北');
+    assert.equal(n40Winter.shadowDirection, '正北');
+    // 夏至白昼严格长于春秋分，春秋分严格长于冬至
+    assert.ok(n40Summer.dayLengthHours > 14.5);
+    assert.ok(Math.abs(n40Equinox.dayLengthHours - 12.0) < 0.05);
+    assert.ok(n40Winter.dayLengthHours < 9.5);
+
+    // 赤道 0°：春秋分正午天顶直射 90°，夏至太阳偏北影朝南，冬至太阳偏南影朝北
+    const eqEquinox = computeSolarPosition(12, 0, 0);
+    const eqSummer = computeSolarPosition(12, 0, 23.5);
+    const eqWinter = computeSolarPosition(12, 0, -23.5);
+    assert.equal(eqEquinox.altitudeDeg, 90);
+    assert.equal(eqEquinox.isZenith, true);
+    assert.ok(Math.abs(eqSummer.altitudeDeg - 66.5) < 0.05);
+    assert.equal(eqSummer.sunDirection, '正北');
+    assert.equal(eqSummer.shadowDirection, '正南');
+    assert.equal(eqWinter.sunDirection, '正南');
+    assert.equal(eqWinter.shadowDirection, '正北');
+
+    // 南半球 35°S：正午太阳在正北、影子翻转为朝正南；且 12 月冬至(-23.5°)太阳高于 6 月夏至(+23.5°)
+    const s35Jun = computeSolarPosition(12, -35, 23.5);
+    const s35Dec = computeSolarPosition(12, -35, -23.5);
+    assert.ok(Math.abs(s35Jun.altitudeDeg - 31.5) < 0.05);
+    assert.ok(Math.abs(s35Dec.altitudeDeg - 78.5) < 0.05);
+    assert.equal(s35Jun.sunDirection, '正北');
+    assert.equal(s35Jun.shadowDirection, '正南');
+    assert.equal(s35Dec.shadowDirection, '正南');
+    assert.ok(s35Dec.dayLengthHours > s35Jun.dayLengthHours);
+
+    // 方位角差始终严格 180°
+    for (const h of [8, 10, 12, 14, 16]) {
+      const p = computeSolarPosition(h, 40, 23.5);
+      assert.ok(Math.abs(((p.azimuthDeg + 180) % 360) - p.shadowAzimuthDeg) < 0.15);
+    }
+  });
+
+  await t.test('computeDailyShadowCurve produces U-shaped shadow curve hitting minimum at local noon with clear seasonal shift', () => {
+    const summerCurve = computeDailyShadowCurve(40, 23.5, 100);
+    const equinoxCurve = computeDailyShadowCurve(40, 0, 100);
+    const winterCurve = computeDailyShadowCurve(40, -23.5, 100);
+
+    assert.equal(summerCurve.points.length, 25); // 06:00..18:00 step 0.5h
+    assert.ok(summerCurve.minShadowCm < equinoxCurve.minShadowCm);
+    assert.ok(equinoxCurve.minShadowCm < winterCurve.minShadowCm);
+    assert.ok(summerCurve.minShadowCm > 25 && summerCurve.minShadowCm < 35);
+    assert.ok(equinoxCurve.minShadowCm > 80 && equinoxCurve.minShadowCm < 88);
+    assert.ok(winterCurve.minShadowCm > 195 && winterCurve.minShadowCm < 206);
+
+    // U 形单调性：8:00 -> 12:00 严格递减，12:00 -> 16:00 严格递增
+    const daytime = summerCurve.points.filter((p) => p.hour >= 8 && p.hour <= 16);
+    const noonIdx = daytime.findIndex((p) => p.hour === 12);
+    assert.ok(noonIdx > 0);
+    for (let i = 0; i < noonIdx; i++) {
+      assert.ok(daytime[i].shadowLengthCm > daytime[i + 1].shadowLengthCm);
+    }
+    for (let i = noonIdx; i < daytime.length - 1; i++) {
+      assert.ok(daytime[i].shadowLengthCm < daytime[i + 1].shadowLengthCm);
+    }
+
+    // 赤道春秋分正午 90° 几乎无影
+    const eqNoon = computeDailyShadowCurve(0, 0, 100);
+    assert.equal(eqNoon.minShadowCm, 0);
+  });
+
+  await t.test('computeEclipseConeMetrics and sampleShadowConeZone model perigee total vs apogee annular umbra/penumbra geometry', () => {
+    const perigee = computeEclipseConeMetrics(360000);
+    const apogee = computeEclipseConeMetrics(405000);
+
+    // 近地点 36万km：本影锥长度(~37.3万km) > 地月表面距(~35.36万km) -> 日全食
+    assert.equal(perigee.umbraReachesEarth, true);
+    assert.equal(perigee.eclipseKind, 'total');
+    assert.ok(perigee.umbraRadiusKm > 80 && perigee.umbraRadiusKm < 110);
+    assert.equal(perigee.antumbraRadiusKm, 0);
+    assert.equal(perigee.umbraShortfallKm, 0);
+    assert.ok(perigee.apparentRatio > 1.0);
+    assert.ok(perigee.penumbraRadiusKm > 3200 && perigee.penumbraRadiusKm < 3600);
+
+    // 远地点 40.5万km：本影尖端悬空 -> 日环食（伪本影）
+    assert.equal(apogee.umbraReachesEarth, false);
+    assert.equal(apogee.eclipseKind, 'annular');
+    assert.equal(apogee.umbraRadiusKm, 0);
+    assert.ok(apogee.antumbraRadiusKm > 100 && apogee.antumbraRadiusKm < 140);
+    assert.ok(apogee.umbraShortfallKm > 20000);
+    assert.ok(apogee.apparentRatio < 1.0);
+
+    // 地球本影远长于地月距离（月全食时轻松吞没整颗月球）
+    assert.ok(perigee.earthUmbraLengthKm > 1300000);
+    assert.ok(perigee.earthUmbraRadiusAtMoonKm > 4200);
+
+    // scale ↔ km 双向映射与临界点一致
+    assert.equal(moonDistScaleToKm(1.0), 379600);
+    assert.ok(Math.abs(moonDistKmToScale(379600) - 1.0) < 0.001);
+    assert.equal(computeEclipseConeMetrics(moonDistScaleToKm(0.94)).umbraReachesEarth, true);
+    assert.equal(computeEclipseConeMetrics(moonDistScaleToKm(1.12)).umbraReachesEarth, false);
+
+    // 探针区域判定：全光照区 / 半影区 / 本影区 / 伪本影区
+    const coneParams = {
+      occluderX: 200,
+      occluderY: 190,
+      occluderR: 18,
+      umbraTipX: 400,
+      umbraTipY: 190,
+      penumbraSpreadSlope: 0.3,
+      apparentRatio: 0.94,
+    };
+    assert.equal(sampleShadowConeZone({ ...coneParams, x: 150, y: 190 }).zone, 'sunlight');
+    assert.equal(sampleShadowConeZone({ ...coneParams, x: 260, y: 190 }).zone, 'umbra');
+    assert.equal(sampleShadowConeZone({ ...coneParams, x: 260, y: 190 }).illuminationPct, 0);
+    assert.equal(sampleShadowConeZone({ ...coneParams, x: 460, y: 190 }).zone, 'antumbra');
+    assert.equal(sampleShadowConeZone({ ...coneParams, x: 300, y: 225 }).zone, 'penumbra');
+    assert.equal(sampleShadowConeZone({ ...coneParams, x: 300, y: 340 }).zone, 'sunlight');
+  });
+
+  await t.test('POE_PROMPTS cover all 12 levels and sandbox scenes without numeric answer spoilers', () => {
+    for (let id = 1; id <= 12; id++) {
+      const p = POE_PROMPTS[id];
+      assert.ok(p && p.prompt && Array.isArray(p.options) && p.options.length === 3, `POE prompt missing for level ${id}`);
+      assert.ok(p.options.some((o) => o.id === p.correctId), `POE correctId missing in options for level ${id}`);
+      assert.doesNotMatch(p.prompt, /\d+\s*:\s*\d+/, `POE level ${id} spoils clock hour`);
+      assert.doesNotMatch(p.prompt, /\d+\s*°/, `POE level ${id} spoils degree angle`);
+      assert.doesNotMatch(p.prompt, /\d+\s*(cm|厘米|m|米)/i, `POE level ${id} spoils length`);
+    }
+    for (const key of ['sandbox_solar', 'sandbox_dome', 'sandbox_cone', 'sandbox_lamp', 'sandbox_lunar', 'sandbox_eclipse']) {
+      assert.ok(POE_PROMPTS[key], `POE prompt missing for ${key}`);
     }
   });
 });

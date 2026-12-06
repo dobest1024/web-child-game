@@ -3,12 +3,17 @@ import assert from 'node:assert/strict';
 import {
   WATER_STATES,
   LIGHT_SIDES,
+  LIGHT_SPECTRUMS,
   PLANT_ORGANS,
   SEED_DISPERSAL,
   evaluateGerminationCup,
   checkControlledExperiment,
   tempBellCurve,
+  computeActionSpectrumRate,
   computePhotosynthesis,
+  computeDiurnalGasBalance,
+  computeDiurnalCurveSeries,
+  computeTranspirationState,
   computeStemBend,
   evaluateOrganMatching,
   evaluateSeedDispersal,
@@ -16,7 +21,7 @@ import {
   calculateStars,
   sanitizeProgress,
 } from '../engine.js';
-import { CHAPTERS, LEVELS, SANDBOX_MODE } from '../levels.js';
+import { CHAPTERS, LEVELS, SANDBOX_MODE, POE_PREDICTIONS } from '../levels.js';
 import { VOICE_MAP, VOICE_SCRIPTS } from '../voice-map.js';
 
 test('Plant Greenhouse Life-Science Engine & Inquiry Missions', async (t) => {
@@ -330,5 +335,109 @@ test('Plant Greenhouse Life-Science Engine & Inquiry Missions', async (t) => {
       assert.equal(VOICE_MAP[item.key], `audio/voice/${item.key}.mp3`);
     }
     assert.equal(Object.keys(VOICE_MAP).length, VOICE_SCRIPTS.length);
+  });
+
+  await t.test('computeActionSpectrumRate models chlorophyll absorption peaks (White 100%, Red ~92%, Blue ~88%, Green ~18%)', () => {
+    const white = computeActionSpectrumRate('white');
+    const red = computeActionSpectrumRate('red');
+    const blue = computeActionSpectrumRate('blue');
+    const green = computeActionSpectrumRate('green');
+
+    assert.ok(LIGHT_SPECTRUMS.white && LIGHT_SPECTRUMS.red && LIGHT_SPECTRUMS.blue && LIGHT_SPECTRUMS.green);
+    assert.equal(white.ratePct, 100);
+    assert.ok(red.ratePct >= 90 && red.ratePct <= 95, `Expected red ~92%, got ${red.ratePct}`);
+    assert.ok(blue.ratePct >= 85 && blue.ratePct <= 91, `Expected blue ~88%, got ${blue.ratePct}`);
+    assert.ok(green.ratePct >= 14 && green.ratePct <= 22, `Expected green ~18%, got ${green.ratePct}`);
+    assert.ok(green.reflectedPct > 75, 'Chlorophyll should reflect most green light');
+    assert.ok(red.ratePct > green.ratePct * 4);
+    assert.ok(blue.ratePct > green.ratePct * 4);
+
+    // Fallback to white for unknown wavelength
+    assert.equal(computeActionSpectrumRate('unknown').id, 'white');
+
+    // Modulating computePhotosynthesis with lightColor
+    const whitePhoto = computePhotosynthesis({ lightPct: 90, waterPct: 90, co2Pct: 90, tempC: 26, lightColor: 'white' });
+    const redPhoto = computePhotosynthesis({ lightPct: 90, waterPct: 90, co2Pct: 90, tempC: 26, lightColor: 'red' });
+    const greenPhoto = computePhotosynthesis({ lightPct: 90, waterPct: 90, co2Pct: 90, tempC: 26, lightColor: 'green' });
+    assert.equal(whitePhoto.ratePct, 90);
+    assert.ok(redPhoto.ratePct >= 80 && redPhoto.ratePct <= 86);
+    assert.ok(greenPhoto.ratePct <= 20, `Green light should sharply drop photosynthesis, got ${greenPhoto.ratePct}`);
+    assert.equal(greenPhoto.limitingFactor, 'spectrum');
+  });
+
+  await t.test('computeDiurnalGasBalance models daytime net O2 release, nighttime respiration O2 consumption + CO2 release, and compensation crossings', () => {
+    // 正午 12:00：光合远大于呼吸，净释放 O2，净吸收 CO2
+    const noon = computeDiurnalGasBalance(12, 25, 85, 'white');
+    assert.equal(noon.isDaytime, true);
+    assert.ok(noon.solarPct >= 90);
+    assert.ok(noon.netO2Release > 5, `Noon should have strong net O2 release, got ${noon.netO2Release}`);
+    assert.ok(noon.netCO2Absorption > 5);
+    assert.ok(noon.netCO2Release < -5);
+    assert.equal(noon.phase, 'day_photosynthesis');
+
+    // 深夜 02:00 与 22:00：无光照，仅呼吸作用，净消耗 O2（负值）并净释放 CO2（正值）
+    const midnight = computeDiurnalGasBalance(2, 25, 85, 'white');
+    assert.equal(midnight.isDaytime, false);
+    assert.equal(midnight.solarPct, 0);
+    assert.equal(midnight.grossO2Produced, 0);
+    assert.ok(midnight.respirationO2Consumed > 1.5);
+    assert.ok(midnight.netO2Release < -1.5, `Night should consume O2 (negative net release), got ${midnight.netO2Release}`);
+    assert.ok(midnight.netCO2Release > 1.5, `Night should release CO2, got ${midnight.netCO2Release}`);
+    assert.equal(midnight.phase, 'night_respiration');
+
+    const lateNight = computeDiurnalGasBalance(22, 25, 85, 'white');
+    assert.equal(lateNight.phase, 'night_respiration');
+    assert.ok(lateNight.netO2Release < 0);
+
+    // 绿光正午净 O2 远低于白光正午
+    const greenNoon = computeDiurnalGasBalance(12, 25, 85, 'green');
+    assert.ok(greenNoon.netO2Release < noon.netO2Release - 5);
+
+    // 24h 曲线在黎明与黄昏各穿过 0（光补偿点）一次
+    const curve = computeDiurnalCurveSeries(25, 85, 'white');
+    assert.ok(curve.o2Points.length >= 48);
+    let zeroCrossings = 0;
+    for (let i = 1; i < curve.o2Points.length; i++) {
+      const prev = curve.o2Points[i - 1].y;
+      const curr = curve.o2Points[i].y;
+      if ((prev <= 0 && curr > 0) || (prev >= 0 && curr < 0)) zeroCrossings++;
+    }
+    assert.equal(zeroCrossings, 2, '24h O2 curve should cross the compensation point at dawn and dusk');
+  });
+
+  await t.test('computeTranspirationState models guard cell opening in bright moist daylight and closure in drought or darkness', () => {
+    const brightMoist = computeTranspirationState(90, 85, 26);
+    assert.ok(brightMoist.aperturePct >= 70, `Expected wide open stomata, got ${brightMoist.aperturePct}`);
+    assert.ok(brightMoist.transpirationMlPerHr >= 12, `Expected vigorous transpiration, got ${brightMoist.transpirationMlPerHr}`);
+    assert.equal(brightMoist.status, 'wide_open');
+
+    const drought = computeTranspirationState(90, 8, 28);
+    assert.ok(drought.aperturePct <= 15, `Drought should close stomata tightly, got ${drought.aperturePct}`);
+    assert.ok(drought.transpirationMlPerHr < brightMoist.transpirationMlPerHr * 0.25);
+    assert.equal(drought.status, 'closed_drought');
+
+    const dark = computeTranspirationState(0, 85, 22);
+    assert.ok(dark.aperturePct <= 14, `Darkness should close stomata, got ${dark.aperturePct}`);
+    assert.ok(dark.transpirationMlPerHr < brightMoist.transpirationMlPerHr * 0.25);
+    assert.equal(dark.status, 'closed_dark');
+
+    // Warm moist bright day transpires faster than cool moist bright day
+    const cool = computeTranspirationState(90, 85, 14);
+    assert.ok(brightMoist.transpirationMlPerHr > cool.transpirationMlPerHr);
+  });
+
+  await t.test('POE_PREDICTIONS covers all 12 missions plus pro experiments without parameter spoilers', () => {
+    for (let id = 1; id <= 12; id++) {
+      const p = POE_PREDICTIONS[id];
+      assert.ok(p && p.prompt && Array.isArray(p.options) && p.options.length >= 3, `Missing POE for level ${id}`);
+      assert.ok(p.options.some((o) => o.id === p.correctId), `Invalid correctId in POE ${id}`);
+      assert.doesNotMatch(p.prompt, /\d+\s*%/);
+      assert.doesNotMatch(p.prompt, /\d+\s*℃/);
+    }
+    for (const key of ['diurnal', 'spectrum_green', 'stomata', 'sandbox']) {
+      const p = POE_PREDICTIONS[key];
+      assert.ok(p && p.prompt && Array.isArray(p.options) && p.options.length >= 3, `Missing POE for ${key}`);
+      assert.ok(p.options.some((o) => o.id === p.correctId));
+    }
   });
 });

@@ -148,6 +148,26 @@ export const SUBSTANCES = {
     solutionTint: 'rgba(253, 224, 71, 0.16)',
     desc: '不溶于水且密度小于水，会聚在一起浮在水面上形成油层',
   },
+  kno3: {
+    id: 'kno3',
+    name: '硝酸钾',
+    emoji: '💎',
+    soluble: true,
+    defaultGrams: 30,
+    baseRate: 0.65,
+    maxGrams: (tempC = 20) => {
+      const t = clamp(tempC, 0, MAX_TEMP_C);
+      // 硝酸钾溶解度随温度剧烈陡升：20°C 约 31.6 g/100mL，80°C 约 171.4 g/100mL，冷却结晶效果极显著
+      return roundTo(13.3 + 0.56 * t + 0.0177 * t * t, 1);
+    },
+    appearance: 'clear_kno3',
+    appearanceLabel: '无色透明溶液（升温溶解度骤增）',
+    saturatedAppearance: 'saturated_crystals',
+    saturatedLabel: '过饱和析晶 · 杯底长出闪亮针状晶体',
+    color: '#e0f2fe',
+    solutionTint: 'rgba(186, 230, 253, 0.28)',
+    desc: '溶解度随温度剧烈变化，热水能溶解大量晶体，降温即迅速析出针状晶体',
+  },
 };
 
 /**
@@ -1064,4 +1084,456 @@ export function sanitizeProgress(raw, totalLevels = 12) {
     }
   }
   return clean;
+}
+
+// ================= 5. Pro 进阶纯化学模型（溶解度曲线 / 降温析晶 / 水质检测 / 纸层析）=================
+
+const SOLUTE_ALIASES = {
+  salt: 'salt',
+  nacl: 'salt',
+  食盐: 'salt',
+  sugar: 'sugar',
+  sucrose: 'sugar',
+  白糖: 'sugar',
+  蔗糖: 'sugar',
+  方糖: 'sugar',
+  kno3: 'kno3',
+  硝酸钾: 'kno3',
+  bakingsoda: 'bakingSoda',
+  nahco3: 'bakingSoda',
+  小苏打: 'bakingSoda',
+  kmno4: 'kmno4',
+  高锰酸钾: 'kmno4',
+  sand: 'sand',
+  flour: 'flour',
+  oil: 'oil',
+};
+
+function resolveSoluteId(soluteId) {
+  if (!soluteId) return 'salt';
+  const raw = String(soluteId).trim();
+  if (SUBSTANCES[raw]) return raw;
+  const lower = raw.toLowerCase();
+  return SOLUTE_ALIASES[lower] || SOLUTE_ALIASES[raw] || 'salt';
+}
+
+/**
+ * 计算指定溶质在温度 tempC (0–100°C) 下的溶解度 (g / 100 mL 水)。
+ * - salt (NaCl): 平缓曲线（0°C 35.2 g → 100°C 39.2 g）
+ * - sugar (蔗糖): 陡峭上升曲线（0°C 160.0 g → 100°C 460.0 g）
+ * - kno3 (硝酸钾): 剧烈冷却结晶曲线（0°C 13.3 g → 20°C 31.6 g → 80°C 171.4 g → 100°C 246.3 g）
+ */
+export function computeSolubilityGramsPer100mL(soluteId = 'salt', tempC = 20) {
+  const id = resolveSoluteId(soluteId);
+  const t = clamp(tempC, 0, MAX_TEMP_C);
+  if (id === 'salt') return roundTo(35.2 + 0.04 * t, 1);
+  if (id === 'sugar') return roundTo(160 + 2.0 * t + 0.01 * t * t, 1);
+  if (id === 'kno3') return roundTo(13.3 + 0.56 * t + 0.0177 * t * t, 1);
+  if (id === 'bakingSoda') return roundTo(8.0 + 0.1 * t, 1);
+  if (id === 'kmno4') return roundTo(4.0 + 0.12 * t + 0.003 * t * t, 1);
+  return 0;
+}
+
+/**
+ * 生成 0–100°C 溶解度曲线采样点，供 LiveChart 绘图使用。
+ */
+export function computeSolubilityCurvePoints(soluteId = 'salt', stepC = 5) {
+  const step = Math.max(1, Math.min(25, Math.round(Number(stepC) || 5)));
+  const pts = [];
+  for (let t = 0; t <= 100; t += step) {
+    pts.push({ x: t, y: computeSolubilityGramsPer100mL(soluteId, t) });
+  }
+  if (pts[pts.length - 1]?.x !== 100) {
+    pts.push({ x: 100, y: computeSolubilityGramsPer100mL(soluteId, 100) });
+  }
+  return pts;
+}
+
+/**
+ * 计算溶液从高温冷却至低温时的析晶质量（降温结晶模型）。
+ * 支持对象参数或位置参数调用：
+ *   computeCoolingCrystals({ soluteId, startTempC, endTempC, dissolvedGrams, waterMl })
+ *   computeCoolingCrystals(soluteId, startTempC, endTempC, dissolvedGrams, waterMl)
+ */
+export function computeCoolingCrystals(
+  soluteIdOrOpts = {},
+  startTempCArg,
+  endTempCArg,
+  dissolvedGramsArg,
+  waterMlArg,
+) {
+  const opts = typeof soluteIdOrOpts === 'object' && soluteIdOrOpts !== null
+    ? soluteIdOrOpts
+    : {
+      soluteId: soluteIdOrOpts,
+      startTempC: startTempCArg,
+      endTempC: endTempCArg,
+      dissolvedGrams: dissolvedGramsArg,
+      waterMl: waterMlArg,
+    };
+
+  const id = resolveSoluteId(opts.soluteId || 'kno3');
+  const startTempC = roundTo(clamp(opts.startTempC ?? 80, 0, MAX_TEMP_C), 1);
+  const endTempC = roundTo(clamp(opts.endTempC ?? 20, 0, MAX_TEMP_C), 1);
+  const waterMl = clamp(opts.waterMl ?? DEFAULT_WATER_ML, 20, 500);
+  const scale = waterMl / 100;
+
+  const maxAtStartG = roundTo(computeSolubilityGramsPer100mL(id, startTempC) * scale, 2);
+  const maxAtEndG = roundTo(computeSolubilityGramsPer100mL(id, endTempC) * scale, 2);
+
+  const hasCustomDissolved = opts.dissolvedGrams !== undefined
+    && opts.dissolvedGrams !== null
+    && Number.isFinite(Number(opts.dissolvedGrams));
+  const initialDissolvedG = hasCustomDissolved
+    ? roundTo(Math.min(Math.max(0, Number(opts.dissolvedGrams)), maxAtStartG), 2)
+    : maxAtStartG;
+
+  const precipitatedGrams = roundTo(Math.max(0, initialDissolvedG - maxAtEndG), 2);
+  const remainingDissolvedG = roundTo(Math.min(initialDissolvedG, maxAtEndG), 2);
+  const supersaturated = precipitatedGrams > 0;
+  const crystalYieldPct = initialDissolvedG > 0
+    ? roundTo((precipitatedGrams / initialDissolvedG) * 100, 1)
+    : 0;
+
+  return {
+    soluteId: id,
+    startTempC,
+    endTempC,
+    waterMl,
+    maxAtStartG,
+    maxAtEndG,
+    initialDissolvedG,
+    remainingDissolvedG,
+    precipitatedGrams,
+    supersaturated,
+    crystalYieldPct,
+  };
+}
+
+const IONIC_TDS_FACTOR = {
+  salt: 1.0,
+  kno3: 0.88,
+  kmno4: 0.85,
+  bakingSoda: 0.78,
+  sugar: 0.035, // 蔗糖分子不电离，电导率 TDS 很低，主要体现为质量浓度 %
+  sand: 0,
+  flour: 0,
+  oil: 0,
+};
+
+function classifyWaterRating(turbidityNtu, needsPurify = false) {
+  if (turbidityNtu >= 60) return '浑浊';
+  if (turbidityNtu >= 12 || needsPurify) return '待净化';
+  return '清澈可测';
+}
+
+/**
+ * 计算 TDS (ppm)、浊度 (NTU)、溶质质量浓度 (%) 与水质评级（浑浊 / 待净化 / 清澈可测）。
+ * 适配溶解烧杯、混合物分离、多层净水瓶逐层采样与纸层析展开剂。
+ */
+export function computeWaterQualityMetrics(params = {}) {
+  const mode = params.mode || 'dissolve';
+  const zone = params.zone || 'liquid';
+
+  if (zone === 'air') {
+    return {
+      inSample: false,
+      zone,
+      zoneLabel: '空气中',
+      tdsPpm: 0,
+      turbidityNtu: 0,
+      concentrationPct: 0,
+      rating: '清澈可测',
+      accent: '#94a3b8',
+      note: '将水质笔拖入液体、滤层或滤液杯中即可实时读数',
+    };
+  }
+
+  if (mode === 'purifier') {
+    const layers = Array.isArray(params.purifierLayers) ? params.purifierLayers : [];
+    const waterType = params.purifierWaterType || 'coloredMud';
+    const hasDye = waterType !== 'muddy';
+    const rawTds = hasDye ? 460 : 260;
+    const rawNtu = hasDye ? 310 : 240;
+
+    if (zone === 'rawTop' || layers.length === 0) {
+      return {
+        inSample: true,
+        zone: 'rawTop',
+        zoneLabel: hasDye ? '顶层有色异味污水' : '顶层泥沙浑水',
+        tdsPpm: rawTds,
+        turbidityNtu: rawNtu,
+        concentrationPct: roundTo(rawTds / 10000, 3),
+        rating: '浑浊',
+        accent: '#f97316',
+        note: hasDye ? '含大量悬浮泥沙、色素与异味分子' : '含大量悬浮泥沙颗粒',
+      };
+    }
+
+    const fullEval = evaluatePurifierLayers(layers);
+    const isLayerSample = zone === 'layer' && Number.isInteger(params.stageIndex) && params.stageIndex >= 0;
+    const sampleLayers = isLayerSample
+      ? layers.slice(0, Math.min(layers.length, params.stageIndex + 1))
+      : layers;
+    const ev = isLayerSample ? evaluatePurifierLayers(sampleLayers) : fullEval;
+    const matId = isLayerSample ? sampleLayers[sampleLayers.length - 1] : null;
+    const mat = matId ? PURIFIER_MATERIALS[matId] : null;
+
+    const mudFrac = ev.mudRemovedPct / 100;
+    const clarFrac = ev.clarityPct / 100;
+    const clogPenalty = (ev.clogged || fullEval.clogged) ? 0.52 : 1.0;
+    const leakPenalty = (!isLayerSample && fullEval.charcoalLeak) ? 42 : (ev.charcoalLeak && matId === 'charcoal' ? 28 : 0);
+
+    let turbidityNtu = rawNtu * (1 - 0.96 * mudFrac * clogPenalty) + leakPenalty;
+    if (!isLayerSample && ev.clarityPct === 100 && (!hasDye || ev.odorRemoved)) {
+      turbidityNtu = 1.8;
+    } else if (!isLayerSample && !hasDye && ev.mudRemovedPct === 100 && ev.coarseToFine) {
+      turbidityNtu = 2.6;
+    } else if (isLayerSample) {
+      turbidityNtu = Math.max(2.4, turbidityNtu);
+    }
+    turbidityNtu = roundTo(clamp(turbidityNtu, 0.8, 360), 1);
+
+    const dyeDrop = ev.odorRemoved ? 0.56 : 0;
+    const tdsPpm = Math.round(clamp(
+      rawTds * (1 - 0.24 * clarFrac - dyeDrop) + (leakPenalty > 0 ? 48 : 0),
+      65,
+      580,
+    ));
+    const concentrationPct = roundTo(tdsPpm / 10000, 3);
+    const needsPurify = (hasDye && !ev.odorRemoved) || ev.clogged || ev.charcoalLeak || (!isLayerSample && ev.clarityPct < 90);
+    const rating = classifyWaterRating(turbidityNtu, needsPurify);
+    const accent = rating === '清澈可测' ? '#22d3ee' : (rating === '待净化' ? '#fbbf24' : '#f87171');
+
+    return {
+      inSample: true,
+      zone,
+      zoneLabel: isLayerSample && mat
+        ? `第${sampleLayers.length}层 · ${mat.name}后`
+        : '净水出水杯',
+      tdsPpm,
+      turbidityNtu,
+      concentrationPct,
+      rating,
+      accent,
+      note: isLayerSample && mat
+        ? mat.role
+        : (rating === '清澈可测' ? '肉眼清澈、低浊度（饮用前仍需煮沸杀菌）' : ev.diagnosis),
+    };
+  }
+
+  if (mode === 'separate') {
+    const mix = createMixtureState(params.mixture || {});
+    if (!mix.water) {
+      return {
+        inSample: true,
+        zone,
+        zoneLabel: '干燥固体区',
+        tdsPpm: 0,
+        turbidityNtu: 0,
+        concentrationPct: 0,
+        rating: '待净化',
+        accent: '#fbbf24',
+        note: '当前无液态水，请先加水溶解后再测溶液水质',
+      };
+    }
+    const dissolvedSaltG = mix.salt ? 18 : 0;
+    const tdsPpm = mix.salt ? 18200 : 18;
+    const turbidityNtu = mix.sand ? (mix.iron ? 185.0 : 142.0) : (mix.iron ? 96.0 : 1.4);
+    const concentrationPct = roundTo((dissolvedSaltG / (100 + dissolvedSaltG)) * 100, 1);
+    const rating = classifyWaterRating(turbidityNtu, false);
+    return {
+      inSample: true,
+      zone,
+      zoneLabel: mix.sand ? '含沙混浊盐水' : (mix.salt ? '澄清食盐滤液' : '澄清纯水'),
+      tdsPpm,
+      turbidityNtu,
+      concentrationPct,
+      rating,
+      accent: rating === '清澈可测' ? '#38bdf8' : '#f97316',
+      note: mix.sand ? '存在不溶细沙，浊度极高需过滤' : (mix.salt ? '细沙已滤除，但高 TDS 显示水中仍溶有食盐' : '澄清低浊度'),
+    };
+  }
+
+  if (mode === 'chromatography') {
+    return {
+      inSample: true,
+      zone,
+      zoneLabel: zone === 'strip' ? '层析滤纸湿润带' : '层析展开剂',
+      tdsPpm: 14,
+      turbidityNtu: 0.6,
+      concentrationPct: 0,
+      rating: '清澈可测',
+      accent: '#22d3ee',
+      note: '清澈展开剂借毛细现象带动不同色素分离',
+    };
+  }
+
+  // 默认模式：dissolve（溶解烧杯）
+  const id = resolveSoluteId(params.substanceId || 'salt');
+  const sub = SUBSTANCES[id] || SUBSTANCES.salt;
+  const volMl = clamp(params.waterMl ?? DEFAULT_WATER_ML, 20, 500);
+  const addedG = Math.max(0, Number(params.addedGrams ?? 0));
+  const dissolvedG = sub.soluble
+    ? Math.max(0, Number(params.dissolvedG ?? Math.min(addedG, computeSolubilityGramsPer100mL(id, params.tempC ?? 20) * (volMl / 100))))
+    : 0;
+  const undissolvedG = Math.max(0, addedG - dissolvedG);
+
+  if (addedG <= 0) {
+    return {
+      inSample: true,
+      zone,
+      zoneLabel: '纯净清水',
+      tdsPpm: 12,
+      turbidityNtu: 0.6,
+      concentrationPct: 0,
+      rating: '清澈可测',
+      accent: '#22d3ee',
+      note: '纯净清水 · 低 TDS 低浊度基准',
+    };
+  }
+
+  const concentrationPct = dissolvedG > 0 ? roundTo((dissolvedG / (volMl + dissolvedG)) * 100, 1) : 0;
+  const ionicFactor = IONIC_TDS_FACTOR[id] ?? 0.5;
+  let tdsPpm = Math.round(12 + (dissolvedG / volMl) * 1000000 * ionicFactor);
+  let turbidityNtu = 0.8;
+  let zoneLabel = `${sub.name}溶液区`;
+  let note = sub.soluble ? '溶质均匀分散形成透明真溶液' : sub.appearanceLabel;
+
+  if (!sub.soluble) {
+    if (id === 'flour') {
+      tdsPpm = 24;
+      turbidityNtu = roundTo(clamp(55 + addedG * 22, 55, 360), 1);
+      zoneLabel = '面粉悬浊液';
+      note = '不溶淀粉微粒悬在水中，浊度急剧升高';
+    } else if (id === 'sand') {
+      tdsPpm = 18;
+      turbidityNtu = zone === 'sediment'
+        ? roundTo(clamp(130 + addedG * 14, 130, 340), 1)
+        : roundTo(clamp(14 + addedG * 0.9, 14, 42), 1);
+      zoneLabel = zone === 'sediment' ? '杯底细沙沉淀层' : '细沙上方水层';
+      note = zone === 'sediment' ? '杯底沉积大量不溶细沙颗粒' : '细沙沉底，水中仍有少量浮尘';
+    } else if (id === 'oil') {
+      tdsPpm = 15;
+      turbidityNtu = zone === 'oilLayer' ? 68.0 : 8.5;
+      zoneLabel = zone === 'oilLayer' ? '水面浮油层' : '油层下方水体';
+      note = zone === 'oilLayer' ? '食用油不溶于水且密度较小，漂浮成油膜' : '下层水基本不含油，与上层明显分层';
+    }
+  } else {
+    if (id === 'kmno4') {
+      turbidityNtu = roundTo(1.5 + concentrationPct * 0.45, 1);
+      note = '虽呈深紫红色，但颗粒极细均匀透明，浊度很低';
+    } else {
+      turbidityNtu = roundTo(0.8 + concentrationPct * 0.03, 1);
+    }
+    if (zone === 'sediment' && undissolvedG > 0) {
+      turbidityNtu = roundTo(clamp(18 + undissolvedG * 1.4, 18, 95), 1);
+      zoneLabel = '杯底过饱和析晶层';
+      note = `过饱和析出 ${roundTo(undissolvedG, 1)} g 固体晶体`;
+    } else if (id === 'sugar') {
+      note = `蔗糖呈分子态溶解（浓度 ${concentrationPct}%），电离度极低故 TDS 偏低`;
+    } else {
+      note = `真溶液澄清透明（浓度 ${concentrationPct}%），高 TDS 来自溶解的离子`;
+    }
+  }
+
+  const needsPurify = !sub.soluble && (id === 'oil' && zone === 'oilLayer' || id === 'sand');
+  const rating = classifyWaterRating(turbidityNtu, needsPurify);
+  const accent = rating === '清澈可测' ? '#22d3ee' : (rating === '待净化' ? '#fbbf24' : '#f87171');
+
+  return {
+    inSample: true,
+    zone,
+    zoneLabel,
+    tdsPpm,
+    turbidityNtu,
+    concentrationPct,
+    rating,
+    accent,
+    note,
+  };
+}
+
+// ================= 6. 纸层析色素分离模型 (Paper Chromatography Rf) =================
+
+export const CHROMATOGRAPHY_INKS = {
+  blackMarker: {
+    id: 'blackMarker',
+    name: '黑色水彩笔',
+    emoji: '🖤',
+    dotColor: '#1e293b',
+    desc: '看似纯黑的墨水，其实由黄、蓝、品红、靛紫多种水溶性色素调配而成',
+    bands: [
+      { id: 'yellow', name: '柠檬黄', color: '#facc15', rf: 0.88 },
+      { id: 'cyan', name: '亮蓝青', color: '#0284c7', rf: 0.72 },
+      { id: 'magenta', name: '品红', color: '#e11d48', rf: 0.48 },
+      { id: 'indigo', name: '深靛紫', color: '#6d28d9', rf: 0.24 },
+    ],
+  },
+  spinach: {
+    id: 'spinach',
+    name: '绿色菠菜叶绿素',
+    emoji: '🌿',
+    dotColor: '#166534',
+    desc: '绿叶提取液中隐藏着胡萝卜素、叶黄素、叶绿素 a 和叶绿素 b 四种光合色素',
+    bands: [
+      { id: 'carotene', name: '胡萝卜素', color: '#f97316', rf: 0.92 },
+      { id: 'xanthophyll', name: '叶黄素', color: '#eab308', rf: 0.74 },
+      { id: 'chlorophyllA', name: '叶绿素 a', color: '#15803d', rf: 0.52 },
+      { id: 'chlorophyllB', name: '叶绿素 b', color: '#65a30d', rf: 0.34 },
+    ],
+  },
+  purpleFood: {
+    id: 'purpleFood',
+    name: '紫色食用色素',
+    emoji: '🍇',
+    dotColor: '#7e22ce',
+    desc: '常见的糖果紫色食用色素，可通过纸层析拆分成亮蓝、琥珀黄与胭脂红',
+    bands: [
+      { id: 'brilliantBlue', name: '亮蓝', color: '#2563eb', rf: 0.80 },
+      { id: 'amberTrace', name: '琥珀黄', color: '#f59e0b', rf: 0.62 },
+      { id: 'carmineRed', name: '胭脂红', color: '#dc2626', rf: 0.40 },
+    ],
+  },
+};
+
+/**
+ * 计算纸层析分离在进度 progress (0–1) 时各色素色带的实时位置与比移值 Rf。
+ * Rf = 色素中心移动距离 / 溶剂前沿移动距离
+ */
+export function computeChromatographyBands(inkId = 'blackMarker', progress = 0, stripTravelMm = 100) {
+  const ink = CHROMATOGRAPHY_INKS[inkId] || CHROMATOGRAPHY_INKS.blackMarker;
+  const p = roundTo(clamp(progress, 0, 1), 4);
+  const travelMm = clamp(stripTravelMm, 20, 200);
+  const solventFrontMm = roundTo(p * travelMm, 1);
+
+  const bands = ink.bands.map((b) => {
+    const positionNorm = roundTo(p * b.rf, 4);
+    const distanceMm = roundTo(solventFrontMm * b.rf, 1);
+    const measuredRf = solventFrontMm >= 1 ? roundTo(distanceMm / solventFrontMm, 2) : 0;
+    const spreadNorm = roundTo(0.024 + p * 0.042 * (0.65 + b.rf * 0.45), 4);
+    return {
+      id: b.id,
+      name: b.name,
+      color: b.color,
+      rf: b.rf,
+      positionNorm,
+      distanceMm,
+      measuredRf,
+      spreadNorm,
+    };
+  });
+
+  return {
+    inkId: ink.id,
+    inkName: ink.name,
+    inkEmoji: ink.emoji,
+    inkColor: ink.dotColor,
+    desc: ink.desc,
+    progress: p,
+    solventFrontNorm: p,
+    solventFrontMm,
+    separated: p >= 0.35,
+    bands,
+  };
 }

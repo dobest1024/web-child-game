@@ -1,4 +1,4 @@
-// 溶解、分离与净水实验室 (dissolve-filter-lab) - 60fps 实时化学实验画布与交互控制
+// 溶解、分离与净水实验室 (dissolve-filter-lab) - Pro 化学虚拟实验台（溶解度曲线 / 微观解离 / 水质探针 / 纸层析）
 import {
   GRAMS_PER_SPOON,
   DEFAULT_WATER_ML,
@@ -6,7 +6,13 @@ import {
   SUBSTANCES,
   SEPARATION_TOOLS,
   PURIFIER_MATERIALS,
+  CHROMATOGRAPHY_INKS,
   computeDissolveRate,
+  computeSolubilityGramsPer100mL,
+  computeSolubilityCurvePoints,
+  computeCoolingCrystals,
+  computeWaterQualityMetrics,
+  computeChromatographyBands,
   createMixtureState,
   applySeparationStep,
   evaluatePurifierLayers,
@@ -15,12 +21,45 @@ import {
   calculateStars,
   sanitizeProgress,
 } from './engine.js';
-import { CHAPTERS, LEVELS, SANDBOX_MODE } from './levels.js';
+import { CHAPTERS, LEVELS, SANDBOX_MODE, POE_PREDICTIONS } from './levels.js';
 import { sound } from './audio.js';
+import {
+  initLabWorkbench,
+  createTimeController,
+  createLiveChart,
+  createDataNotebook,
+  createPredictGate,
+  createCanvasProbe,
+} from '/portal/lab-kit/lab-kit.js';
 
 const STORAGE_KEY = 'lpi:dissolve-filter-lab';
 const W = 640;
 const H = 380;
+
+// 溶解烧杯几何常量
+const BEAKER = {
+  x: 225,
+  y: 92,
+  w: 190,
+  h: 224,
+  waterTopY: 148,
+  waterBottomY: 308,
+};
+
+// 纸层析滤纸条几何常量
+const CHROM = {
+  tankX: 148,
+  tankY: 64,
+  tankW: 214,
+  tankH: 252,
+  stripX: 216,
+  stripW: 78,
+  stripTopY: 78,
+  stripBotY: 304,
+  baselineY: 276,
+  travelH: 172, // 0..100 mm
+  solventTopY: 286,
+};
 
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
@@ -48,6 +87,34 @@ function tempDescription(tempC) {
   return '热水';
 }
 
+function createInitialMicroMolecules() {
+  const water = [];
+  for (let i = 0; i < 24; i++) {
+    const angle = (i / 24) * Math.PI * 2 + (i % 3) * 0.4;
+    const rad = 14 + (i * 19) % 42;
+    water.push({
+      x: Math.cos(angle) * rad,
+      y: -12 + Math.sin(angle) * (rad * 0.72),
+      vx: (Math.cos(i * 1.7) * 28),
+      vy: (Math.sin(i * 2.3) * 24),
+      rot: i * 0.8,
+      vrot: (i % 2 === 0 ? 1 : -1) * (1.2 + (i % 4) * 0.4),
+    });
+  }
+  const ions = [];
+  for (let i = 0; i < 16; i++) {
+    ions.push({
+      x: -34 + (i % 8) * 9.5,
+      y: 26 + Math.floor(i / 8) * 11,
+      vx: Math.cos(i * 2.1) * 18,
+      vy: -12 - (i % 3) * 6,
+      charge: i % 2 === 0 ? '+' : '-',
+      phase: i * 0.9,
+    });
+  }
+  return { water, ions };
+}
+
 class DissolveFilterLabGame {
   constructor() {
     this.progress = this.loadProgress();
@@ -57,6 +124,11 @@ class DissolveFilterLabGame {
     this.hintsUsed = 0;
     this.solved = false;
     this.showLabels = true;
+    this.showMicroscope = false;
+    this.curveMode = 'salt_kno3';
+    this.operatingTrail = [];
+    this.chromRevealed = false;
+    this.probeRefreshAccum = 0;
 
     this.reducedMotion = typeof window !== 'undefined'
       && window.matchMedia
@@ -69,22 +141,45 @@ class DissolveFilterLabGame {
     this.lastFrame = 0;
     this.rafId = null;
     this.anim = {
-      dissolveProgress: 0, // 0..1 当前杯中溶质溶解动画进度
+      dissolveProgress: 0,
       ribbonSeed: 0,
       stirAngle: 0,
       crushPulse: 0,
       pourSplash: 0,
-      sepAction: null, // 'magnet' | 'addWater' | 'filter' | 'evaporate'
+      sepAction: null,
       sepTimer: 0,
-      purifyProgress: 0, // 0..1 污水逐层下渗进度
+      purifyProgress: 0,
       purifyRunning: false,
       cupFill: 0,
+      coolingPulse: 0,
+      coolingSnow: [],
     };
     this.particles = [];
+    this.micro = createInitialMicroMolecules();
+
+    // 画布内直接左右拖动搅拌状态
+    this.stirDrag = {
+      active: false,
+      pointerId: null,
+      lastX: 0,
+      energy: 0,
+      totalDist: 0,
+      lastSoundAt: 0,
+      rodOffset: 0,
+    };
+
+    this.workbench = null;
+    this.timeCtrl = null;
+    this.solubilityChart = null;
+    this.notebook = null;
+    this.predictGate = null;
+    this.probe = null;
 
     this.bindDOM();
+    this.initLabKit();
     this.bindEvents();
     this.loadLevel(0, false);
+    this.renderGuideScienceCards();
     this.startLoop();
   }
 
@@ -106,6 +201,9 @@ class DissolveFilterLabGame {
       purifierLayers: Array.isArray(src.purifierLayers) ? [...src.purifierLayers] : [],
       purifierWaterType: src.purifierWaterType || 'coloredMud',
       testedPurify: Boolean(src.testedPurify),
+      chromInkId: src.chromInkId || 'blackMarker',
+      chromProgress: Number.isFinite(Number(src.chromProgress)) ? Number(src.chromProgress) : 0,
+      chromRunning: Boolean(src.chromRunning),
       selectedChoice: src.selectedChoice || '',
     };
   }
@@ -133,6 +231,7 @@ class DissolveFilterLabGame {
         // 隐私模式下忽略存储异常
       }
     }
+    this.renderGuideScienceCards();
   }
 
   bindDOM() {
@@ -147,11 +246,30 @@ class DissolveFilterLabGame {
 
     this.canvas = document.getElementById('stage-canvas');
     this.ctx = this.canvas.getContext('2d');
+    this.elDragHint = document.getElementById('canvas-drag-hint');
+
+    // OLED 5 格精密读数条
+    this.elOledK = [1, 2, 3, 4, 5].map((i) => document.getElementById(`oled-k${i}`));
+    this.elOledV = [1, 2, 3, 4, 5].map((i) => document.getElementById(`oled-v${i}`));
 
     this.elLabelToggle = document.getElementById('label-toggle-btn');
+    this.elMicroToggle = document.getElementById('micro-toggle-btn');
     this.elBadgePrimary = document.getElementById('badge-primary');
     this.elBadgeSecondary = document.getElementById('badge-secondary');
     this.elBadgeTertiary = document.getElementById('badge-tertiary');
+
+    // Lab-Kit 挂载容器
+    this.elTimebarMount = document.getElementById('timebar-mount');
+    this.elPredictMount = document.getElementById('predict-mount');
+    this.elSolubilityChartMount = document.getElementById('solubility-chart-mount');
+    this.elSolubilityZoneBanner = document.getElementById('solubility-zone-banner');
+    this.elNotebookMount = document.getElementById('data-notebook-mount');
+    this.elCurveModeGroup = document.getElementById('curve-mode-group');
+
+    // Tab 3 指南元素
+    this.elGuideOpenMicroBtn = document.getElementById('guide-open-micro-btn');
+    this.elGuideOpenChromBtn = document.getElementById('guide-open-chrom-btn');
+    this.elGuideScienceList = document.getElementById('guide-science-list');
 
     // 控件组
     this.elCtrlSandboxBench = document.getElementById('ctrl-sandbox-bench');
@@ -174,6 +292,9 @@ class DissolveFilterLabGame {
     this.elTempSlider = document.getElementById('temp-slider');
     this.elTempDec = document.getElementById('temp-dec');
     this.elTempInc = document.getElementById('temp-inc');
+    this.elCoolingQuickRow = document.getElementById('cooling-quick-row');
+    this.elQuickHeatBtn = document.getElementById('quick-heat-btn');
+    this.elQuickCoolBtn = document.getElementById('quick-cool-btn');
 
     this.elCtrlAccelerate = document.getElementById('ctrl-accelerate');
     this.elSpeedValue = document.getElementById('speed-value');
@@ -198,6 +319,14 @@ class DissolveFilterLabGame {
     this.elPurifierCountVal = document.getElementById('purifier-count-val');
     this.elPurifierStack = document.getElementById('purifier-stack');
     this.elPurifyPourBtn = document.getElementById('purify-pour-btn');
+
+    // 纸层析实验台控件
+    this.elCtrlChrom = document.getElementById('ctrl-chromatography');
+    this.elChromFrontVal = document.getElementById('chrom-front-val');
+    this.elChromInkGrid = document.getElementById('chrom-ink-grid');
+    this.elChromStartBtn = document.getElementById('chrom-start-btn');
+    this.elChromResetBtn = document.getElementById('chrom-reset-btn');
+    this.elChromBandList = document.getElementById('chrom-band-list');
 
     this.elCtrlChoice = document.getElementById('ctrl-choice');
     this.elChoiceList = document.getElementById('choice-list');
@@ -230,6 +359,151 @@ class DissolveFilterLabGame {
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
+  initLabKit() {
+    this.workbench = initLabWorkbench({
+      theme: 'bench',
+      labCode: 'CHM-02',
+      discipline: '溶液与分离提纯',
+      mountRoot: '#rail-tabs-mount',
+      tabs: {
+        defaultTab: 'control',
+        controlEl: '#rail-pane-control',
+        dataEl: '#rail-pane-data',
+        guideEl: '#rail-pane-guide',
+        labels: {
+          control: '🎛️ 实验操控',
+          data: '📊 溶解度曲线与记录',
+          guide: '📖 微观溶解与层析',
+        },
+        onTabChange: (tabId) => {
+          sound.playClick();
+          if (tabId === 'data') {
+            this.updateSolubilityChart();
+            this.solubilityChart?.render();
+          } else if (tabId === 'guide') {
+            this.renderGuideScienceCards();
+          }
+        },
+      },
+    });
+
+    this.timeCtrl = createTimeController(this.elTimebarMount, {
+      speeds: [0.25, 0.5, 1, 2],
+      defaultSpeed: 1,
+      stepDt: 1 / 30,
+      allowSnapshot: true,
+      snapshotLabel: '定格对比曲线',
+      allowProbeToggle: true,
+      probeLabel: 'TDS/浊度水质笔',
+      onChange: () => {
+        sound.playClick();
+      },
+      onStep: (dt) => {
+        this.update(dt * 3, true);
+        this.render();
+      },
+      onSnapshot: (active) => {
+        sound.playClick();
+        if (active) {
+          const pinId = this.pickCurveSeriesForPin();
+          const pinName = pinId === 'kno3'
+            ? '硝酸钾(定格参考)'
+            : (pinId === 'sugar' ? '白糖(定格参考)' : '食盐 NaCl(定格参考)');
+          this.solubilityChart?.pinGhost(pinId, pinName);
+          this.setFeedback(`📌 已定格「${pinName}」虚线参考曲线！可切到「📊 溶解度曲线与记录」对比不同溶质。`, 'ok');
+        } else {
+          this.solubilityChart?.clearGhost();
+          this.setFeedback('已清除定格参考曲线。', '');
+        }
+      },
+      onProbeToggle: (active) => {
+        sound.playClick();
+        this.probe?.setEnabled(active);
+        if (active) {
+          this.probe?.refresh();
+          const tip = this.lab.mode === 'purifier'
+            ? '🔍 TDS/浊度水质笔已开启！拖进顶层污水 → 各滤层 → 出水杯，观察浊度 NTU 逐级下降！'
+            : (this.lab.mode === 'chromatography'
+              ? '🔍 水质/Rf 探针已开启！沿着滤纸条上下拖动即可精准读取各色素色带的 Rf 比移值！'
+              : '🔍 TDS/浊度水质笔已开启！拖动笔尖进入烧杯液面、油层或杯底沉淀实时采样！');
+          this.setFeedback(tip, 'ok');
+        }
+      },
+    });
+
+    this.solubilityChart = createLiveChart(this.elSolubilityChartMount, {
+      title: '温度 T vs 溶解度对比曲线',
+      xLabel: '水温 T',
+      yLabel: '溶解度',
+      xUnit: '℃',
+      yUnit: 'g/100mL',
+      type: 'line',
+      height: 205,
+      xRange: [0, 100],
+      yRange: [0, 260],
+      series: [
+        { id: 'salt', label: '食盐 NaCl', color: '#0284c7' },
+        { id: 'kno3', label: '硝酸钾 KNO₃', color: '#7c3aed' },
+        { id: 'sugar', label: '白糖 蔗糖', color: '#d97706' },
+        { id: 'operating', label: '当前烧杯点', color: '#dc2626' },
+      ],
+      onClear: () => {
+        this.operatingTrail = [];
+        this.timeCtrl?.setSnapshotActive(false);
+        setTimeout(() => this.updateSolubilityChart(), 0);
+      },
+    });
+
+    this.notebook = createDataNotebook(this.elNotebookMount, {
+      title: '🧪 溶液与水质实验记录本',
+      labTitle: '溶解、分离与净水实验室 (CHM-02)',
+      columns: [
+        { key: 'setup', label: '溶质/装置' },
+        { key: 'temp', label: '水温', unit: '℃' },
+        { key: 'amount', label: '已溶/滤后' },
+        { key: 'quality', label: 'TDS/浊度' },
+        { key: 'state', label: '状态/现象' },
+      ],
+      onRecord: () => {
+        sound.playClick();
+        const sample = this.captureNotebookSample();
+        setTimeout(() => {
+          this.workbench?.setDataBadge(this.notebook?.getRows().length || 0);
+        }, 0);
+        this.setFeedback(`📝 已记录本组数据（${sample.setup} · ${sample.quality}），可点 📌 设为 A 组对比！`, 'ok');
+        return sample;
+      },
+      onClear: () => {
+        this.workbench?.setDataBadge(0);
+      },
+      summaryBuilder: (rows) => this.buildNotebookSummary(rows),
+    });
+
+    const recordBtn = this.notebook?.element?.querySelector('.lk-nb-btn.primary');
+    if (recordBtn) {
+      recordBtn.textContent = '＋ 记录本组溶液数据';
+    }
+
+    this.predictGate = createPredictGate(this.elPredictMount, {
+      onLock: () => sound.playClick(),
+    });
+
+    this.probe = createCanvasProbe(this.canvas, {
+      label: 'TDS/浊度水质笔',
+      style: 'tds',
+      defaultPos: { nx: 0.50, ny: 0.58 },
+      onSample: (nx, ny) => this.sampleProbeAt(nx, ny),
+    });
+  }
+
+  pickCurveSeriesForPin() {
+    if (this.curveMode === 'salt_sugar') {
+      return this.lab.substanceId === 'sugar' ? 'sugar' : 'salt';
+    }
+    if (this.lab.substanceId === 'kno3') return 'kno3';
+    return 'salt';
+  }
+
   bindEvents() {
     this.elMuteBtn.addEventListener('click', () => {
       const muted = sound.toggleMute();
@@ -250,7 +524,42 @@ class DissolveFilterLabGame {
       this.elLabelToggle.textContent = this.showLabels ? '🔍 科学标注：开' : '🔍 科学标注：关';
     });
 
-    // 自由实验台三联切换
+    this.elMicroToggle.addEventListener('click', () => {
+      sound.playClick();
+      this.toggleMicroscope();
+    });
+
+    // Tab 2 曲线模式切换
+    this.elCurveModeGroup.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-curve-mode]');
+      if (!btn) return;
+      sound.playClick();
+      this.curveMode = btn.dataset.curveMode;
+      this.elCurveModeGroup.querySelectorAll('[data-curve-mode]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.curveMode === this.curveMode);
+      });
+      this.updateSolubilityChart();
+    });
+
+    // Tab 3 快捷跳转按钮
+    this.elGuideOpenMicroBtn.addEventListener('click', () => {
+      sound.playClick();
+      if (this.lab.mode !== 'dissolve') {
+        if (!this.isSandbox) this.enterSandbox();
+        this.switchSandboxBench('dissolve');
+      }
+      this.toggleMicroscope(true);
+      this.workbench?.setTab('control');
+    });
+
+    this.elGuideOpenChromBtn.addEventListener('click', () => {
+      sound.playClick();
+      if (!this.isSandbox) this.enterSandbox();
+      this.switchSandboxBench('chromatography');
+      this.workbench?.setTab('control');
+    });
+
+    // 自由实验台四联切换
     this.elCtrlSandboxBench.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-bench]');
       if (!btn) return;
@@ -269,7 +578,10 @@ class DissolveFilterLabGame {
       sound.playPourSplash();
       this.lab.spoons = 0;
       this.anim.dissolveProgress = 0;
+      this.anim.coolingPulse = 0;
+      this.anim.coolingSnow = [];
       this.particles = [];
+      this.operatingTrail = [];
       this.syncUI();
       this.setFeedback('已换上一杯全新的纯净清水，快挑一种物质投进去观察吧！', '');
     });
@@ -280,17 +592,22 @@ class DissolveFilterLabGame {
       sound.playPourSplash();
       this.lab.spoons = 0;
       this.anim.dissolveProgress = 0;
+      this.anim.coolingPulse = 0;
+      this.anim.coolingSnow = [];
       this.particles = [];
+      this.operatingTrail = [];
       this.syncUI();
       this.setFeedback('换上了一杯新清水！可以重新一勺勺投放对比啦。', '');
     });
 
-    // 水温调节
+    // 水温调节 + 快捷升温/降温析晶
     this.elTempSlider.addEventListener('input', () => {
       this.setTemp(Number(this.elTempSlider.value), true);
     });
     this.elTempDec.addEventListener('click', () => this.setTemp(this.lab.tempC - 10, false));
     this.elTempInc.addEventListener('click', () => this.setTemp(this.lab.tempC + 10, false));
+    this.elQuickHeatBtn.addEventListener('click', () => this.setTemp(80, false));
+    this.elQuickCoolBtn.addEventListener('click', () => this.setTemp(15, false));
 
     // 搅拌与碾碎开关
     this.elStirToggleBtn.addEventListener('click', () => this.toggleStirring());
@@ -379,6 +696,43 @@ class DissolveFilterLabGame {
     this.elWaterColoredBtn.addEventListener('click', () => this.setPurifierWaterType('coloredMud'));
     this.elPurifyPourBtn.addEventListener('click', () => this.runPurifyTest());
 
+    // 纸层析实验台交互
+    this.elChromInkGrid.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-ink]');
+      if (!btn) return;
+      sound.playClick();
+      this.selectChromInk(btn.dataset.ink);
+    });
+
+    this.elChromStartBtn.addEventListener('click', () => {
+      sound.playPourSplash();
+      if (this.lab.chromProgress >= 0.99) {
+        this.lab.chromProgress = 0.02;
+        this.chromRevealed = false;
+      }
+      this.lab.chromRunning = !this.lab.chromRunning;
+      if (this.lab.chromRunning && this.lab.chromProgress < 0.02) {
+        this.lab.chromProgress = 0.02;
+      }
+      this.syncUI();
+      const ink = CHROMATOGRAPHY_INKS[this.lab.chromInkId];
+      this.setFeedback(
+        this.lab.chromRunning
+          ? `💧 滤纸条已浸入展开剂！观察「${ink.name}」的墨点随毛细水流上升并分离成彩虹色带！`
+          : '⏸ 已暂停层析攀升，可以打开 🔍 探针测量每条色带的 Rf 值。',
+        'ok',
+      );
+    });
+
+    this.elChromResetBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.lab.chromProgress = 0;
+      this.lab.chromRunning = false;
+      this.chromRevealed = false;
+      this.syncUI();
+      this.setFeedback('已换上一张全新的干滤纸条并重新点样，点击开始层析吧！', '');
+    });
+
     // 科学结论选择题
     this.elChoiceList.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-choice]');
@@ -401,6 +755,9 @@ class DissolveFilterLabGame {
       }
     });
 
+    // 直接画布交互：在烧杯内左右拖动玻璃棒搅拌
+    this.bindCanvasDirectStirring();
+
     // 键盘快捷操作
     window.addEventListener('keydown', (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) {
@@ -418,6 +775,9 @@ class DissolveFilterLabGame {
       } else if ((e.key === 'c' || e.key === 'C') && !this.elCtrlAccelerate.hidden) {
         e.preventDefault();
         this.toggleCrushed();
+      } else if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        this.toggleMicroscope();
       } else if (e.key === 'l' || e.key === 'L') {
         e.preventDefault();
         this.elLabelToggle.click();
@@ -427,6 +787,112 @@ class DissolveFilterLabGame {
         this.checkMission();
       }
     });
+  }
+
+  bindCanvasDirectStirring() {
+    const toLogical = (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return { x: 0, y: 0 };
+      return {
+        x: ((e.clientX - rect.left) / rect.width) * W,
+        y: ((e.clientY - rect.top) / rect.height) * H,
+      };
+    };
+
+    const inBeaker = (pt) => (
+      pt.x >= BEAKER.x - 4
+      && pt.x <= BEAKER.x + BEAKER.w + 4
+      && pt.y >= BEAKER.y + 10
+      && pt.y <= BEAKER.y + BEAKER.h
+    );
+
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (this.lab.mode !== 'dissolve') return;
+      const pt = toLogical(e);
+      if (!inBeaker(pt)) return;
+      e.preventDefault();
+      this.stirDrag.active = true;
+      this.stirDrag.pointerId = e.pointerId;
+      this.stirDrag.lastX = pt.x;
+      this.stirDrag.totalDist = 0;
+      this.stirDrag.rodOffset = clamp(pt.x - (BEAKER.x + BEAKER.w / 2), -56, 56);
+      this.canvas.style.cursor = 'grabbing';
+      this.canvas.setPointerCapture?.(e.pointerId);
+    });
+
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (this.lab.mode !== 'dissolve') {
+        this.canvas.style.cursor = 'default';
+        return;
+      }
+      const pt = toLogical(e);
+      if (!this.stirDrag.active) {
+        this.canvas.style.cursor = inBeaker(pt) ? 'grab' : 'default';
+        return;
+      }
+      if (this.stirDrag.pointerId !== e.pointerId) return;
+      e.preventDefault();
+      const dx = pt.x - this.stirDrag.lastX;
+      this.stirDrag.lastX = pt.x;
+      const move = Math.abs(dx);
+      if (move < 0.4) return;
+
+      this.stirDrag.totalDist += move;
+      this.stirDrag.energy = clamp(this.stirDrag.energy + move * 0.032, 0, 1.8);
+      this.stirDrag.rodOffset = clamp(pt.x - (BEAKER.x + BEAKER.w / 2), -58, 58);
+      this.anim.stirAngle += dx * 0.085;
+
+      // 生成漩涡微粒加速感
+      if (this.particles.length < 70 && Math.random() < 0.45) {
+        const sub = SUBSTANCES[this.lab.substanceId] || SUBSTANCES.salt;
+        this.particles.push({
+          kind: this.lab.substanceId,
+          x: clamp(pt.x + (Math.random() - 0.5) * 24, BEAKER.x + 16, BEAKER.x + BEAKER.w - 16),
+          y: clamp(pt.y + (Math.random() - 0.5) * 24, BEAKER.waterTopY + 12, BEAKER.waterBottomY - 10),
+          vx: dx * 3.2 + (Math.random() - 0.5) * 30,
+          vy: (Math.random() - 0.5) * 26,
+          r: 2.2,
+          color: this.lab.spoons > 0 ? sub.color : 'rgba(255,255,255,0.8)',
+          life: 0,
+          maxLife: 0.9,
+        });
+      }
+
+      const now = performance.now();
+      if (now - this.stirDrag.lastSoundAt > 440 && move > 3) {
+        this.stirDrag.lastSoundAt = now;
+        sound.playSpoonStir();
+      }
+
+      // 连续大幅搅拌自动激活玻璃棒搅拌开关（若当前关卡或沙盒支持搅拌）
+      const controls = new Set(this.currentConfig().controls || []);
+      const canToggleStir = this.isSandbox || controls.has('stirToggle');
+      if (canToggleStir && !this.lab.stirring && this.stirDrag.totalDist >= 68) {
+        this.lab.stirring = true;
+        this.syncUI();
+        this.setFeedback('✋ 手动搅拌已启动玻璃棒漩涡，溶质扩散速度明显加快！', 'ok');
+      }
+    });
+
+    const endStir = (e) => {
+      if (!this.stirDrag.active || this.stirDrag.pointerId !== e.pointerId) return;
+      this.stirDrag.active = false;
+      this.stirDrag.pointerId = null;
+      this.canvas.style.cursor = 'grab';
+      this.canvas.releasePointerCapture?.(e.pointerId);
+    };
+    this.canvas.addEventListener('pointerup', endStir);
+    this.canvas.addEventListener('pointercancel', endStir);
+  }
+
+  toggleMicroscope(forceState) {
+    this.showMicroscope = typeof forceState === 'boolean' ? forceState : !this.showMicroscope;
+    this.elMicroToggle.classList.toggle('active', this.showMicroscope);
+    this.elMicroToggle.setAttribute('aria-pressed', String(this.showMicroscope));
+    this.elMicroToggle.textContent = this.showMicroscope ? '🔬 微观溶解视角：开' : '🔬 微观溶解视角：关';
+    if (this.showMicroscope && this.lab.mode === 'dissolve') {
+      this.setFeedback('🔬 已开启微观晶体解离放大镜！观察 H₂O 水分子如何撞击晶格并包裹拉出离子/分子！', 'ok');
+    }
   }
 
   // ================= 关卡与沙盒切换 =================
@@ -498,6 +964,13 @@ class DissolveFilterLabGame {
     }
   }
 
+  syncPredictQuestion() {
+    if (!this.predictGate) return;
+    const key = this.isSandbox ? `sandbox_${this.lab.mode}` : LEVELS[this.levelIdx].id;
+    const q = POE_PREDICTIONS[key] || POE_PREDICTIONS.sandbox_dissolve;
+    this.predictGate.setQuestion(q);
+  }
+
   loadLevel(idx, playVoice = false) {
     this.isSandbox = false;
     this.levelIdx = clamp(idx, 0, LEVELS.length - 1);
@@ -505,6 +978,8 @@ class DissolveFilterLabGame {
     this.wrongAttempts = 0;
     this.hintsUsed = 0;
     this.solved = false;
+    this.operatingTrail = [];
+    this.chromRevealed = false;
 
     this.lab = this.cloneState(lv.initialState);
     this.resetAnimForMode();
@@ -517,7 +992,14 @@ class DissolveFilterLabGame {
     this.elLevelTag.textContent = `第 ${lv.id} / ${LEVELS.length} 关`;
     this.elLevelTag.classList.remove('sandbox');
 
+    if (this.lab.substanceId === 'sugar') {
+      this.curveMode = 'salt_sugar';
+    } else {
+      this.curveMode = 'salt_kno3';
+    }
+
     this.renderNavigation();
+    this.syncPredictQuestion();
     this.syncUI();
     this.setFeedback('观察实验台初始状态，动手操作仪器并记录科学现象，完成后点击“验证实验结果”！', '');
     if (playVoice) {
@@ -528,6 +1010,8 @@ class DissolveFilterLabGame {
   enterSandbox() {
     this.isSandbox = true;
     this.solved = false;
+    this.operatingTrail = [];
+    this.chromRevealed = false;
     this.lab = this.cloneState(SANDBOX_MODE.initialState);
     this.resetAnimForMode();
 
@@ -541,19 +1025,23 @@ class DissolveFilterLabGame {
     this.elLevelTag.classList.add('sandbox');
 
     this.renderNavigation();
+    this.syncPredictQuestion();
     this.syncUI();
-    this.setFeedback('欢迎来到自由实验台！切换上方三个实验台或点击预设按钮，尽情探索溶解、分离与净水奥秘吧！', 'ok');
+    this.setFeedback('欢迎来到自由实验台！可自由切换溶解烧杯、混合物分离、多层净水瓶与纸层析分离实验台！', 'ok');
     sound.speak('sandbox');
   }
 
   switchSandboxBench(bench) {
     this.lab.mode = bench;
+    this.chromRevealed = false;
     this.resetAnimForMode();
+    this.syncPredictQuestion();
     this.syncUI();
     const tips = {
-      dissolve: '已切换到【溶解烧杯台】：试试投放高锰酸钾、方糖、小苏打或食用油，并调节水温、搅拌与碾碎！',
-      separate: '已切换到【混合物分离台】：勾选想混合的原料，按科学顺序用磁铁、清水、漏斗和酒精灯分离！',
-      purifier: '已切换到【多层净水瓶】：自由增删调整滤材顺序，点“倒入污水测试”观察清澈度与除味变化！',
+      dissolve: '已切换到【溶解烧杯台】：试试投放硝酸钾、高锰酸钾、方糖或食盐，拖玻璃棒搅拌或开微观视角！',
+      separate: '已切换到【混合物分离台】：勾选原料，按科学顺序用磁铁、清水、漏斗和酒精灯分离！',
+      purifier: '已切换到【多层净水瓶】：组装滤层并通水测试，打开 🔍 水质笔可逐层测 NTU 浊度！',
+      chromatography: '已切换到【纸层析色素分离台】：选择墨水点样并浸入展开剂，看单色墨点自动拆解成彩虹色带与 Rf 刻度！',
     };
     this.setFeedback(tips[bench] || '', '');
   }
@@ -570,17 +1058,31 @@ class DissolveFilterLabGame {
     if (Array.isArray(st.purifierLayers)) this.lab.purifierLayers = [...st.purifierLayers];
     if (st.purifierWaterType) this.lab.purifierWaterType = st.purifierWaterType;
     if (st.testedPurify !== undefined) this.lab.testedPurify = st.testedPurify;
+    if (st.chromInkId) this.lab.chromInkId = st.chromInkId;
+    if (st.chromProgress !== undefined) this.lab.chromProgress = st.chromProgress;
+    if (st.chromRunning !== undefined) this.lab.chromRunning = st.chromRunning;
+
+    this.operatingTrail = [];
+    this.chromRevealed = false;
+    if (this.lab.substanceId === 'sugar') this.curveMode = 'salt_sugar';
+    else if (this.lab.substanceId === 'kno3') this.curveMode = 'salt_kno3';
 
     this.resetAnimForMode();
     if (this.lab.mode === 'dissolve') {
       sound.playPourSplash();
       this.spawnDissolveBurst(this.lab.substanceId);
+      if (preset.id === 'kno3_crystal') {
+        this.toggleMicroscope(true);
+      }
     } else if (this.lab.mode === 'purifier' && this.lab.testedPurify) {
       sound.playFilterDrip();
       this.anim.purifyRunning = true;
       this.anim.purifyProgress = 0.05;
       this.anim.cupFill = 0;
+    } else if (this.lab.mode === 'chromatography') {
+      sound.playPourSplash();
     }
+    this.syncPredictQuestion();
     this.syncUI();
     this.setFeedback(preset.tip || '已加载沙盒实验预设！', 'ok');
   }
@@ -595,8 +1097,11 @@ class DissolveFilterLabGame {
     this.anim.purifyProgress = this.lab.testedPurify ? 1 : 0;
     this.anim.purifyRunning = false;
     this.anim.cupFill = this.lab.testedPurify ? 1 : 0;
+    this.anim.coolingPulse = 0;
+    this.anim.coolingSnow = [];
     if (this.lab.mode === 'dissolve' && this.lab.spoons > 0) {
       this.spawnDissolveBurst(this.lab.substanceId);
+      this.recordOperatingPoint();
     }
   }
 
@@ -611,13 +1116,26 @@ class DissolveFilterLabGame {
 
   // ================= 实验室交互操作 =================
 
+  recordOperatingPoint() {
+    if (this.lab.mode !== 'dissolve') return;
+    const d = computeLabSnapshot(this.lab).dissolve;
+    const pt = { x: this.lab.tempC, y: d.addedGrams };
+    const last = this.operatingTrail[this.operatingTrail.length - 1];
+    if (!last || last.x !== pt.x || last.y !== pt.y) {
+      this.operatingTrail.push(pt);
+      if (this.operatingTrail.length > 24) {
+        this.operatingTrail.shift();
+      }
+    }
+  }
+
   selectSubstance(subId) {
     if (!SUBSTANCES[subId]) return;
     sound.playPourSplash();
     const switching = this.lab.substanceId !== subId;
     this.lab.substanceId = subId;
     if (switching || this.lab.spoons === 0) {
-      this.lab.spoons = 1;
+      this.lab.spoons = subId === 'kno3' && this.lab.tempC >= 60 ? 10 : 1;
     }
     if (!this.lab.testedSubstances.includes(subId)) {
       this.lab.testedSubstances.push(subId);
@@ -626,11 +1144,18 @@ class DissolveFilterLabGame {
       Number(this.lab.maxSpoonsBySubstance[subId]) || 0,
       this.lab.spoons,
     );
+    if (subId === 'sugar') this.curveMode = 'salt_sugar';
+    else if (subId === 'kno3') this.curveMode = 'salt_kno3';
+
+    this.operatingTrail = [];
     this.anim.dissolveProgress = 0;
     this.anim.pourSplash = 1;
+    this.anim.coolingPulse = 0;
+    this.anim.coolingSnow = [];
     this.anim.ribbonSeed = Math.random() * 20;
     this.particles = [];
     this.spawnDissolveBurst(subId);
+    this.recordOperatingPoint();
     this.syncUI();
 
     const sub = SUBSTANCES[subId];
@@ -661,6 +1186,7 @@ class DissolveFilterLabGame {
     this.anim.pourSplash = 1;
     this.anim.dissolveProgress = Math.min(this.anim.dissolveProgress, 0.35);
     this.spawnDissolveBurst(id);
+    this.recordOperatingPoint();
     this.syncUI();
 
     const sub = SUBSTANCES[id];
@@ -685,20 +1211,63 @@ class DissolveFilterLabGame {
   }
 
   setTemp(val, silent = false) {
+    const prevTemp = this.lab.tempC;
     const next = clamp(Math.round(val / 5) * 5, 10, 90);
-    if (next === this.lab.tempC) return;
+    if (next === prevTemp) return;
     this.lab.tempC = next;
     if (!silent) sound.playClick();
-    if (this.lab.spoons > 0) {
+
+    const d = computeLabSnapshot(this.lab).dissolve;
+    const coolResult = next < prevTemp && d.soluble && d.addedGrams > 0
+      ? computeCoolingCrystals({
+        soluteId: this.lab.substanceId,
+        startTempC: prevTemp,
+        endTempC: next,
+        dissolvedGrams: d.addedGrams,
+        waterMl: this.lab.waterMl,
+      })
+      : null;
+
+    if (coolResult && coolResult.supersaturated && coolResult.precipitatedGrams > 0) {
+      this.anim.coolingPulse = 1.6;
+      this.spawnCoolingCrystalSnow(Math.min(34, 10 + Math.round(coolResult.precipitatedGrams * 0.6)));
+      if (!silent) sound.playHint();
+      if (this.isSandbox && this.lab.substanceId === 'kno3') {
+        this.predictGate?.reveal('kno3_lots');
+      }
+    } else if (this.lab.spoons > 0) {
       this.anim.dissolveProgress = 0.08;
     }
+
+    this.recordOperatingPoint();
     this.syncUI();
-    const d = computeLabSnapshot(this.lab).dissolve;
-    if (d.soluble) {
+
+    if (coolResult && coolResult.supersaturated && coolResult.precipitatedGrams > 0) {
+      const sub = SUBSTANCES[this.lab.substanceId];
       this.setFeedback(
-        `水温已调至 ${next}°C（${tempDescription(next)}），溶解速率变为 ${d.ratePerSec} g/s，预计 ${d.dissolveSeconds} 秒溶完！`,
+        `❄️ 降温过饱和析晶！${sub.name}在 ${next}°C 溶解度降至 ${d.maxSolubleG} g/100mL，杯底析出 ${d.remainingUndissolvedG} g 闪亮晶体！`,
+        'ok',
+      );
+    } else if (d.soluble) {
+      this.setFeedback(
+        `水温已调至 ${next}°C（${tempDescription(next)}），溶解速率变为 ${d.ratePerSec} g/s，溶解上限 ${d.maxSolubleG} g/100mL！`,
         '',
       );
+    }
+  }
+
+  spawnCoolingCrystalSnow(count = 20) {
+    for (let i = 0; i < count; i++) {
+      this.anim.coolingSnow.push({
+        x: BEAKER.x + 22 + Math.random() * (BEAKER.w - 44),
+        y: BEAKER.waterTopY + 14 + Math.random() * 80,
+        vy: 18 + Math.random() * 28,
+        vx: (Math.random() - 0.5) * 14,
+        rot: Math.random() * Math.PI,
+        size: 3 + Math.random() * 3.5,
+        life: 0,
+        maxLife: 2.2 + Math.random() * 1.4,
+      });
     }
   }
 
@@ -758,6 +1327,10 @@ class DissolveFilterLabGame {
     else if (toolId === 'addWater') sound.playPourSplash();
     else if (toolId === 'filter') sound.playFilterDrip();
     else if (toolId === 'evaporate') sound.playEvaporateSizzle();
+
+    if (this.isSandbox && toolId === 'filter' && res.state.salt && res.state.water) {
+      this.predictGate?.reveal('salt_high_tds');
+    }
 
     this.spawnSeparationParticles(toolId);
     this.syncUI();
@@ -830,8 +1403,20 @@ class DissolveFilterLabGame {
       : (p.clogged || p.charcoalLeak || p.clarityPct < 55 ? 'err' : 'warn');
     if (p.clarityPct >= 95 && p.odorRemoved) {
       sound.speak('purify_clear');
+      if (this.isSandbox) this.predictGate?.reveal('ntu_and_tds');
     }
     this.setFeedback(`💧 过滤测试完成（清澈度 ${p.clarityPct}%）：${p.diagnosis}`, tone);
+  }
+
+  selectChromInk(inkId) {
+    if (!CHROMATOGRAPHY_INKS[inkId]) return;
+    this.lab.chromInkId = inkId;
+    this.lab.chromProgress = 0;
+    this.lab.chromRunning = false;
+    this.chromRevealed = false;
+    this.syncUI();
+    const ink = CHROMATOGRAPHY_INKS[inkId];
+    this.setFeedback(`已点样「${ink.emoji} ${ink.name}」：${ink.desc}，点击“浸入展开剂开始层析”！`, '');
   }
 
   // ================= 验证关卡与提示 =================
@@ -847,6 +1432,7 @@ class DissolveFilterLabGame {
       this.renderNavigation();
       sound.playWin();
       sound.speak('win');
+      this.predictGate?.reveal();
       this.setFeedback(`🎉 ${res.feedback} 获得 ${'⭐'.repeat(stars)}！`, 'ok');
 
       this.elScienceTitle.textContent = lv.scienceCard.title;
@@ -877,6 +1463,281 @@ class DissolveFilterLabGame {
     this.elFeedback.className = `feedback-box${tone ? ` ${tone}` : ''}`;
   }
 
+  // ================= 探针采样、溶解度曲线与记录本 =================
+
+  sampleProbeAt(nx, ny) {
+    const cx = nx * W;
+    const cy = ny * H;
+    const mode = this.lab.mode;
+
+    if (mode === 'dissolve') {
+      const inLiq = cx >= BEAKER.x + 4 && cx <= BEAKER.x + BEAKER.w - 4
+        && cy >= BEAKER.waterTopY - 4 && cy <= BEAKER.waterBottomY + 4;
+      if (!inLiq) {
+        return { valueText: '空气 · 待测', subText: '拖入烧杯液面或杯底实时检测', accent: '#94a3b8' };
+      }
+      const d = computeLabSnapshot(this.lab).dissolve;
+      const sub = SUBSTANCES[this.lab.substanceId] || SUBSTANCES.salt;
+      let zone = 'liquid';
+      if (sub.id === 'oil' && d.addedGrams > 0 && cy <= BEAKER.waterTopY + Math.min(34, 14 + this.lab.spoons * 4)) {
+        zone = 'oilLayer';
+      } else if (cy >= BEAKER.waterBottomY - 34 && (d.hasBottomCrystals || sub.id === 'sand')) {
+        zone = 'sediment';
+      }
+      const q = computeWaterQualityMetrics({
+        mode: 'dissolve',
+        zone,
+        substanceId: this.lab.substanceId,
+        tempC: this.lab.tempC,
+        addedGrams: d.addedGrams,
+        dissolvedG: d.dissolvedG,
+        waterMl: this.lab.waterMl,
+      });
+      return {
+        valueText: `TDS ${q.tdsPpm} ppm · ${q.turbidityNtu} NTU`,
+        subText: `${q.zoneLabel} | 浓度 ${q.concentrationPct}% · ${q.rating}`,
+        accent: q.accent,
+      };
+    }
+
+    if (mode === 'purifier') {
+      const bottleCx = 248;
+      const bottleHalf = 74;
+      const layers = this.lab.purifierLayers;
+      let zone = 'air';
+      let stageIndex = null;
+
+      if (cx >= bottleCx - bottleHalf && cx <= bottleCx + bottleHalf && cy >= 56 && cy < 94) {
+        zone = 'rawTop';
+      } else if (cx >= bottleCx - bottleHalf && cx <= bottleCx + bottleHalf && cy >= 94 && cy <= 252 && layers.length > 0) {
+        zone = 'layer';
+        stageIndex = clamp(Math.floor(((cy - 94) / 158) * layers.length), 0, layers.length - 1);
+      } else if (cx >= bottleCx - 50 && cx <= bottleCx + 50 && cy >= 254 && cy <= 328) {
+        zone = 'outlet';
+      }
+
+      if (zone === 'air') {
+        return { valueText: '空气 · 待测', subText: '拖入顶层污水/各滤层/底部出水杯', accent: '#94a3b8' };
+      }
+
+      const q = computeWaterQualityMetrics({
+        mode: 'purifier',
+        zone,
+        stageIndex,
+        purifierLayers: layers,
+        purifierWaterType: this.lab.purifierWaterType,
+        testedPurify: this.lab.testedPurify,
+      });
+      return {
+        valueText: `TDS ${q.tdsPpm} ppm · ${q.turbidityNtu} NTU`,
+        subText: `${q.zoneLabel} · 评级：${q.rating}`,
+        accent: q.accent,
+      };
+    }
+
+    if (mode === 'separate') {
+      const inVessel = cx >= 130 && cx <= 350 && cy >= 110 && cy <= 320;
+      if (!inVessel) {
+        return { valueText: '空气 · 待测', subText: '拖入烧杯或滤液杯中测 TDS/浊度', accent: '#94a3b8' };
+      }
+      const q = computeWaterQualityMetrics({
+        mode: 'separate',
+        zone: 'liquid',
+        mixture: this.lab.mixture,
+      });
+      return {
+        valueText: `TDS ${q.tdsPpm} ppm · ${q.turbidityNtu} NTU`,
+        subText: `${q.zoneLabel} | 浓度 ${q.concentrationPct}% · ${q.rating}`,
+        accent: q.accent,
+      };
+    }
+
+    // chromatography 模式
+    const chrom = computeChromatographyBands(this.lab.chromInkId, this.lab.chromProgress);
+    const inSolvent = cx >= CHROM.tankX && cx <= CHROM.tankX + CHROM.tankW && cy >= CHROM.solventTopY && cy <= CHROM.tankY + CHROM.tankH;
+    if (inSolvent) {
+      const q = computeWaterQualityMetrics({ mode: 'chromatography', zone: 'solvent' });
+      return {
+        valueText: `TDS ${q.tdsPpm} ppm · ${q.turbidityNtu} NTU`,
+        subText: `展开剂液池 · ${q.rating}`,
+        accent: q.accent,
+      };
+    }
+    const inStrip = cx >= CHROM.stripX - 18 && cx <= CHROM.stripX + CHROM.stripW + 18 && cy >= CHROM.stripTopY && cy <= CHROM.baselineY + 10;
+    if (inStrip) {
+      const heightNorm = clamp((CHROM.baselineY - cy) / CHROM.travelH, 0, 1);
+      const heightMm = Number((heightNorm * 100).toFixed(1));
+      let nearest = null;
+      let bestDist = 0.085;
+      for (const b of chrom.bands) {
+        const dist = Math.abs(heightNorm - b.positionNorm);
+        if (dist < bestDist && chrom.progress >= 0.08) {
+          bestDist = dist;
+          nearest = b;
+        }
+      }
+      if (nearest) {
+        return {
+          valueText: `${nearest.name} · Rf = ${nearest.measuredRf.toFixed(2)}`,
+          subText: `爬升 ${nearest.distanceMm} mm / 前沿 ${chrom.solventFrontMm} mm`,
+          accent: nearest.color,
+        };
+      }
+      const localRf = chrom.solventFrontMm >= 1 ? Math.min(1, heightMm / chrom.solventFrontMm) : 0;
+      return {
+        valueText: `高度 ${heightMm} mm · Rf ${localRf.toFixed(2)}`,
+        subText: `溶剂前沿 ${chrom.solventFrontMm} mm · 移至色带可识色`,
+        accent: '#38bdf8',
+      };
+    }
+    return { valueText: '空气 · 待测', subText: '拖至滤纸条读 Rf 值，或入展开剂测水质', accent: '#94a3b8' };
+  }
+
+  updateSolubilityChart() {
+    if (!this.solubilityChart) return;
+    const saltPts = computeSolubilityCurvePoints('salt', 5);
+    const kno3Pts = computeSolubilityCurvePoints('kno3', 5);
+    const sugarPts = computeSolubilityCurvePoints('sugar', 5);
+    const d = computeLabSnapshot(this.lab).dissolve;
+
+    const opPts = this.lab.mode === 'dissolve'
+      ? (this.operatingTrail.length > 0 ? this.operatingTrail : [{ x: this.lab.tempC, y: d.addedGrams }])
+      : [{ x: 20, y: 36 }];
+
+    let maxY = 260;
+    if (this.curveMode === 'salt_kno3') {
+      maxY = Math.max(260, Math.ceil((d.addedGrams + 30) / 20) * 20);
+      this.solubilityChart.setBounds([0, 100], [0, maxY]);
+      this.solubilityChart.setSeriesData('salt', saltPts);
+      this.solubilityChart.setSeriesData('kno3', kno3Pts);
+      this.solubilityChart.setSeriesData('sugar', []);
+      this.solubilityChart.setSeriesData('operating', opPts);
+    } else if (this.curveMode === 'salt_sugar') {
+      maxY = 480;
+      this.solubilityChart.setBounds([0, 100], [0, maxY]);
+      this.solubilityChart.setSeriesData('salt', saltPts);
+      this.solubilityChart.setSeriesData('kno3', []);
+      this.solubilityChart.setSeriesData('sugar', sugarPts);
+      this.solubilityChart.setSeriesData('operating', opPts);
+    } else {
+      maxY = 480;
+      this.solubilityChart.setBounds([0, 100], [0, maxY]);
+      this.solubilityChart.setSeriesData('salt', saltPts);
+      this.solubilityChart.setSeriesData('kno3', kno3Pts);
+      this.solubilityChart.setSeriesData('sugar', sugarPts);
+      this.solubilityChart.setSeriesData('operating', opPts);
+    }
+
+    // 更新过饱和区域诊断条
+    if (this.elSolubilityZoneBanner) {
+      const sub = SUBSTANCES[this.lab.substanceId] || SUBSTANCES.salt;
+      if (this.lab.mode !== 'dissolve') {
+        this.elSolubilityZoneBanner.className = 'solubility-zone-banner';
+        this.elSolubilityZoneBanner.textContent = '📊 曲线对照：食盐 NaCl 曲线平缓适合蒸发结晶；硝酸钾 KNO₃ 曲线陡峭适合冷却结晶。';
+      } else if (!d.soluble) {
+        this.elSolubilityZoneBanner.className = 'solubility-zone-banner insoluble';
+        this.elSolubilityZoneBanner.textContent = `🚫 ${sub.emoji} ${sub.name} 不溶于水（溶解度 = 0 g/100mL），不会溶解在水中。`;
+      } else if (d.hasBottomCrystals) {
+        this.elSolubilityZoneBanner.className = 'solubility-zone-banner supersat';
+        this.elSolubilityZoneBanner.textContent = `❄️ 过饱和析晶区！当前 (${this.lab.tempC}°C, ${d.addedGrams} g) 超过上限 ${d.maxSolubleG} g/100mL，杯底析出 ${d.remainingUndissolvedG} g 晶体！`;
+      } else {
+        const roomLeft = Number((d.maxSolubleG - d.dissolvedG).toFixed(1));
+        this.elSolubilityZoneBanner.className = 'solubility-zone-banner';
+        this.elSolubilityZoneBanner.textContent = `🟢 未饱和区：当前 ${sub.name} (${this.lab.tempC}°C, ${d.addedGrams} g) 位于曲线下方，还可再溶解 ${roomLeft} g。`;
+      }
+    }
+  }
+
+  captureNotebookSample() {
+    const snap = computeLabSnapshot(this.lab);
+    if (this.lab.mode === 'dissolve') {
+      const d = snap.dissolve;
+      const sub = SUBSTANCES[this.lab.substanceId] || SUBSTANCES.salt;
+      const q = computeWaterQualityMetrics({
+        mode: 'dissolve',
+        zone: 'liquid',
+        substanceId: this.lab.substanceId,
+        tempC: this.lab.tempC,
+        addedGrams: d.addedGrams,
+        dissolvedG: d.dissolvedG,
+        waterMl: this.lab.waterMl,
+      });
+      return {
+        setup: `${sub.emoji}${sub.name}`,
+        temp: this.lab.tempC,
+        amount: d.soluble ? `${d.dissolvedG}/${d.addedGrams}g` : `0/${d.addedGrams}g`,
+        quality: `${q.tdsPpm}ppm / ${q.turbidityNtu}NTU`,
+        state: d.hasBottomCrystals ? `过饱和析晶 ${d.remainingUndissolvedG}g` : (d.soluble ? `${q.rating}·未饱和` : q.rating),
+      };
+    }
+    if (this.lab.mode === 'purifier') {
+      const p = snap.purifier;
+      const q = computeWaterQualityMetrics({
+        mode: 'purifier',
+        zone: 'outlet',
+        purifierLayers: this.lab.purifierLayers,
+        purifierWaterType: this.lab.purifierWaterType,
+        testedPurify: this.lab.testedPurify,
+      });
+      return {
+        setup: `净水(${p.layers.length}层)`,
+        temp: 20,
+        amount: `清澈 ${p.clarityPct}%`,
+        quality: `${q.tdsPpm}ppm / ${q.turbidityNtu}NTU`,
+        state: `${q.rating}${p.odorRemoved ? '·除味' : '·未除味'}`,
+      };
+    }
+    if (this.lab.mode === 'separate') {
+      const m = snap.mixture;
+      const q = computeWaterQualityMetrics({ mode: 'separate', zone: 'liquid', mixture: m });
+      const rec = [m.recovered.iron && '铁', m.recovered.sand && '沙', m.recovered.salt && '盐'].filter(Boolean).join('+');
+      return {
+        setup: `分离(${m.steps.length}步)`,
+        temp: m.steps.includes('evaporate') ? 100 : 20,
+        amount: rec ? `已收:${rec}` : '分离中',
+        quality: `${q.tdsPpm}ppm / ${q.turbidityNtu}NTU`,
+        state: q.zoneLabel,
+      };
+    }
+    const chrom = computeChromatographyBands(this.lab.chromInkId, this.lab.chromProgress);
+    const topBand = chrom.bands[0];
+    return {
+      setup: `层析·${chrom.inkName}`,
+      temp: 20,
+      amount: `前沿 ${chrom.solventFrontMm}mm`,
+      quality: `${chrom.bands.length}色带`,
+      state: topBand ? `顶带${topBand.name} Rf=${topBand.measuredRf.toFixed(2)}` : '待展开',
+    };
+  }
+
+  buildNotebookSummary(rows) {
+    if (!rows.length) return '暂未记录实验数据，先点击「＋ 记录本组溶液数据」采集多组温度或滤层数据吧！';
+    const pinned = rows.find((r) => r._pinned);
+    const pinNote = pinned ? `对比基准 A 组为【${pinned.setup} · ${pinned.temp}℃ · ${pinned.quality}】。` : '';
+    return `共记录 ${rows.length} 组化学与水质实验数据。${pinNote}通过对比水温与溶解上限、TDS 与浊度 NTU，可以清晰区分真溶液、悬浊液、过饱和析晶以及多级过滤净水的定量规律。`;
+  }
+
+  renderGuideScienceCards() {
+    if (!this.elGuideScienceList) return;
+    const unlocked = LEVELS.filter((lv) => Number(this.progress[lv.id]) > 0);
+    this.workbench?.setGuideBadge(unlocked.length);
+    this.elGuideScienceList.innerHTML = '';
+    if (unlocked.length === 0) {
+      this.elGuideScienceList.innerHTML = '<div class="guide-empty">完成任意关卡后，对应的科学原理卡将自动收录在这里，随时复盘对比！</div>';
+      return;
+    }
+    for (const lv of unlocked) {
+      const card = document.createElement('div');
+      card.className = 'guide-sci-item';
+      card.innerHTML = `
+        <strong>第${lv.id}关 · ${lv.scienceCard.title}</strong>
+        <p>${lv.scienceCard.body}</p>
+        <code>${lv.scienceCard.formula}</code>
+      `;
+      this.elGuideScienceList.appendChild(card);
+    }
+  }
+
   // ================= UI 状态同步 =================
 
   syncUI() {
@@ -888,21 +1749,45 @@ class DissolveFilterLabGame {
     // 1. 沙盒实验台选择器
     this.elCtrlSandboxBench.hidden = !this.isSandbox;
     if (this.isSandbox) {
-      const benchNames = { dissolve: '溶解烧杯台', separate: '混合物分离台', purifier: '多层净水瓶' };
+      const benchNames = {
+        dissolve: '溶解烧杯台',
+        separate: '混合物分离台',
+        purifier: '多层净水瓶',
+        chromatography: '纸层析色素分离台',
+      };
       this.elSandboxBenchVal.textContent = benchNames[mode] || '溶解烧杯台';
       this.elCtrlSandboxBench.querySelectorAll('[data-bench]').forEach((b) => {
         b.classList.toggle('active', b.dataset.bench === mode);
       });
     }
 
+    // 画布顶部互动提示与微观视角按钮显隐
+    this.elMicroToggle.hidden = mode !== 'dissolve';
+    if (this.elDragHint) {
+      if (mode === 'dissolve') {
+        this.elDragHint.hidden = false;
+        this.elDragHint.textContent = '✋ 可在烧杯内左右拖动玻璃棒直接搅拌';
+      } else if (mode === 'purifier') {
+        this.elDragHint.hidden = false;
+        this.elDragHint.textContent = '🔍 开启下方水质笔，可逐层测出浊度 NTU 下降';
+      } else if (mode === 'chromatography') {
+        this.elDragHint.hidden = false;
+        this.elDragHint.textContent = '📏 开启探针沿滤纸条拖动，读取各色带 Rf 值';
+      } else {
+        this.elDragHint.hidden = true;
+      }
+    }
+
     // 2. 控制组显隐
     const showDissolve = mode === 'dissolve';
     const showSeparate = mode === 'separate';
     const showPurifier = mode === 'purifier';
+    const showChrom = mode === 'chromatography';
 
     this.elCtrlSubstances.hidden = !(showDissolve && (this.isSandbox || controls.has('substanceTray')));
     this.elCtrlSpoons.hidden = !(showDissolve && (this.isSandbox || controls.has('spoonAdder')));
     this.elCtrlTemp.hidden = !(showDissolve && (this.isSandbox || controls.has('tempSlider')));
+    this.elCoolingQuickRow.hidden = !(showDissolve && this.isSandbox);
     this.elCtrlAccelerate.hidden = !(showDissolve && (this.isSandbox || controls.has('stirToggle') || controls.has('crushToggle')));
 
     this.elCtrlSepMix.hidden = !(showSeparate && this.isSandbox);
@@ -910,6 +1795,8 @@ class DissolveFilterLabGame {
 
     this.elCtrlPurifier.hidden = !(showPurifier && (this.isSandbox || controls.has('purifierBuilder')));
     this.elPurifierWaterRow.hidden = !(showPurifier && this.isSandbox);
+
+    this.elCtrlChrom.hidden = !showChrom;
 
     const hasChoices = !this.isSandbox && controls.has('choice') && Array.isArray(cfg.choices);
     this.elCtrlChoice.hidden = !hasChoices;
@@ -1058,6 +1945,10 @@ class DissolveFilterLabGame {
       }
     }
 
+    if (!this.elCtrlChrom.hidden) {
+      this.syncChromControls();
+    }
+
     if (hasChoices) {
       this.elChoiceList.innerHTML = '';
       for (const c of cfg.choices) {
@@ -1076,8 +1967,101 @@ class DissolveFilterLabGame {
       }
     }
 
-    // 4. 更新舞台下方实时状态徽章与沙盒数据面板
+    // 同步曲线模式按钮激活态
+    this.elCurveModeGroup.querySelectorAll('[data-curve-mode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.curveMode === this.curveMode);
+    });
+
+    // 4. 更新舞台 OLED 仪表条、状态徽章、溶解度曲线与探针
+    this.syncOledBar(snap);
     this.syncStageBadges(snap);
+    this.updateSolubilityChart();
+    if (this.probe?.isEnabled()) {
+      this.probe.refresh();
+    }
+  }
+
+  syncChromControls() {
+    const chrom = computeChromatographyBands(this.lab.chromInkId, this.lab.chromProgress);
+    this.elChromFrontVal.textContent = `前沿 ${chrom.solventFrontMm.toFixed(1)} mm`;
+    this.elChromInkGrid.querySelectorAll('[data-ink]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.ink === this.lab.chromInkId);
+    });
+    this.elChromStartBtn.textContent = this.lab.chromRunning
+      ? '⏸ 暂停层析攀升'
+      : (this.lab.chromProgress >= 0.99 ? '🔁 重新展开新纸条' : '💧 浸入展开剂开始层析');
+
+    this.elChromBandList.innerHTML = '';
+    for (const b of chrom.bands) {
+      const row = document.createElement('div');
+      row.className = 'chrom-band-row';
+      row.innerHTML = `
+        <span class="chrom-band-left">
+          <span class="chrom-swatch" style="background:${b.color}"></span>
+          <span>${b.name}</span>
+        </span>
+        <span class="chrom-rf-val">${b.distanceMm.toFixed(1)} mm · Rf ${chrom.progress >= 0.04 ? b.measuredRf.toFixed(2) : '--'}</span>
+      `;
+      this.elChromBandList.appendChild(row);
+    }
+  }
+
+  syncOledBar(snap) {
+    const mode = this.lab.mode;
+    const setTile = (idx, k, v, cls) => {
+      this.elOledK[idx].textContent = k;
+      this.elOledV[idx].textContent = v;
+      this.elOledV[idx].className = `oled-v ${cls}`;
+    };
+
+    if (mode === 'dissolve') {
+      const d = snap.dissolve;
+      const q = computeWaterQualityMetrics({
+        mode: 'dissolve',
+        zone: 'liquid',
+        substanceId: this.lab.substanceId,
+        tempC: this.lab.tempC,
+        addedGrams: d.addedGrams,
+        dissolvedG: d.dissolvedG,
+        waterMl: this.lab.waterMl,
+      });
+      setTile(0, '🌡️ 水温', `${d.tempC.toFixed(1)} ℃`, d.tempC >= 55 ? 'orange' : 'amber');
+      setTile(1, '⚖️ 已溶质量', `${d.dissolvedG.toFixed(1)} g`, d.hasBottomCrystals ? 'orange' : 'cyan');
+      setTile(2, '📈 溶解上限', d.soluble ? `${d.maxSolubleG.toFixed(1)} g/100mL` : '0.0 g/100mL', 'teal');
+      setTile(3, '💧 TDS', `${q.tdsPpm} ppm`, q.tdsPpm > 1000 ? 'purple' : 'blue');
+      setTile(4, '🌫️ 浊度', `${q.turbidityNtu.toFixed(1)} NTU`, q.turbidityNtu >= 60 ? 'red' : (q.turbidityNtu >= 12 ? 'amber' : 'green'));
+    } else if (mode === 'purifier') {
+      const p = snap.purifier;
+      const q = computeWaterQualityMetrics({
+        mode: 'purifier',
+        zone: this.lab.testedPurify ? 'outlet' : 'rawTop',
+        purifierLayers: this.lab.purifierLayers,
+        purifierWaterType: this.lab.purifierWaterType,
+        testedPurify: this.lab.testedPurify,
+      });
+      setTile(0, '🌡️ 水温', '20.0 ℃', 'amber');
+      setTile(1, '✨ 清澈度', `${this.lab.testedPurify ? p.clarityPct : 0}%`, p.clarityPct >= 95 ? 'green' : 'cyan');
+      setTile(2, '🪨 泥沙拦截', `${this.lab.testedPurify ? p.mudRemovedPct : 0}%`, 'teal');
+      setTile(3, '💧 出水 TDS', `${q.tdsPpm} ppm`, 'blue');
+      setTile(4, '🌫️ 出水浊度', `${q.turbidityNtu.toFixed(1)} NTU`, q.turbidityNtu >= 60 ? 'red' : (q.turbidityNtu >= 12 ? 'amber' : 'green'));
+    } else if (mode === 'separate') {
+      const m = snap.mixture;
+      const q = computeWaterQualityMetrics({ mode: 'separate', zone: 'liquid', mixture: m });
+      const rec = [m.recovered.iron, m.recovered.sand, m.recovered.salt].filter(Boolean).length;
+      setTile(0, '🌡️ 装置温度', m.steps.includes('evaporate') ? '100.0 ℃' : '20.0 ℃', m.steps.includes('evaporate') ? 'orange' : 'amber');
+      setTile(1, '🏺 已分离', `${rec} / 3 种`, 'cyan');
+      setTile(2, '🧪 盐浓度', `${q.concentrationPct.toFixed(1)} %`, 'teal');
+      setTile(3, '💧 TDS', `${q.tdsPpm} ppm`, q.tdsPpm > 1000 ? 'purple' : 'blue');
+      setTile(4, '🌫️ 浊度', `${q.turbidityNtu.toFixed(1)} NTU`, q.turbidityNtu >= 60 ? 'red' : 'green');
+    } else {
+      const chrom = computeChromatographyBands(this.lab.chromInkId, this.lab.chromProgress);
+      const top = chrom.bands[0];
+      setTile(0, '🌡️ 室温', '20.0 ℃', 'amber');
+      setTile(1, '📏 溶剂前沿', `${chrom.solventFrontMm.toFixed(1)} mm`, 'cyan');
+      setTile(2, '🌈 分离色带', `${chrom.bands.length} 条`, 'purple');
+      setTile(3, '🎯 最高 Rf', chrom.progress >= 0.04 && top ? top.measuredRf.toFixed(2) : '--', 'teal');
+      setTile(4, '💧 展开剂浊度', '0.6 NTU', 'green');
+    }
   }
 
   syncStageBadges(snap) {
@@ -1087,7 +2071,7 @@ class DissolveFilterLabGame {
       const sub = SUBSTANCES[this.lab.substanceId] || SUBSTANCES.salt;
       this.elBadgePrimary.textContent = d.addedGrams > 0 ? `${sub.emoji} ${d.appearanceLabel}` : '💧 纯净清水';
       this.elBadgePrimary.className = `status-pill ${d.addedGrams === 0 ? 'state-info' : (d.soluble ? (d.hasBottomCrystals ? 'state-warn' : 'state-ok') : 'state-warn')}`;
-      this.elBadgeSecondary.textContent = `🌡️ ${d.tempC}°C · ${d.stirring ? '搅拌中' : '静置'}`;
+      this.elBadgeSecondary.textContent = `🌡️ ${d.tempC}°C · ${d.stirring || this.stirDrag.energy > 0.1 ? '搅拌中' : '静置'}`;
       this.elBadgeTertiary.textContent = d.soluble && d.addedGrams > 0
         ? `⚡ ${d.dissolveSeconds} 秒溶完`
         : (d.addedGrams > 0 ? '🚫 不会溶解' : '💧 100 mL 水');
@@ -1098,8 +2082,8 @@ class DissolveFilterLabGame {
         this.elTeleK2.textContent = '预计溶完';
         this.elTeleV2.textContent = d.soluble && d.addedGrams > 0 ? `${d.dissolveSeconds} 秒` : (d.soluble ? '0 秒' : '无法溶解');
         this.elTeleK3.textContent = '溶解度上限';
-        this.elTeleV3.textContent = d.soluble ? `${d.maxSolubleG} g / 100mL` : '0 g';
-        this.elTeleK4.textContent = '杯底未溶固体';
+        this.elTeleV3.textContent = d.soluble ? `${d.maxSolubleG} g/100mL` : '0 g';
+        this.elTeleK4.textContent = '杯底析出晶体';
         this.elTeleV4.textContent = `${d.remainingUndissolvedG} g`;
       }
     } else if (mode === 'separate') {
@@ -1125,7 +2109,7 @@ class DissolveFilterLabGame {
         this.elTeleK4.textContent = '执行步骤数';
         this.elTeleV4.textContent = `${m.steps.length} 步`;
       }
-    } else {
+    } else if (mode === 'purifier') {
       const p = snap.purifier;
       this.elBadgePrimary.textContent = this.lab.testedPurify
         ? `💧 清澈度 ${p.clarityPct}%`
@@ -1147,6 +2131,23 @@ class DissolveFilterLabGame {
         this.elTeleV3.textContent = p.odorRemoved ? '✅ 活性炭生效' : '❌ 未去除';
         this.elTeleK4.textContent = '层次健康度';
         this.elTeleV4.textContent = p.clogged ? '⚠️ 倒序堵塞' : (p.charcoalLeak ? '⚠️ 漏炭粉' : (p.coarseToFine ? '✅ 从粗到细' : '⏳ 待完善'));
+      }
+    } else {
+      const chrom = computeChromatographyBands(this.lab.chromInkId, this.lab.chromProgress);
+      this.elBadgePrimary.textContent = `${chrom.inkEmoji} ${chrom.inkName}`;
+      this.elBadgePrimary.className = `status-pill ${chrom.separated ? 'state-ok' : 'state-violet'}`;
+      this.elBadgeSecondary.textContent = `📏 前沿 ${chrom.solventFrontMm.toFixed(1)} mm`;
+      this.elBadgeTertiary.textContent = chrom.separated ? `🌈 已分离 ${chrom.bands.length} 条色带` : '💧 等待展开剂毛细爬升';
+
+      if (this.isSandbox) {
+        this.elTeleK1.textContent = '点样色素';
+        this.elTeleV1.textContent = chrom.inkName;
+        this.elTeleK2.textContent = '溶剂前沿';
+        this.elTeleV2.textContent = `${chrom.solventFrontMm.toFixed(1)} mm`;
+        this.elTeleK3.textContent = '分离色带数';
+        this.elTeleV3.textContent = `${chrom.bands.length} 种色素`;
+        this.elTeleK4.textContent = '最高 Rf 色带';
+        this.elTeleV4.textContent = chrom.progress >= 0.04 ? `${chrom.bands[0].name} (${chrom.bands[0].rf})` : '未开始';
       }
     }
   }
@@ -1192,42 +2193,70 @@ class DissolveFilterLabGame {
   startLoop() {
     const tick = (ts) => {
       if (!this.lastFrame) this.lastFrame = ts;
-      const dt = Math.min(0.05, (ts - this.lastFrame) / 1000);
+      const rawDt = Math.min(0.05, (ts - this.lastFrame) / 1000);
       this.lastFrame = ts;
-      this.update(dt);
+      const dt = this.timeCtrl ? this.timeCtrl.effectiveDt(rawDt) : rawDt;
+      if (dt > 0) {
+        this.update(dt, false);
+      }
       this.render();
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
   }
 
-  update(dt) {
-    const speedMult = this.reducedMotion ? 0.25 : 1;
-    this.time += dt * speedMult;
+  update(dt, isManualStep = false) {
+    const speedMult = this.reducedMotion && !isManualStep ? 0.35 : 1;
+    const effDt = dt * speedMult;
+    this.time += effDt;
+
+    // 衰减手动拖拽搅拌能量
+    if (!this.stirDrag.active) {
+      this.stirDrag.energy = Math.max(0, this.stirDrag.energy - dt * 1.4);
+    }
 
     // 溶解场景动画推进
     if (this.lab.mode === 'dissolve') {
       const d = computeLabSnapshot(this.lab).dissolve;
+      const manualBoost = 1 + this.stirDrag.energy * 1.5;
       if (this.lab.spoons > 0) {
         if (d.soluble) {
           const animDuration = clamp(d.dissolveSeconds * 0.28, 0.45, 4.5);
-          this.anim.dissolveProgress = Math.min(1, this.anim.dissolveProgress + dt / animDuration);
+          this.anim.dissolveProgress = Math.min(1, this.anim.dissolveProgress + (effDt * manualBoost) / animDuration);
         } else {
-          this.anim.dissolveProgress = Math.min(1, this.anim.dissolveProgress + dt * 0.65);
+          this.anim.dissolveProgress = Math.min(1, this.anim.dissolveProgress + effDt * 0.65);
         }
       } else {
         this.anim.dissolveProgress = 0;
       }
-      if (this.lab.stirring && !this.reducedMotion) {
-        this.anim.stirAngle += dt * 7.2;
+      if ((this.lab.stirring || this.stirDrag.energy > 0.08) && !this.reducedMotion) {
+        this.anim.stirAngle += effDt * (this.lab.stirring ? 7.2 : 4.2 * this.stirDrag.energy);
       }
-      this.anim.pourSplash = Math.max(0, this.anim.pourSplash - dt * 1.8);
-      this.anim.crushPulse = Math.max(0, this.anim.crushPulse - dt * 2.2);
+      this.anim.pourSplash = Math.max(0, this.anim.pourSplash - effDt * 1.8);
+      this.anim.crushPulse = Math.max(0, this.anim.crushPulse - effDt * 2.2);
+      this.anim.coolingPulse = Math.max(0, this.anim.coolingPulse - effDt * 0.7);
+
+      // 降温析晶飘雪粒子
+      for (let i = this.anim.coolingSnow.length - 1; i >= 0; i--) {
+        const c = this.anim.coolingSnow[i];
+        c.life += effDt;
+        c.x = clamp(c.x + c.vx * effDt + Math.sin(this.time * 4 + i) * 6 * effDt, BEAKER.x + 14, BEAKER.x + BEAKER.w - 14);
+        c.y = Math.min(BEAKER.waterBottomY - 4, c.y + c.vy * effDt);
+        c.rot += effDt * 2.2;
+        if (c.life >= c.maxLife) {
+          this.anim.coolingSnow.splice(i, 1);
+        }
+      }
+
+      // 更新微观放大镜里的 H2O 分子与溶质离子运动
+      if (this.showMicroscope) {
+        this.updateMicroMolecules(effDt, d);
+      }
     }
 
     // 分离场景仪器动画
     if (this.anim.sepTimer > 0) {
-      this.anim.sepTimer = Math.max(0, this.anim.sepTimer - dt);
+      this.anim.sepTimer = Math.max(0, this.anim.sepTimer - effDt);
       if (this.anim.sepTimer === 0) {
         this.anim.sepAction = null;
       }
@@ -1237,7 +2266,7 @@ class DissolveFilterLabGame {
     if (this.lab.mode === 'purifier' && this.anim.purifyRunning) {
       const p = evaluatePurifierLayers(this.lab.purifierLayers);
       const flowSpeed = p.clogged ? 0.24 : 0.48;
-      this.anim.purifyProgress = Math.min(1, this.anim.purifyProgress + dt * flowSpeed);
+      this.anim.purifyProgress = Math.min(1, this.anim.purifyProgress + effDt * flowSpeed);
       if (this.anim.purifyProgress > 0.35) {
         this.anim.cupFill = Math.min(1, (this.anim.purifyProgress - 0.35) / 0.65);
       }
@@ -1246,29 +2275,115 @@ class DissolveFilterLabGame {
       }
     }
 
+    // 纸层析毛细攀升动画
+    if (this.lab.mode === 'chromatography' && this.lab.chromRunning) {
+      const prevProg = this.lab.chromProgress;
+      this.lab.chromProgress = Math.min(1, this.lab.chromProgress + effDt * 0.14);
+      if (Math.floor(this.lab.chromProgress * 40) !== Math.floor(prevProg * 40)) {
+        const snap = computeLabSnapshot(this.lab);
+        this.syncChromControls();
+        this.syncOledBar(snap);
+        this.syncStageBadges(snap);
+      }
+      if (!this.chromRevealed && this.lab.chromProgress >= 0.48) {
+        this.chromRevealed = true;
+        this.predictGate?.reveal('rainbow_bands');
+      }
+      if (this.lab.chromProgress >= 1) {
+        this.lab.chromRunning = false;
+        sound.playWin();
+        const chrom = computeChromatographyBands(this.lab.chromInkId, 1);
+        this.syncUI();
+        this.setFeedback(
+          `🌈 纸层析展开完成！「${chrom.inkName}」成功分离出 ${chrom.bands.length} 条鲜明色带，可拖动 🔍 探针核对每条色带的 Rf 值！`,
+          'ok',
+        );
+      }
+    }
+
     // 更新通用粒子
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const pt = this.particles[i];
-      pt.life += dt;
+      pt.life += effDt;
       if (pt.life >= pt.maxLife) {
         this.particles.splice(i, 1);
         continue;
       }
       if (pt.kind === 'oil') {
-        pt.y += pt.vy * dt;
+        pt.y += pt.vy * effDt;
         if (pt.y > 168) pt.vy = -Math.abs(pt.vy) * 0.7;
         pt.y = Math.max(148, Math.min(190, pt.y));
-        pt.x += Math.sin(this.time * 5 + i) * 14 * dt;
-      } else if (pt.kind === 'sand' || pt.kind === 'salt' || pt.kind === 'sugar' || pt.kind === 'bakingSoda' || pt.kind === 'kmno4') {
-        pt.x += (pt.vx + (this.lab.stirring ? Math.cos(this.time * 8 + i) * 55 : 0)) * dt;
-        pt.y += pt.vy * dt;
+        pt.x += Math.sin(this.time * 5 + i) * 14 * effDt;
+      } else if (['sand', 'salt', 'sugar', 'kno3', 'bakingSoda', 'kmno4'].includes(pt.kind)) {
+        const swirlForce = (this.lab.stirring ? 55 : 0) + this.stirDrag.energy * 48;
+        pt.x += (pt.vx + (swirlForce > 0 ? Math.cos(this.time * 8 + i) * swirlForce : 0)) * effDt;
+        pt.y += pt.vy * effDt;
         pt.x = clamp(pt.x, 245, 395);
         pt.y = Math.min(308, pt.y);
       } else {
-        pt.x += pt.vx * dt;
-        pt.y += pt.vy * dt;
+        pt.x += pt.vx * effDt;
+        pt.y += pt.vy * effDt;
       }
     }
+
+    // 实时刷新探针读数（节流 ~12Hz）
+    if (this.probe?.isEnabled()) {
+      this.probeRefreshAccum += dt;
+      if (this.probeRefreshAccum >= 0.08) {
+        this.probeRefreshAccum = 0;
+        this.probe.refresh();
+      }
+    }
+  }
+
+  updateMicroMolecules(dt, d) {
+    const thermal = 0.55 + (this.lab.tempC / 90) * 1.9 + (this.lab.stirring ? 0.9 : 0) + this.stirDrag.energy * 0.8;
+    const rLimit = 54;
+
+    for (const m of this.micro.water) {
+      m.x += m.vx * thermal * dt;
+      m.y += m.vy * thermal * dt;
+      m.rot += m.vrot * thermal * dt;
+      const dist = Math.hypot(m.x, m.y);
+      if (dist > rLimit) {
+        const nx = m.x / dist;
+        const ny = m.y / dist;
+        m.x = nx * rLimit;
+        m.y = ny * rLimit;
+        const dot = m.vx * nx + m.vy * ny;
+        m.vx -= 2 * dot * nx;
+        m.vy -= 2 * dot * ny;
+      }
+    }
+
+    // 溶质离子在溶解时向上飘散，在过饱和析晶时向下回归晶格
+    const dissolveFrac = d.soluble && d.addedGrams > 0
+      ? clamp((d.dissolvedG / Math.max(1, d.addedGrams)) * this.anim.dissolveProgress, 0, 1)
+      : 0;
+    const freeCount = Math.round(this.micro.ions.length * dissolveFrac);
+
+    this.micro.ions.forEach((ion, idx) => {
+      const latticeX = -32 + (idx % 8) * 9.2;
+      const latticeY = 30 + Math.floor(idx / 8) * 10;
+      if (idx < freeCount && d.soluble) {
+        // 已水合解离的离子在液相中热运动
+        ion.x += (ion.vx * thermal + Math.cos(this.time * 3 + ion.phase) * 14) * dt;
+        ion.y += (ion.vy * thermal * 0.7 + Math.sin(this.time * 2.5 + ion.phase) * 12) * dt;
+        const dist = Math.hypot(ion.x, ion.y);
+        if (dist > 46) {
+          ion.x *= 46 / dist;
+          ion.y *= 46 / dist;
+          ion.vx = -ion.vx;
+          ion.vy = -ion.vy;
+        }
+        if (ion.y > 22) ion.vy = -Math.abs(ion.vy);
+      } else {
+        // 未溶或降温析晶：回归底部晶格排列
+        const pull = this.anim.coolingPulse > 0 ? 4.2 : 2.8;
+        ion.x = lerp(ion.x, latticeX, clamp(dt * pull, 0, 1));
+        ion.y = lerp(ion.y, latticeY, clamp(dt * pull, 0, 1));
+      }
+    });
   }
 
   render() {
@@ -1280,30 +2395,31 @@ class DissolveFilterLabGame {
       this.renderDissolveScene(ctx);
     } else if (this.lab.mode === 'separate') {
       this.renderSeparateScene(ctx);
-    } else {
+    } else if (this.lab.mode === 'purifier') {
       this.renderPurifierScene(ctx);
+    } else {
+      this.renderChromatographyScene(ctx);
     }
   }
 
   drawLabBackdrop(ctx) {
-    // 实验室墙面渐变
     const wall = ctx.createLinearGradient(0, 0, 0, H);
-    wall.addColorStop(0, '#ecfeff');
+    wall.addColorStop(0, '#f1f6fc');
     wall.addColorStop(0.75, '#f8fafc');
     wall.addColorStop(1, '#e2e8f0');
     ctx.fillStyle = wall;
     ctx.fillRect(0, 0, W, H);
 
-    // 淡雅实验室瓷砖网格
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+    // 淡雅实验室工程网格
+    ctx.strokeStyle = 'rgba(23, 52, 92, 0.06)';
     ctx.lineWidth = 1;
-    for (let x = 40; x < W; x += 40) {
+    for (let x = 32; x < W; x += 32) {
       ctx.beginPath();
       ctx.moveTo(x, 0);
       ctx.lineTo(x, 316);
       ctx.stroke();
     }
-    for (let y = 40; y < 316; y += 40) {
+    for (let y = 32; y < 316; y += 32) {
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(W, y);
@@ -1318,7 +2434,7 @@ class DissolveFilterLabGame {
     ctx.fillStyle = bench;
     ctx.fillRect(0, 316, W, H - 316);
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.12)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
     ctx.fillRect(0, 316, W, 3);
   }
 
@@ -1334,13 +2450,14 @@ class DissolveFilterLabGame {
     this.drawDissolveHud(ctx, d, sub);
 
     // 2. 中央玻璃烧杯几何
-    const bx = 225;
-    const by = 92;
-    const bw = 190;
-    const bh = 224;
-    const waterTopY = 148;
-    const waterBottomY = by + bh - 8;
+    const bx = BEAKER.x;
+    const by = BEAKER.y;
+    const bw = BEAKER.w;
+    const bh = BEAKER.h;
+    const waterTopY = BEAKER.waterTopY;
+    const waterBottomY = BEAKER.waterBottomY;
     const waterH = waterBottomY - waterTopY;
+    const isStirringVisual = this.lab.stirring || this.stirDrag.active || this.stirDrag.energy > 0.08;
 
     // 桌底投影
     ctx.fillStyle = 'rgba(15, 23, 42, 0.12)';
@@ -1353,7 +2470,7 @@ class DissolveFilterLabGame {
     roundRectPath(ctx, bx + 5, by + 5, bw - 10, bh - 10, 14);
     ctx.clip();
 
-    // 水体底色（根据物质类型与溶解进度渐变）
+    // 水体底色
     let topCol = 'rgba(125, 211, 252, 0.42)';
     let botCol = 'rgba(14, 165, 233, 0.56)';
 
@@ -1369,6 +2486,9 @@ class DissolveFilterLabGame {
       } else if (sub.id === 'sugar') {
         topCol = 'rgba(186, 230, 253, 0.46)';
         botCol = 'rgba(56, 189, 248, 0.52)';
+      } else if (sub.id === 'kno3') {
+        topCol = 'rgba(165, 243, 252, 0.45)';
+        botCol = 'rgba(14, 116, 144, 0.48)';
       }
     }
 
@@ -1377,7 +2497,7 @@ class DissolveFilterLabGame {
     liqGrad.addColorStop(1, botCol);
     ctx.fillStyle = liqGrad;
 
-    // 液面波纹（搅拌时形成中心凹陷漩涡）
+    // 液面波纹（搅拌或手动拖拽时形成漩涡）
     ctx.beginPath();
     ctx.moveTo(bx, waterBottomY + 12);
     ctx.lineTo(bx, waterTopY);
@@ -1385,16 +2505,16 @@ class DissolveFilterLabGame {
     for (let i = 0; i <= segs; i++) {
       const ratio = i / segs;
       const px = bx + ratio * bw;
-      const vortexDip = this.lab.stirring ? Math.sin(ratio * Math.PI) * 10 : 0;
-      const wave = Math.sin(this.time * (this.lab.stirring ? 9 : 3) + ratio * Math.PI * 3)
-        * (this.lab.stirring ? 3.5 : (1.5 + this.anim.pourSplash * 4));
+      const vortexDip = isStirringVisual ? Math.sin(ratio * Math.PI) * (this.lab.stirring ? 10 : 8 * clamp(this.stirDrag.energy, 0.3, 1.2)) : 0;
+      const wave = Math.sin(this.time * (isStirringVisual ? 9 : 3) + ratio * Math.PI * 3)
+        * (isStirringVisual ? 3.5 : (1.5 + this.anim.pourSplash * 4));
       ctx.lineTo(px, waterTopY + vortexDip + wave);
     }
     ctx.lineTo(bx + bw, waterBottomY + 12);
     ctx.closePath();
     ctx.fill();
 
-    // 高锰酸钾专属：流动的紫红扩散丝带！
+    // 高锰酸钾专属：流动紫红扩散丝带
     if (d.addedGrams > 0 && sub.id === 'kmno4') {
       const ribbonCount = 5;
       for (let r = 0; r < ribbonCount; r++) {
@@ -1408,7 +2528,7 @@ class DissolveFilterLabGame {
         const endY = lerp(startY + 25, waterBottomY - 6, Math.min(1, prog * 1.3));
         ctx.moveTo(rx, startY);
         for (let y = startY; y <= endY; y += 12) {
-          const swirl = this.lab.stirring ? Math.sin(y * 0.08 + this.time * 10 + r) * 26 : Math.sin(y * 0.05 + this.time * 2.5 + r * 1.7) * 14;
+          const swirl = isStirringVisual ? Math.sin(y * 0.08 + this.time * 10 + r) * 26 : Math.sin(y * 0.05 + this.time * 2.5 + r * 1.7) * 14;
           ctx.lineTo(rx + swirl, y);
         }
         ctx.stroke();
@@ -1416,7 +2536,7 @@ class DissolveFilterLabGame {
       }
     }
 
-    // 食用油专属：漂浮在液面的金黄色油层
+    // 食用油专属：漂浮油层
     if (d.addedGrams > 0 && sub.id === 'oil') {
       const oilH = Math.min(34, 14 + this.lab.spoons * 4);
       const oilGrad = ctx.createLinearGradient(0, waterTopY - 4, 0, waterTopY + oilH);
@@ -1425,7 +2545,6 @@ class DissolveFilterLabGame {
       ctx.fillStyle = oilGrad;
       ctx.fillRect(bx, waterTopY - 2, bw, oilH);
 
-      // 油滴光泽
       ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
       for (let i = 0; i < 6; i++) {
         const ox = bx + 26 + i * 28 + Math.sin(this.time * 2 + i) * 3;
@@ -1435,11 +2554,11 @@ class DissolveFilterLabGame {
       }
     }
 
-    // 面粉专属：悬浊液漂浮白雾微粒
+    // 面粉专属：悬浊液漂浮白雾
     if (d.addedGrams > 0 && sub.id === 'flour') {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
       for (let i = 0; i < 42; i++) {
-        const fx = bx + 16 + ((i * 37 + this.time * (this.lab.stirring ? 60 : 12)) % (bw - 32));
+        const fx = bx + 16 + ((i * 37 + this.time * (isStirringVisual ? 60 : 12)) % (bw - 32));
         const fy = waterTopY + 14 + ((i * 29 + Math.sin(this.time * 1.8 + i) * 14 + 200) % (waterH - 22));
         ctx.beginPath();
         ctx.arc(fx, fy, 2.2 + (i % 3) * 0.8, 0, Math.PI * 2);
@@ -1447,7 +2566,7 @@ class DissolveFilterLabGame {
       }
     }
 
-    // 细沙专属：沉在杯底的金色泥沙层
+    // 细沙专属：沉底泥沙层
     if (d.addedGrams > 0 && sub.id === 'sand') {
       const sandH = Math.min(44, 14 + this.lab.spoons * 5);
       ctx.fillStyle = '#d97706';
@@ -1467,12 +2586,11 @@ class DissolveFilterLabGame {
       }
     }
 
-    // 方糖/盐/小苏打：溶解过程中的未溶块体 或 饱和析出晶体堆！
+    // 可溶物质：溶解中固体 + 饱和/冷却析出闪亮晶体
     if (d.addedGrams > 0 && d.soluble) {
       if (prog < 0.96 && !d.hasBottomCrystals) {
         const shrink = 1 - prog;
         if (sub.id === 'sugar' && !this.lab.crushed) {
-          // 整块方糖逐渐缩小
           const sz = Math.max(6, 28 * shrink);
           ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
           ctx.strokeStyle = '#cbd5e1';
@@ -1481,44 +2599,75 @@ class DissolveFilterLabGame {
           ctx.fill();
           ctx.stroke();
         } else {
-          // 细粉/晶体在水中逐渐化开
           ctx.fillStyle = sub.id === 'kmno4' ? 'rgba(88, 28, 135, 0.85)' : 'rgba(255, 255, 255, 0.88)';
           const n = Math.ceil(18 * shrink);
           for (let i = 0; i < n; i++) {
-            const cx = bx + 52 + ((i * 23 + this.time * (this.lab.stirring ? 80 : 8)) % (bw - 104));
+            const cx = bx + 52 + ((i * 23 + this.time * (isStirringVisual ? 80 : 8)) % (bw - 104));
             const cy = waterBottomY - 6 - (i * 9) % 26;
             ctx.fillRect(cx, cy, 3.5, 3.5);
           }
         }
       }
 
-      // 饱和析出杯底晶体堆（即使溶完依然闪闪留在杯底！）
+      // 饱和/降温析出晶体堆
       if (d.hasBottomCrystals) {
-        const moundH = Math.min(36, 10 + d.remainingUndissolvedG * 1.15);
-        ctx.fillStyle = sub.id === 'kmno4' ? '#581c87' : '#ffffff';
+        const moundH = Math.min(44, 12 + d.remainingUndissolvedG * 0.95);
+        ctx.fillStyle = sub.id === 'kmno4' ? '#581c87' : (sub.id === 'kno3' ? '#e0f2fe' : '#ffffff');
         ctx.beginPath();
-        ctx.moveTo(bx + 20, waterBottomY + 4);
-        ctx.quadraticCurveTo(bx + bw / 2, waterBottomY - moundH * 1.6, bx + bw - 20, waterBottomY + 4);
+        ctx.moveTo(bx + 18, waterBottomY + 4);
+        ctx.quadraticCurveTo(bx + bw / 2, waterBottomY - moundH * 1.55, bx + bw - 18, waterBottomY + 4);
         ctx.closePath();
         ctx.fill();
 
+        // 硝酸钾长针状晶体簇特效！
+        if (sub.id === 'kno3') {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2;
+          const needles = Math.min(18, 6 + Math.floor(d.remainingUndissolvedG / 2.5));
+          for (let n = 0; n < needles; n++) {
+            const nx0 = bx + 32 + ((n * 19) % (bw - 64));
+            const ny0 = waterBottomY - 2;
+            const len = 10 + (n % 4) * 5 + Math.min(12, d.remainingUndissolvedG * 0.35);
+            const ang = -Math.PI / 2 + ((n % 5) - 2) * 0.24;
+            ctx.beginPath();
+            ctx.moveTo(nx0, ny0);
+            ctx.lineTo(nx0 + Math.cos(ang) * len, ny0 + Math.sin(ang) * len);
+            ctx.stroke();
+          }
+        }
+
         // 晶体闪烁星光
-        ctx.fillStyle = sub.id === 'kmno4' ? '#e9d5ff' : '#bae6fd';
-        for (let i = 0; i < 16; i++) {
-          const cx = bx + 38 + (i * 15) % (bw - 76);
-          const cy = waterBottomY - 4 - (i * 5) % Math.max(5, Math.floor(moundH * 0.85));
-          const sparkle = 2 + Math.sin(this.time * 6 + i) * 1.2;
+        ctx.fillStyle = sub.id === 'kmno4' ? '#e9d5ff' : '#38bdf8';
+        for (let i = 0; i < 18; i++) {
+          const cx = bx + 34 + (i * 15) % (bw - 68);
+          const cy = waterBottomY - 4 - (i * 5) % Math.max(6, Math.floor(moundH * 0.85));
+          const sparkle = 2 + Math.sin(this.time * 6 + i) * 1.3;
           ctx.fillRect(cx, cy, sparkle, sparkle);
         }
       }
     }
 
-    // 旋转玻璃棒与漩涡流线
-    if (this.lab.stirring) {
-      const rodOffsetX = Math.sin(this.anim.stirAngle) * 34;
+    // 降温析晶飘落晶体雪花
+    for (const c of this.anim.coolingSnow) {
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.rot);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 1;
+      ctx.fillRect(-c.size / 2, -c.size / 2, c.size, c.size);
+      ctx.strokeRect(-c.size / 2, -c.size / 2, c.size, c.size);
+      ctx.restore();
+    }
+
+    // 玻璃棒与漩涡流线（支持开关自动搅拌 OR 手动左右拖动搅拌）
+    if (isStirringVisual) {
+      const rodOffsetX = this.stirDrag.active
+        ? this.stirDrag.rodOffset
+        : Math.sin(this.anim.stirAngle) * 34;
       const rodTopX = bx + bw / 2 + rodOffsetX * 0.6 + 18;
       const rodBotX = bx + bw / 2 + rodOffsetX;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
       ctx.lineWidth = 7;
       ctx.lineCap = 'round';
       ctx.beginPath();
@@ -1526,12 +2675,12 @@ class DissolveFilterLabGame {
       ctx.lineTo(rodBotX, waterBottomY - 12);
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(14, 116, 144, 0.45)';
+      ctx.strokeStyle = this.stirDrag.active ? 'rgba(245, 158, 11, 0.78)' : 'rgba(14, 116, 144, 0.5)';
       ctx.lineWidth = 2;
       ctx.stroke();
 
       // 水中旋转漩涡圈
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.58)';
       ctx.lineWidth = 2;
       for (let w = 0; w < 3; w++) {
         const wy = waterTopY + 34 + w * 40;
@@ -1578,7 +2727,6 @@ class DissolveFilterLabGame {
     roundRectPath(ctx, bx, by, bw, bh, 16);
     ctx.stroke();
 
-    // 烧杯口宽边
     ctx.fillStyle = 'rgba(224, 242, 254, 0.85)';
     ctx.strokeStyle = '#0284c7';
     ctx.lineWidth = 2;
@@ -1586,12 +2734,10 @@ class DissolveFilterLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 玻璃竖向高光
     ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
     roundRectPath(ctx, bx + 12, by + 18, 10, bh - 36, 5);
     ctx.fill();
 
-    // 刻度线 (20 ~ 100 mL)
     ctx.strokeStyle = 'rgba(15, 23, 42, 0.42)';
     ctx.fillStyle = '#334155';
     ctx.font = 'bold 10px sans-serif';
@@ -1606,41 +2752,239 @@ class DissolveFilterLabGame {
     }
 
     // 3. 右侧温度计 + 研钵展示区
-    this.drawThermometer(ctx, 456, 72, this.lab.tempC);
+    this.drawThermometer(ctx, 444, 72, this.lab.tempC);
     this.drawMortarStation(ctx, 514, 210, sub, this.lab.crushed);
 
-    // 4. 科学现象漂浮标注
+    // 4. 新功能①：微观晶体解离放大镜圆窗 (右上空白区 x:488..624, y:48..184)
+    if (this.showMicroscope) {
+      this.drawMicroscopeInset(ctx, 554, 118, 63, d, sub);
+    }
+
+    // 5. 科学现象漂浮标注
     if (this.showLabels && d.addedGrams > 0) {
-      const tagText = d.hasBottomCrystals
-        ? '💎 已饱和 · 杯底晶体不再溶解'
-        : (d.soluble ? `✨ ${d.appearanceLabel}` : `🔍 ${d.appearanceLabel}`);
-      this.drawCalloutPill(ctx, bx + bw / 2, 54, tagText, d.soluble && !d.hasBottomCrystals ? '#0e7490' : '#c2410c');
+      const tagText = this.stirDrag.active
+        ? '✋ 正在直接搅拌烧杯！加快分子扩散'
+        : (d.hasBottomCrystals
+          ? `💎 过饱和析晶 · 杯底留存 ${d.remainingUndissolvedG} g 晶体`
+          : (d.soluble ? `✨ ${d.appearanceLabel}` : `🔍 ${d.appearanceLabel}`));
+      this.drawCalloutPill(ctx, bx + bw / 2, 46, tagText, d.soluble && !d.hasBottomCrystals ? '#0e7490' : '#c2410c');
     }
   }
 
-  drawDissolveHud(ctx, d, sub) {
-    // 左侧实验数据小黑板
+  drawMicroscopeInset(ctx, cx, cy, r, d, sub) {
     ctx.save();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-    ctx.strokeStyle = '#a5f3fc';
-    ctx.lineWidth = 2;
-    roundRectPath(ctx, 18, 66, 174, 236, 14);
+    // 从烧杯晶格区连到放大镜的虚线引线
+    const srcX = BEAKER.x + BEAKER.w - 34;
+    const srcY = BEAKER.waterBottomY - 22;
+    ctx.strokeStyle = 'rgba(14, 165, 233, 0.72)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(srcX, srcY);
+    ctx.lineTo(cx - r * 0.78, cy + r * 0.56);
+    ctx.moveTo(srcX, srcY - 12);
+    ctx.lineTo(cx - r * 0.74, cy - r * 0.45);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 烧杯内取样光圈
+    ctx.strokeStyle = '#0284c7';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(srcX, srcY - 6, 9, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 外圈发光阴影与圆底
+    ctx.shadowColor = 'rgba(15, 28, 46, 0.35)';
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = '#071426';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // 圆形视场剪切
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 2, 0, Math.PI * 2);
+    ctx.clip();
+
+    // 背景径向光晕与刻度同心圆
+    const bg = ctx.createRadialGradient(cx, cy, 4, cx, cy, r);
+    bg.addColorStop(0, '#0f294a');
+    bg.addColorStop(1, '#050d1a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.lineWidth = 1;
+    for (const gr of [20, 40]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, gr, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 1. 绘制水分子 H2O（红色氧原子 + 两个白色氢原子）
+    for (const m of this.micro.water) {
+      const mx = cx + m.x;
+      const my = cy + m.y;
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(m.rot);
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.arc(3.4, -2.5, 1.9, 0, Math.PI * 2);
+      ctx.arc(3.4, 2.5, 1.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 2. 绘制溶质微观结构
+    if (d.addedGrams > 0) {
+      if (sub.id === 'oil') {
+        // 疏水油滴在顶部抱团排斥水分子
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.9)';
+        ctx.strokeStyle = '#d97706';
+        ctx.lineWidth = 1.4;
+        for (let i = 0; i < 6; i++) {
+          const ox = cx - 32 + i * 13 + Math.sin(this.time * 2 + i) * 2;
+          const oy = cy - 30 + (i % 2) * 7;
+          ctx.beginPath();
+          ctx.arc(ox, oy, 7.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      } else if (!d.soluble) {
+        // 细沙 / 面粉：完整大团簇不解离
+        ctx.fillStyle = sub.id === 'sand' ? '#d97706' : '#fef3c7';
+        ctx.strokeStyle = '#92400e';
+        ctx.lineWidth = 1.2;
+        for (let i = 0; i < 8; i++) {
+          const sx = cx - 28 + (i % 4) * 18;
+          const sy = cy + 20 + Math.floor(i / 4) * 14;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      } else {
+        // 可溶晶体解离与水合壳 / 降温重新结晶
+        const isMolecular = sub.id === 'sugar';
+        const posCol = sub.id === 'kmno4' ? '#c084fc' : (sub.id === 'kno3' ? '#38bdf8' : '#818cf8');
+        const negCol = sub.id === 'kmno4' ? '#9333ea' : (sub.id === 'kno3' ? '#fbbf24' : '#34d399');
+
+        for (const ion of this.micro.ions) {
+          const ix = cx + ion.x;
+          const iy = cy + ion.y;
+          const isFree = ion.y < 22;
+
+          // 若离子已游离于水中，画一圈淡青色水合壳光环
+          if (isFree) {
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.arc(ix, iy, isMolecular ? 7.5 : 6.2, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          if (isMolecular) {
+            // 蔗糖六边形分子
+            ctx.fillStyle = '#fde68a';
+            ctx.strokeStyle = '#d97706';
+            ctx.lineWidth = 1.1;
+            ctx.beginPath();
+            for (let k = 0; k < 6; k++) {
+              const a = (k / 6) * Math.PI * 2;
+              const px = ix + Math.cos(a) * 4.5;
+              const py = iy + Math.sin(a) * 4.5;
+              if (k === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = ion.charge === '+' ? posCol : negCol;
+            ctx.beginPath();
+            ctx.arc(ix, iy, ion.charge === '+' ? 3.8 : 4.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#071426';
+            ctx.font = '900 7px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(ion.charge, ix, iy + 2.5);
+          }
+        }
+      }
+    }
+
+    // 底部状态微标签（短文本确保在圆弦内完整显示不裁切）
+    ctx.fillStyle = 'rgba(7, 13, 24, 0.82)';
+    ctx.fillRect(cx - r, cy + r - 19, r * 2, 19);
+    ctx.fillStyle = d.hasBottomCrystals ? '#fbbf24' : '#7dd3fc';
+    ctx.font = '800 9.5px sans-serif';
+    ctx.textAlign = 'center';
+    const microNote = d.addedGrams === 0
+      ? 'H₂O 热运动'
+      : (d.hasBottomCrystals
+        ? '过饱和析晶'
+        : (d.soluble ? '水合解离中' : '颗粒不解离'));
+    ctx.fillText(microNote, cx, cy + r - 7);
+
+    ctx.restore(); // 结束圆形剪切
+
+    // 显微镜金属边框
+    ctx.strokeStyle = d.hasBottomCrystals ? '#f59e0b' : '#38bdf8';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 顶部徽章
+    roundRectPath(ctx, cx - 50, cy - r - 15, 100, 18, 9);
+    ctx.fillStyle = '#0f1c2e';
+    ctx.fill();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#e0f2fe';
+    ctx.font = '800 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('🔬 微观视角 ×10⁷', cx, cy - r - 3);
+
+    // 底部微图例
+    const ionTag = sub.id === 'sugar' ? '⬡ 蔗糖' : (sub.id === 'kno3' ? '🔵K⁺ 🟡NO₃⁻' : '🟣Na⁺ 🟢Cl⁻');
+    ctx.fillStyle = '#0f1c2e';
+    ctx.font = '700 9.5px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`🔴⚪ H₂O  ${d.soluble ? ionTag : '🟤不溶团簇'}`, cx, cy + r + 13);
+    ctx.restore();
+  }
+
+  drawDissolveHud(ctx, d, sub) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    ctx.strokeStyle = '#9fb7d0';
+    ctx.lineWidth = 1.8;
+    roundRectPath(ctx, 18, 66, 174, 236, 12);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#155e75';
+    ctx.fillStyle = '#0f1c2e';
     ctx.font = '900 13px sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText('📊 溶解监测仪', 30, 89);
 
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = '#2c415c';
     ctx.font = 'bold 12px sans-serif';
     ctx.fillText(`物质：${sub.emoji} ${sub.name}`, 30, 114);
     ctx.fillText(`投放：${d.addedGrams} g（${this.lab.spoons} 勺）`, 30, 136);
     ctx.fillText(`速率：${d.soluble ? `${d.ratePerSec} g/s` : '0（不溶解）'}`, 30, 158);
     ctx.fillText(`用时：${d.soluble && d.addedGrams > 0 ? `${d.dissolveSeconds} 秒` : (d.soluble ? '--' : '无法溶解')}`, 30, 180);
 
-    // 溶解度进度条
     ctx.fillStyle = '#475569';
     ctx.font = 'bold 11px sans-serif';
     ctx.fillText(d.soluble ? `溶解度饱和条 (上限 ${d.maxSolubleG}g)` : '溶解度：不溶于水', 30, 206);
@@ -1652,20 +2996,19 @@ class DissolveFilterLabGame {
     const fillW = d.soluble ? Math.round((d.saturationPct / 100) * 150) : 0;
     if (fillW > 0) {
       roundRectPath(ctx, 30, 214, fillW, 12, 6);
-      ctx.fillStyle = d.hasBottomCrystals ? '#ea580c' : '#0891b2';
+      ctx.fillStyle = d.hasBottomCrystals ? '#ea580c' : '#0284c7';
       ctx.fill();
     }
 
-    // 加速法宝状态徽章
     const tags = [
       { on: this.lab.tempC >= 55, label: '🔥 热水' },
-      { on: this.lab.stirring, label: '🌀 搅拌' },
+      { on: this.lab.stirring || this.stirDrag.energy > 0.1, label: '🌀 搅拌' },
       { on: this.lab.crushed, label: '🥣 碾碎' },
     ];
     tags.forEach((tg, i) => {
       const tx = 30 + i * 51;
       roundRectPath(ctx, tx, 240, 47, 24, 8);
-      ctx.fillStyle = tg.on ? '#7c3aed' : '#f1f5f9';
+      ctx.fillStyle = tg.on ? '#1d4ed8' : '#f1f5f9';
       ctx.fill();
       ctx.fillStyle = tg.on ? '#ffffff' : '#94a3b8';
       ctx.font = 'bold 10px sans-serif';
@@ -1673,7 +3016,6 @@ class DissolveFilterLabGame {
       ctx.fillText(tg.label, tx + 23.5, 256);
     });
 
-    // 状态摘要
     ctx.textAlign = 'left';
     ctx.font = 'bold 11px sans-serif';
     ctx.fillStyle = d.hasBottomCrystals ? '#c2410c' : '#0f766e';
@@ -1686,7 +3028,6 @@ class DissolveFilterLabGame {
 
   drawThermometer(ctx, x, y, tempC) {
     ctx.save();
-    // 玻璃外管
     ctx.fillStyle = '#ffffff';
     ctx.strokeStyle = '#94a3b8';
     ctx.lineWidth = 2;
@@ -1694,7 +3035,6 @@ class DissolveFilterLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 液柱高度
     const ratio = clamp((tempC - 5) / 95, 0.05, 1);
     const colH = ratio * 136;
     const mercuryColor = tempC >= 55 ? '#ef4444' : (tempC >= 35 ? '#f97316' : '#0284c7');
@@ -1702,7 +3042,6 @@ class DissolveFilterLabGame {
     roundRectPath(ctx, x + 6, y + 148 - colH, 10, colH + 14, 5);
     ctx.fill();
 
-    // 底部红色玻璃球
     ctx.beginPath();
     ctx.arc(x + 11, y + 170, 15, 0, Math.PI * 2);
     ctx.fill();
@@ -1710,9 +3049,8 @@ class DissolveFilterLabGame {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // 温度读数标签
     ctx.fillStyle = '#0f172a';
-    ctx.font = '900 12px sans-serif';
+    ctx.font = '900 12px monospace';
     ctx.textAlign = 'center';
     ctx.fillText(`${tempC}°C`, x + 11, y - 8);
     ctx.font = 'bold 10px sans-serif';
@@ -1723,10 +3061,9 @@ class DissolveFilterLabGame {
 
   drawMortarStation(ctx, x, y, sub, crushed) {
     ctx.save();
-    // 卡片底板
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-    ctx.strokeStyle = crushed ? '#a78bfa' : '#cbd5e1';
-    ctx.lineWidth = 2;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.strokeStyle = crushed ? '#7c3aed' : '#cbd5e1';
+    ctx.lineWidth = 1.8;
     roundRectPath(ctx, x, y, 108, 94, 12);
     ctx.fill();
     ctx.stroke();
@@ -1736,7 +3073,6 @@ class DissolveFilterLabGame {
     ctx.textAlign = 'center';
     ctx.fillText('🥣 固体形态', x + 54, y + 18);
 
-    // 陶瓷研钵碗
     ctx.fillStyle = '#e2e8f0';
     ctx.strokeStyle = '#64748b';
     ctx.lineWidth = 2;
@@ -1747,14 +3083,12 @@ class DissolveFilterLabGame {
     ctx.stroke();
 
     if (crushed) {
-      // 细粉堆
       ctx.fillStyle = sub.id === 'kmno4' ? '#7e22ce' : '#ffffff';
       for (let i = 0; i < 18; i++) {
         const px = x + 36 + (i * 11) % 36;
         const py = y + 44 + (i * 5) % 10;
         ctx.fillRect(px, py, 2.5, 2.5);
       }
-      // 研杵轻捣
       const bob = Math.sin(this.time * 8) * (this.anim.crushPulse > 0 ? 4 : 1);
       ctx.strokeStyle = '#7c3aed';
       ctx.lineWidth = 5;
@@ -1764,7 +3098,6 @@ class DissolveFilterLabGame {
       ctx.lineTo(x + 56, y + 46 + bob);
       ctx.stroke();
     } else {
-      // 完整方块
       ctx.fillStyle = sub.id === 'kmno4' ? '#6b21a8' : '#ffffff';
       ctx.strokeStyle = '#94a3b8';
       ctx.lineWidth = 1.5;
@@ -1786,7 +3119,6 @@ class DissolveFilterLabGame {
     const action = this.anim.sepAction;
     const animProg = action ? clamp(1 - this.anim.sepTimer / 2.4, 0, 1) : 1;
 
-    // 标题提示条
     if (this.showLabels) {
       const stageMsg = action === 'magnet'
         ? '🧲 磁铁正在吸出干燥铁屑！'
@@ -1802,7 +3134,6 @@ class DissolveFilterLabGame {
       this.drawCalloutPill(ctx, 245, 36, stageMsg, action ? '#6d28d9' : '#0e7490');
     }
 
-    // 依据当前分离阶段渲染主实验装置（左中区域 x: 30..430）
     if (action === 'filter') {
       this.drawFilterApparatus(ctx, animProg, m);
     } else if (action === 'evaporate' || (m.recovered.salt && !m.water && !m.sand && !m.iron && m.steps.includes('evaporate'))) {
@@ -1811,7 +3142,6 @@ class DissolveFilterLabGame {
       this.drawMainMixtureBeaker(ctx, m, action, animProg);
     }
 
-    // 右侧 3 个玻璃标本瓶
     const cfg = this.currentConfig();
     const showIronJar = this.isSandbox || (cfg.initialState?.mixture?.iron) || m.iron || m.recovered.iron;
     const showSandJar = this.isSandbox || (cfg.initialState?.mixture?.sand) || m.sand || m.recovered.sand;
@@ -1829,7 +3159,6 @@ class DissolveFilterLabGame {
     const bh = 202;
     const bottomY = by + bh - 8;
 
-    // 投影
     ctx.fillStyle = 'rgba(15, 23, 42, 0.12)';
     ctx.beginPath();
     ctx.ellipse(bx + bw / 2, by + bh + 4, bw * 0.48, 8, 0, 0, Math.PI * 2);
@@ -1839,7 +3168,6 @@ class DissolveFilterLabGame {
     roundRectPath(ctx, bx + 5, by + 5, bw - 10, bh - 10, 14);
     ctx.clip();
 
-    // 如有水，绘制透明清水/盐水层
     if (m.water) {
       const fillRatio = action === 'addWater' ? clamp(animProg * 1.4, 0.1, 1) : 1;
       const waterH = 128 * fillRatio;
@@ -1850,7 +3178,6 @@ class DissolveFilterLabGame {
       ctx.fillStyle = wg;
       ctx.fillRect(bx, topY, bw, waterH + 10);
 
-      // 水面光泽
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -1858,7 +3185,6 @@ class DissolveFilterLabGame {
       ctx.lineTo(bx + bw - 8, topY + 2);
       ctx.stroke();
 
-      // 溶解后的微粒提示
       if (m.salt) {
         ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
         for (let i = 0; i < 16; i++) {
@@ -1871,10 +3197,8 @@ class DissolveFilterLabGame {
       }
     }
 
-    // 底部固体堆（细沙 + 未溶食盐 + 铁屑）
     const hasSolidPile = m.sand || (m.salt && !m.water) || m.iron;
     if (hasSolidPile) {
-      // 细沙底堆
       if (m.sand) {
         ctx.fillStyle = '#d97706';
         ctx.beginPath();
@@ -1883,7 +3207,6 @@ class DissolveFilterLabGame {
         ctx.closePath();
         ctx.fill();
       }
-      // 干食盐白色晶体颗粒
       if (m.salt && !m.water) {
         ctx.fillStyle = '#ffffff';
         ctx.strokeStyle = '#cbd5e1';
@@ -1894,7 +3217,6 @@ class DissolveFilterLabGame {
           ctx.fillRect(sx, sy, 4.5, 4.5);
         }
       }
-      // 铁屑（深灰金属针状微粒）
       if (m.iron) {
         ctx.fillStyle = '#1e293b';
         for (let i = 0; i < 30; i++) {
@@ -1906,7 +3228,6 @@ class DissolveFilterLabGame {
     }
     ctx.restore();
 
-    // 烧杯外框
     ctx.strokeStyle = '#38bdf8';
     ctx.lineWidth = 3.5;
     roundRectPath(ctx, bx, by, bw, bh, 16);
@@ -1919,11 +3240,9 @@ class DissolveFilterLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 正在磁铁吸附铁屑动画
     if (action === 'magnet') {
       const my = lerp(160, 86, animProg);
       this.drawHorseshoeMagnet(ctx, bx + bw / 2, my);
-      // 飞向磁铁的铁屑粒子
       ctx.fillStyle = '#0f172a';
       for (let i = 0; i < 16; i++) {
         const px = bx + bw / 2 + Math.sin(i * 2.1) * 32 * (1 - animProg * 0.6);
@@ -1932,7 +3251,6 @@ class DissolveFilterLabGame {
       }
     }
 
-    // 正在倒水动画
     if (action === 'addWater' && animProg < 0.85) {
       ctx.save();
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
@@ -1945,7 +3263,6 @@ class DissolveFilterLabGame {
       ctx.restore();
     }
 
-    // 标注当前烧杯内物质标签
     if (this.showLabels) {
       const desc = [];
       if (m.iron) desc.push('🧲 铁屑');
@@ -1962,10 +3279,8 @@ class DissolveFilterLabGame {
   drawHorseshoeMagnet(ctx, cx, cy) {
     ctx.save();
     ctx.translate(cx, cy);
-    // U 型磁铁本体
     ctx.lineWidth = 14;
     ctx.lineCap = 'butt';
-    // 左半红 N 极
     ctx.strokeStyle = '#ef4444';
     ctx.beginPath();
     ctx.arc(0, 0, 26, Math.PI, Math.PI * 1.5);
@@ -1974,7 +3289,6 @@ class DissolveFilterLabGame {
     ctx.moveTo(-26, 0);
     ctx.lineTo(-26, 26);
     ctx.stroke();
-    // 右半蓝 S 极
     ctx.strokeStyle = '#2563eb';
     ctx.beginPath();
     ctx.arc(0, 0, 26, Math.PI * 1.5, Math.PI * 2);
@@ -1983,12 +3297,10 @@ class DissolveFilterLabGame {
     ctx.moveTo(26, 0);
     ctx.lineTo(26, 26);
     ctx.stroke();
-    // 磁极银头
     ctx.fillStyle = '#e2e8f0';
     ctx.fillRect(-33, 24, 14, 9);
     ctx.fillRect(19, 24, 14, 9);
 
-    // 磁力线弧波
     ctx.strokeStyle = 'rgba(14, 165, 233, 0.55)';
     ctx.lineWidth = 2;
     ctx.setLineDash([4, 4]);
@@ -1999,13 +3311,11 @@ class DissolveFilterLabGame {
   }
 
   drawFilterApparatus(ctx, animProg) {
-    // 铁架台立柱
     ctx.fillStyle = '#475569';
     ctx.fillRect(114, 72, 8, 244);
     ctx.fillRect(88, 308, 72, 10);
     ctx.fillRect(122, 140, 74, 7);
 
-    // 玻璃漏斗与白色锥形滤纸
     const fx = 248;
     const fy = 104;
     ctx.fillStyle = '#ffffff';
@@ -2020,12 +3330,10 @@ class DissolveFilterLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 漏斗颈管
     ctx.fillStyle = 'rgba(224, 242, 254, 0.85)';
     ctx.fillRect(fx - 7, fy + 82, 14, 42);
     ctx.strokeRect(fx - 7, fy + 82, 14, 42);
 
-    // 滤纸内截留的金色细沙
     ctx.fillStyle = '#d97706';
     ctx.beginPath();
     ctx.moveTo(fx - 34, fy + 38);
@@ -2035,14 +3343,12 @@ class DissolveFilterLabGame {
     ctx.closePath();
     ctx.fill();
 
-    // 滴落的透明盐水滴
     const dropY = fy + 126 + ((this.time * 95) % 62);
     ctx.fillStyle = '#38bdf8';
     ctx.beginPath();
     ctx.arc(fx, dropY, 4.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // 下方接收烧杯
     const bx = fx - 58;
     const by = 224;
     const bw = 116;
@@ -2068,8 +3374,6 @@ class DissolveFilterLabGame {
 
   drawEvaporateApparatus(ctx, animProg) {
     const cx = 246;
-
-    // 三脚架
     ctx.strokeStyle = '#475569';
     ctx.lineWidth = 5;
     ctx.beginPath();
@@ -2079,7 +3383,6 @@ class DissolveFilterLabGame {
     ctx.lineTo(cx + 72, 314);
     ctx.stroke();
 
-    // 石棉网横杠
     ctx.strokeStyle = '#64748b';
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -2087,7 +3390,6 @@ class DissolveFilterLabGame {
     ctx.lineTo(cx + 60, 210);
     ctx.stroke();
 
-    // 酒精灯灯座
     ctx.fillStyle = '#e0f2fe';
     ctx.strokeStyle = '#0284c7';
     ctx.lineWidth = 2.5;
@@ -2100,13 +3402,11 @@ class DissolveFilterLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 灯芯与跳动的蓝橙酒精火焰
     ctx.fillStyle = '#475569';
     ctx.fillRect(cx - 6, 252, 12, 12);
 
     if (animProg < 0.98) {
       const flicker = Math.sin(this.time * 18) * 3;
-      // 外焰橙黄
       ctx.fillStyle = 'rgba(249, 115, 22, 0.9)';
       ctx.beginPath();
       ctx.moveTo(cx - 14, 252);
@@ -2114,7 +3414,6 @@ class DissolveFilterLabGame {
       ctx.quadraticCurveTo(cx + 12, 224, cx + 14, 252);
       ctx.closePath();
       ctx.fill();
-      // 内焰浅蓝
       ctx.fillStyle = 'rgba(56, 189, 248, 0.9)';
       ctx.beginPath();
       ctx.moveTo(cx - 7, 252);
@@ -2123,7 +3422,6 @@ class DissolveFilterLabGame {
       ctx.fill();
     }
 
-    // 瓷蒸发皿
     ctx.fillStyle = '#ffffff';
     ctx.strokeStyle = '#94a3b8';
     ctx.lineWidth = 3;
@@ -2133,7 +3431,6 @@ class DissolveFilterLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 蒸发皿中逐渐减少的盐水与逐渐析出的雪白食盐晶体
     const waterLeft = Math.max(0, 1 - animProg * 1.15);
     if (waterLeft > 0) {
       ctx.fillStyle = `rgba(56, 189, 248, ${0.5 * waterLeft})`;
@@ -2142,7 +3439,6 @@ class DissolveFilterLabGame {
       ctx.fill();
     }
 
-    // 雪白食盐晶体层
     const crystalAmt = clamp((animProg - 0.2) / 0.8, 0, 1);
     if (crystalAmt > 0) {
       ctx.fillStyle = '#ffffff';
@@ -2157,7 +3453,6 @@ class DissolveFilterLabGame {
       }
     }
 
-    // 向上飘散的水蒸气
     if (animProg < 0.98) {
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
       ctx.lineWidth = 3;
@@ -2185,15 +3480,13 @@ class DissolveFilterLabGame {
     ctx.save();
     if (dimmed) ctx.globalAlpha = 0.36;
 
-    // 卡片外框
-    ctx.fillStyle = filled ? '#f0fdf4' : 'rgba(255, 255, 255, 0.88)';
+    ctx.fillStyle = filled ? '#f0fdf4' : 'rgba(255, 255, 255, 0.9)';
     ctx.strokeStyle = filled ? '#22c55e' : '#cbd5e1';
     ctx.lineWidth = 2;
     roundRectPath(ctx, x, y, 146, 78, 12);
     ctx.fill();
     ctx.stroke();
 
-    // 迷你玻璃瓶
     const jx = x + 16;
     const jy = y + 16;
     ctx.fillStyle = '#f8fafc';
@@ -2203,12 +3496,10 @@ class DissolveFilterLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 瓶塞
     ctx.fillStyle = '#92400e';
     roundRectPath(ctx, jx + 7, jy, 22, 9, 3);
     ctx.fill();
 
-    // 已分离物质填充
     if (filled) {
       ctx.fillStyle = fillCol;
       roundRectPath(ctx, jx + 3, jy + 26, 30, 21, 4);
@@ -2237,7 +3528,6 @@ class DissolveFilterLabGame {
     const hasDye = waterType !== 'muddy';
     const flowProg = this.lab.testedPurify ? this.anim.purifyProgress : 0;
 
-    // 瓶身几何（倒置透明切面塑料瓶）
     const cx = 248;
     const topY = 58;
     const bottleW = 148;
@@ -2245,18 +3535,14 @@ class DissolveFilterLabGame {
     const neckTopY = topY + bodyH;
     const neckBotY = neckTopY + 34;
 
-    // 支架夹子（从左侧稳稳托住瓶颈，不遮挡上方滤层标注）
     ctx.fillStyle = '#64748b';
     ctx.fillRect(46, 70, 8, 246);
     ctx.fillRect(24, 308, 62, 10);
     ctx.fillRect(54, neckTopY + 12, cx - 16 - 54, 7);
 
-    // 顶层待滤污水槽（瓶身上部预留 34px）
-    const mudTopY = topY + 6;
     const layerAreaTop = topY + 36;
     const layerAreaH = bodyH - 36;
 
-    // 绘制透明瓶身裁剪路径
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(cx - bottleW / 2, topY);
@@ -2270,19 +3556,16 @@ class DissolveFilterLabGame {
     ctx.fill();
     ctx.clip();
 
-    // 上部待滤污水池
     const dirtyCol = hasDye ? 'rgba(92, 54, 48, 0.88)' : 'rgba(146, 98, 46, 0.84)';
     ctx.fillStyle = dirtyCol;
     const mudH = this.lab.testedPurify ? (p.clogged ? 34 : lerp(32, 16, flowProg)) : 28;
     ctx.fillRect(cx - bottleW / 2, layerAreaTop - mudH, bottleW, mudH + 4);
 
-    // 浑水悬浮泥粒
     ctx.fillStyle = '#451a03';
     for (let i = 0; i < 12; i++) {
       ctx.fillRect(cx - 60 + (i * 19) % 120, layerAreaTop - mudH + 6 + (i * 7) % 16, 4, 2.5);
     }
 
-    // 绘制逐层装填的滤材
     const layers = p.layers;
     if (layers.length > 0) {
       const slotH = (layerAreaH + 22) / layers.length;
@@ -2293,7 +3576,6 @@ class DissolveFilterLabGame {
       });
     }
 
-    // 渗流中的透明水流脉冲
     if (this.lab.testedPurify && flowProg > 0 && flowProg < 1) {
       const wetY = layerAreaTop + flowProg * (layerAreaH + 26);
       const wg = ctx.createLinearGradient(0, layerAreaTop, 0, wetY);
@@ -2305,7 +3587,6 @@ class DissolveFilterLabGame {
 
     ctx.restore();
 
-    // 瓶身清晰透明玻璃外框 + 高光
     ctx.strokeStyle = '#0891b2';
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -2319,14 +3600,12 @@ class DissolveFilterLabGame {
     ctx.lineTo(cx + 16, neckBotY + 12);
     ctx.stroke();
 
-    // 瓶口高光弧
     ctx.strokeStyle = '#0e7490';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.ellipse(cx, topY, bottleW / 2, 7, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // 有色异味污水的顶层怪味波浪线
     if (hasDye) {
       ctx.strokeStyle = 'rgba(132, 204, 22, 0.75)';
       ctx.lineWidth = 2;
@@ -2339,7 +3618,6 @@ class DissolveFilterLabGame {
       }
     }
 
-    // 左侧各滤层清晰标注
     if (this.showLabels && layers.length > 0) {
       const slotH = (layerAreaH + 22) / layers.length;
       ctx.font = 'bold 11px sans-serif';
@@ -2358,12 +3636,10 @@ class DissolveFilterLabGame {
       });
     }
 
-    // 滴水动画 + 下方接水透明玻璃杯
     const cupX = cx - 44;
     const cupY = 278;
     const cupW = 88;
     const cupH = 44;
-
     const outColor = this.getPurifiedWaterColor(p, hasDye);
 
     if (this.lab.testedPurify && flowProg > 0.25) {
@@ -2374,21 +3650,18 @@ class DissolveFilterLabGame {
       ctx.fill();
     }
 
-    // 接水杯液面
     if (this.lab.testedPurify && this.anim.cupFill > 0) {
       const fh = 32 * this.anim.cupFill;
       ctx.fillStyle = outColor;
       roundRectPath(ctx, cupX + 3, cupY + cupH - 3 - fh, cupW - 6, fh, 5);
       ctx.fill();
 
-      // 若炭粉漏出，杯底画黑点
       if (p.charcoalLeak) {
         ctx.fillStyle = '#0f172a';
         for (let i = 0; i < 10; i++) {
           ctx.fillRect(cupX + 12 + (i * 7) % 64, cupY + cupH - 8 - (i % 4) * 2, 2.5, 2.5);
         }
       }
-      // 若异味未去除（有色污水且未除味），接水杯上方画小怪味波
       if (hasDye && !p.odorRemoved) {
         ctx.strokeStyle = 'rgba(161, 98, 7, 0.7)';
         ctx.lineWidth = 1.8;
@@ -2400,7 +3673,6 @@ class DissolveFilterLabGame {
           ctx.stroke();
         }
       }
-      // 100% 清澈闪光星星
       if (p.clarityPct >= 95 && (!hasDye || p.odorRemoved)) {
         ctx.fillStyle = '#ffffff';
         ctx.font = 'bold 14px sans-serif';
@@ -2409,16 +3681,13 @@ class DissolveFilterLabGame {
       }
     }
 
-    // 接水杯玻璃轮廓
     ctx.strokeStyle = '#0284c7';
     ctx.lineWidth = 2.8;
     roundRectPath(ctx, cupX, cupY, cupW, cupH, 8);
     ctx.stroke();
 
-    // 右侧净水水质分析仪表板
     this.drawPurifierHud(ctx, p, hasDye);
 
-    // 顶部堵塞或漏炭警告
     if (this.showLabels && this.lab.testedPurify) {
       if (p.clogged) {
         this.drawCalloutPill(ctx, cx, 28, '⚠️ 顺序颠倒导致上层堵塞！', '#dc2626');
@@ -2433,13 +3702,13 @@ class DissolveFilterLabGame {
   getPurifiedWaterColor(p, hasDye) {
     if (p.layers.length === 0) return hasDye ? 'rgba(92, 54, 48, 0.9)' : 'rgba(146, 98, 46, 0.88)';
     if (p.clarityPct >= 95 && (!hasDye || p.odorRemoved)) {
-      return 'rgba(56, 189, 248, 0.62)'; // 晶莹清澈蓝水
+      return 'rgba(56, 189, 248, 0.62)';
     }
     if (!hasDye && p.mudRemovedPct >= 95 && p.coarseToFine) {
-      return 'rgba(56, 189, 248, 0.62)'; // 仅泥沙浑水已被 4 层物理滤净
+      return 'rgba(56, 189, 248, 0.62)';
     }
     if (hasDye && !p.odorRemoved && p.mudRemovedPct >= 80) {
-      return 'rgba(168, 85, 247, 0.45)'; // 泥没了但色素还在！
+      return 'rgba(168, 85, 247, 0.45)';
     }
     const t = clamp(p.clarityPct / 100, 0, 1);
     const r = Math.round(lerp(146, 96, t));
@@ -2456,7 +3725,6 @@ class DissolveFilterLabGame {
     ctx.fillRect(x, y, w, h);
 
     if (matId === 'pebbles') {
-      // 圆润小鹅卵石纹理
       const cols = 6;
       const rows = Math.max(2, Math.floor(h / 14));
       for (let r = 0; r < rows; r++) {
@@ -2503,7 +3771,6 @@ class DissolveFilterLabGame {
       }
     }
 
-    // 分层细线
     ctx.strokeStyle = 'rgba(15, 23, 42, 0.16)';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -2514,7 +3781,7 @@ class DissolveFilterLabGame {
 
   drawPurifierHud(ctx, p, hasDye) {
     ctx.save();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.93)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
     ctx.strokeStyle = '#99f6e4';
     ctx.lineWidth = 2;
     roundRectPath(ctx, 412, 58, 206, 252, 14);
@@ -2526,17 +3793,15 @@ class DissolveFilterLabGame {
     ctx.textAlign = 'left';
     ctx.fillText('💧 出水水质检测仪', 426, 84);
 
-    // 清澈度大数值
     const shownClarity = this.lab.testedPurify ? p.clarityPct : 0;
     ctx.fillStyle = shownClarity >= 95 ? '#0f766e' : (shownClarity >= 60 ? '#0284c7' : '#c2410c');
-    ctx.font = '900 28px sans-serif';
+    ctx.font = '900 28px monospace';
     ctx.fillText(`${shownClarity}%`, 426, 122);
 
     ctx.fillStyle = '#64748b';
     ctx.font = 'bold 11.5px sans-serif';
-    ctx.fillText(this.lab.testedPurify ? '综合清澈度' : '等待倒入污水测试', 506, 118);
+    ctx.fillText(this.lab.testedPurify ? '综合清澈度' : '等待倒入污水测试', 510, 118);
 
-    // 清澈度条
     roundRectPath(ctx, 426, 134, 178, 12, 6);
     ctx.fillStyle = '#e2e8f0';
     ctx.fill();
@@ -2546,7 +3811,6 @@ class DissolveFilterLabGame {
       ctx.fill();
     }
 
-    // 三项子指标
     ctx.font = 'bold 12px sans-serif';
     ctx.fillStyle = '#334155';
     ctx.fillText(`🪨 泥沙拦截：${this.lab.testedPurify ? `${p.mudRemovedPct}%` : '--'}`, 426, 174);
@@ -2563,7 +3827,6 @@ class DissolveFilterLabGame {
     ctx.fillStyle = p.clogged || p.charcoalLeak ? '#dc2626' : '#0369a1';
     ctx.fillText(`📐 滤层结构：${orderTxt}`, 426, 222);
 
-    // 安全提示贴士
     roundRectPath(ctx, 424, 242, 182, 54, 10);
     ctx.fillStyle = '#f0fdfa';
     ctx.fill();
@@ -2581,10 +3844,313 @@ class DissolveFilterLabGame {
     ctx.restore();
   }
 
+  // ================= 场景 4（新功能②）：纸层析色素分离实验台 =================
+
+  renderChromatographyScene(ctx) {
+    const chrom = computeChromatographyBands(this.lab.chromInkId, this.lab.chromProgress);
+    const {
+      tankX, tankY, tankW, tankH,
+      stripX, stripW, stripTopY, stripBotY,
+      baselineY, travelH, solventTopY,
+    } = CHROM;
+    const stripCx = stripX + stripW / 2;
+    const frontY = baselineY - chrom.solventFrontNorm * travelH;
+
+    // 1. 顶部科学说明条
+    if (this.showLabels) {
+      const msg = chrom.progress <= 0.01
+        ? `🌈 纸层析台就绪：点样「${chrom.inkName}」，点击开始浸入展开剂！`
+        : (chrom.progress < 0.99
+          ? `💧 毛细水流攀升中（${chrom.solventFrontMm.toFixed(0)} mm）· 不同 Rf 色素正自动分离！`
+          : `✨ 层析完成！「${chrom.inkName}」拆解为 ${chrom.bands.length} 条独立色带！`);
+      this.drawCalloutPill(ctx, 255, 32, msg, chrom.separated ? '#0f766e' : '#1d4ed8');
+    }
+
+    // 2. 透明玻璃层析缸投影与外框
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.12)';
+    ctx.beginPath();
+    ctx.ellipse(tankX + tankW / 2, tankY + tankH + 4, tankW * 0.48, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    roundRectPath(ctx, tankX, tankY, tankW, tankH, 14);
+    ctx.fillStyle = 'rgba(240, 249, 255, 0.72)';
+    ctx.fill();
+    ctx.clip();
+
+    // 底部清澈展开剂液池
+    const solGrad = ctx.createLinearGradient(0, solventTopY, 0, tankY + tankH);
+    solGrad.addColorStop(0, 'rgba(56, 189, 248, 0.34)');
+    solGrad.addColorStop(1, 'rgba(14, 165, 233, 0.52)');
+    ctx.fillStyle = solGrad;
+    ctx.fillRect(tankX, solventTopY, tankW, tankY + tankH - solventTopY);
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(tankX + 6, solventTopY + 1);
+    ctx.lineTo(tankX + tankW - 6, solventTopY + 1);
+    ctx.stroke();
+
+    // 3. 悬挂在玻璃棒上的白色多孔滤纸条
+    ctx.fillStyle = '#fcfcfd';
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(stripX, stripTopY, stripW, stripBotY - stripTopY);
+    ctx.strokeRect(stripX, stripTopY, stripW, stripBotY - stripTopY);
+
+    // 滤纸条湿润区域（从底部浸液处爬升至溶剂前沿 frontY）
+    if (chrom.progress > 0) {
+      const wetGrad = ctx.createLinearGradient(0, frontY, 0, stripBotY);
+      wetGrad.addColorStop(0, 'rgba(186, 230, 253, 0.42)');
+      wetGrad.addColorStop(1, 'rgba(125, 211, 252, 0.25)');
+      ctx.fillStyle = wetGrad;
+      ctx.fillRect(stripX + 1, frontY, stripW - 2, stripBotY - frontY);
+
+      // 溶剂前沿波浪虚线
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(stripX, frontY);
+      ctx.lineTo(stripX + stripW, frontY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 铅笔点样基线 (0 mm)
+    ctx.strokeStyle = 'rgba(71, 85, 105, 0.72)';
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(stripX + 3, baselineY);
+    ctx.lineTo(stripX + stripW - 3, baselineY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 原始点样墨点（随层析展开逐渐淡化）
+    const originAlpha = clamp(1 - chrom.progress * 1.45, 0.14, 1);
+    ctx.save();
+    ctx.globalAlpha = originAlpha;
+    ctx.fillStyle = chrom.inkColor;
+    ctx.beginPath();
+    ctx.ellipse(stripCx, baselineY, 9, 5.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 4. 分离出的绚丽色素色带！
+    if (chrom.progress > 0.015) {
+      for (const band of chrom.bands) {
+        const by = baselineY - band.positionNorm * travelH;
+        const bh = Math.max(8, band.spreadNorm * travelH * 1.7);
+        const bw = stripW * lerp(0.32, 0.76, Math.min(1, chrom.progress * 1.3));
+        const bandGrad = ctx.createRadialGradient(stripCx, by, 2, stripCx, by, bw * 0.56);
+        bandGrad.addColorStop(0, band.color);
+        bandGrad.addColorStop(0.68, band.color);
+        bandGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+
+        ctx.save();
+        ctx.globalAlpha = clamp(0.35 + chrom.progress * 0.65, 0.35, 0.92);
+        ctx.fillStyle = bandGrad;
+        ctx.beginPath();
+        ctx.ellipse(stripCx, by, bw * 0.52, bh * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // 向上毛细流动微箭头（运行时）
+    if (this.lab.chromRunning && chrom.progress < 0.99) {
+      ctx.strokeStyle = 'rgba(2, 132, 199, 0.52)';
+      ctx.lineWidth = 1.6;
+      for (let a = 0; a < 2; a++) {
+        const ax = stripX + 12 + a * (stripW - 24);
+        const phase = (this.time * 0.9 + a * 0.5) % 1;
+        const ay = lerp(baselineY - 4, Math.min(baselineY - 12, frontY + 8), phase);
+        ctx.beginPath();
+        ctx.moveTo(ax, ay + 6);
+        ctx.lineTo(ax, ay);
+        ctx.lineTo(ax - 3, ay + 3);
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(ax + 3, ay + 3);
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore(); // 结束层析缸剪切
+
+    // 玻璃层析缸外框、顶盖与挂纸玻璃棒
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3;
+    roundRectPath(ctx, tankX, tankY, tankW, tankH, 14);
+    ctx.stroke();
+
+    ctx.fillStyle = '#e2e8f0';
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 2;
+    roundRectPath(ctx, tankX - 8, tankY - 8, tankW + 16, 12, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    // 顶部玻璃横杆与夹子
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(tankX + 12, stripTopY);
+    ctx.lineTo(tankX + tankW - 12, stripTopY);
+    ctx.stroke();
+
+    ctx.fillStyle = '#334155';
+    roundRectPath(ctx, stripCx - 10, stripTopY - 5, 20, 10, 3);
+    ctx.fill();
+
+    // 5. 左侧毫米刻度尺 (0–100 mm)
+    const mmX = tankX - 18;
+    ctx.strokeStyle = '#475569';
+    ctx.fillStyle = '#334155';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(mmX, baselineY);
+    ctx.lineTo(mmX, baselineY - travelH);
+    ctx.stroke();
+
+    ctx.font = 'bold 9.5px monospace';
+    ctx.textAlign = 'right';
+    for (let mm = 0; mm <= 100; mm += 20) {
+      const ty = baselineY - (mm / 100) * travelH;
+      ctx.beginPath();
+      ctx.moveTo(mmX - 5, ty);
+      ctx.lineTo(mmX, ty);
+      ctx.stroke();
+      ctx.fillText(`${mm}mm`, mmX - 8, ty + 3);
+    }
+
+    // 6. 右侧实时 Rf 比移值动态刻度尺 (0.0 → 1.0 紧贴溶剂前沿!)
+    const rfX = tankX + tankW + 14;
+    const rfSpan = baselineY - frontY;
+    ctx.strokeStyle = '#0284c7';
+    ctx.fillStyle = '#0369a1';
+    ctx.lineWidth = 1.6;
+    if (rfSpan >= 16) {
+      ctx.beginPath();
+      ctx.moveTo(rfX, baselineY);
+      ctx.lineTo(rfX, frontY);
+      ctx.stroke();
+
+      ctx.font = 'bold 9.5px monospace';
+      ctx.textAlign = 'left';
+      for (let i = 0; i <= 5; i++) {
+        const rfVal = i * 0.2;
+        const ry = baselineY - rfVal * rfSpan;
+        ctx.beginPath();
+        ctx.moveTo(rfX, ry);
+        ctx.lineTo(rfX + 5, ry);
+        ctx.stroke();
+        ctx.fillText(rfVal.toFixed(1), rfX + 7, ry + 3);
+      }
+      ctx.font = '900 10px sans-serif';
+      ctx.fillText('Rf尺', rfX - 2, frontY - 9);
+    } else {
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#64748b';
+      ctx.fillText('Rf 0→1', rfX, baselineY - 4);
+    }
+
+    // 缸内左侧点样基线与展开剂文字标签（置于玻璃缸内侧留白，与外部毫米尺零重叠）
+    if (this.showLabels) {
+      ctx.fillStyle = '#475569';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText('点样基线', stripX - 6, baselineY + 3);
+      ctx.fillStyle = '#0369a1';
+      ctx.textAlign = 'left';
+      ctx.fillText('展开剂', tankX + 10, solventTopY + 18);
+    }
+
+    // 7. 右侧深色 OLED Rf 色带分析仪表卡
+    this.drawChromatographyHud(ctx, chrom);
+  }
+
+  drawChromatographyHud(ctx, chrom) {
+    const x = 422;
+    const y = 58;
+    const w = 202;
+    const h = 256;
+
+    ctx.save();
+    ctx.fillStyle = '#0f1c2e';
+    ctx.strokeStyle = '#263c59';
+    ctx.lineWidth = 2;
+    roundRectPath(ctx, x, y, w, h, 13);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = '900 13px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`🌈 ${chrom.inkName}`, x + 12, y + 24);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(`溶剂前沿 D = ${chrom.solventFrontMm.toFixed(1)} mm`, x + 12, y + 44);
+
+    // 展开进度条
+    roundRectPath(ctx, x + 12, y + 52, w - 24, 8, 4);
+    ctx.fillStyle = '#1e293b';
+    ctx.fill();
+    if (chrom.progress > 0) {
+      roundRectPath(ctx, x + 12, y + 52, Math.max(6, Math.round((w - 24) * chrom.progress)), 8, 4);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fill();
+    }
+
+    // 色带清单
+    chrom.bands.forEach((b, idx) => {
+      const ry = y + 82 + idx * 32;
+      roundRectPath(ctx, x + 12, ry - 13, w - 24, 26, 7);
+      ctx.fillStyle = 'rgba(30, 48, 78, 0.72)';
+      ctx.fill();
+
+      ctx.fillStyle = b.color;
+      ctx.beginPath();
+      ctx.arc(x + 24, ry, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#eef6ff';
+      ctx.font = 'bold 11.5px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(b.name, x + 36, ry + 4);
+
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = 'bold 11px monospace';
+      ctx.textAlign = 'right';
+      const rfStr = chrom.progress >= 0.04 ? `Rf ${b.measuredRf.toFixed(2)}` : '待测';
+      ctx.fillText(`${b.distanceMm.toFixed(0)}mm · ${rfStr}`, x + w - 18, ry + 4);
+    });
+
+    // 底部 Rf 科学公式栏
+    roundRectPath(ctx, x + 12, y + h - 42, w - 24, 30, 8);
+    ctx.fillStyle = '#071324';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.4)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = '#bae6fd';
+    ctx.font = 'bold 11px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('Rf = d色素 / d溶剂前沿', x + w / 2, y + h - 23);
+    ctx.restore();
+  }
+
   drawCalloutPill(ctx, cx, cy, text, bg = '#0e7490') {
     ctx.save();
     ctx.font = '800 12px sans-serif';
-    const w = Math.min(400, ctx.measureText(text).width + 26);
+    const w = Math.min(420, ctx.measureText(text).width + 26);
     roundRectPath(ctx, cx - w / 2, cy - 14, w, 28, 14);
     ctx.fillStyle = bg;
     ctx.fill();

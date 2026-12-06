@@ -27,6 +27,7 @@ export const SANDBOX_MODE = {
   question: '自由实验台已就绪！随时切换单摆计时台、斜面摩擦跑道与弹簧测力计，自由组合摆长、摆重、坡度、材质、配重和小轮子，探索经典力学奥秘吧！',
   initialState: {
     sandboxApparatus: 'pendulum',
+    planetId: 'earth',
     lengthCm: 50,
     massG: 100,
     amplitudeDeg: 10,
@@ -43,28 +44,75 @@ export const SANDBOX_MODE = {
     pullLogs: [],
     selectedChoice: '',
   },
+  predictByApparatus: {
+    pendulum: {
+      prompt: '猜一猜：把同一根单摆从 🌍 地球搬到 🌙 月球，摆动速度会怎样变化？',
+      options: [
+        { id: 'slower', label: '🐢 慢得多 (慢动作)' },
+        { id: 'same', label: '⚖️ 完全一样快' },
+        { id: 'faster', label: '⚡ 摆得快得多' },
+      ],
+      correctId: 'slower',
+      explain: '月球重力只有地球的约 1/6，周期变为地球的约 2.46 倍，单摆呈现震撼的慢动作摆动！',
+    },
+    ramp: {
+      prompt: '猜一猜：斜面释放的木块在平地滑行停下后，原来的重力势能 Ep 最终转化成了什么？',
+      options: [
+        { id: 'thermal', label: '🔥 全部化为摩擦热能 Eth' },
+        { id: 'kinetic', label: '⚡ 还保留为动能 Ek' },
+        { id: 'vanish', label: '💨 凭空消失了' },
+      ],
+      correctId: 'thermal',
+      explain: '能量不会凭空消失！下滑时 Ep → Ek + Eth，停下后全部机械能都通过摩擦转化为热能 Eth，总能量守恒。',
+    },
+    dynamometer: {
+      prompt: '猜一猜：同一平面上装上小轮子后，弹簧测力计的水平匀速拉力会怎样？',
+      options: [
+        { id: 'drop', label: '📉 大幅下降到几分之一' },
+        { id: 'same', label: '➖ 几乎没有变化' },
+        { id: 'rise', label: '📈 反而明显变大' },
+      ],
+      correctId: 'drop',
+      explain: '车轮把滑动摩擦转化为滚动摩擦，有效摩擦系数骤降，拉力大幅减小！',
+    },
+  },
   presets: [
     {
       id: 'sec_pendulum',
       label: '🕰️ 1 秒节拍摆钟',
       state: {
         sandboxApparatus: 'pendulum',
+        planetId: 'earth',
         lengthCm: 25,
         massG: 100,
         amplitudeDeg: 10,
-        pendulumLogs: [{ lengthCm: 25, massG: 100, amplitudeDeg: 10 }],
+        pendulumLogs: [{ lengthCm: 25, massG: 100, amplitudeDeg: 10, planetId: 'earth' }],
       },
       tip: '观察正好 25 厘米长的单摆：每 10 次完整摆动大约正好用时 10 秒！试试换轻球和重球看看变不变！',
+    },
+    {
+      id: 'moon_slowmo',
+      label: '🌙 月球慢动作单摆',
+      state: {
+        sandboxApparatus: 'pendulum',
+        planetId: 'moon',
+        lengthCm: 50,
+        massG: 100,
+        amplitudeDeg: 18,
+        pendulumLogs: [],
+      },
+      tip: '欢迎来到月球（g = 1.62 m/s²）！点「📌 双摆对比」锁定月球摆，再切回地球同轴竞速，直观感受重力对单摆周期的影响！',
     },
     {
       id: 'mass_compare',
       label: '⚖️ 轻重摆锤对比',
       state: {
         sandboxApparatus: 'pendulum',
+        planetId: 'earth',
         lengthCm: 50,
         massG: 200,
         amplitudeDeg: 10,
-        pendulumLogs: [{ lengthCm: 50, massG: 50, amplitudeDeg: 10 }],
+        pendulumLogs: [{ lengthCm: 50, massG: 50, amplitudeDeg: 10, planetId: 'earth' }],
       },
       tip: '记录表里已经留了一组 50g 轻球的数据，快点击“记录这组数据”，和 200g 重球直接对比吧！',
     },
@@ -73,6 +121,7 @@ export const SANDBOX_MODE = {
       label: '🛞 小轮子破毛巾阻力',
       state: {
         sandboxApparatus: 'ramp',
+        planetId: 'earth',
         angleDeg: 30,
         surfaceId: 'towel',
         loadBlocks: 0,
@@ -86,6 +135,7 @@ export const SANDBOX_MODE = {
       label: '🧲 满载拉箱测力计',
       state: {
         sandboxApparatus: 'dynamometer',
+        planetId: 'earth',
         pullMode: 'horizontal',
         angleDeg: 20,
         surfaceId: 'sandpaper',
@@ -140,6 +190,16 @@ export const LEVELS = [
       body: '单摆来回完整摆动一次所需的时间叫做“周期”。在同一个地点，摆绳越短，摆动一圈走过的弧线短、摆得越快；摆绳越长，摆动得越从容缓慢。',
       formula: '摆绳越短 → 摆得越快（T ↓）｜ 摆绳越长 → 摆得越慢（T ↑）',
     },
+    predict: {
+      prompt: '把摆绳大幅缩短，单摆完成 10 次摆动的时间会……',
+      options: [
+        { id: 'shorter', label: '⚡ 变短 (摆得更快)' },
+        { id: 'same', label: '➖ 保持不变' },
+        { id: 'longer', label: '🐢 变长 (摆得更慢)' },
+      ],
+      correctId: 'shorter',
+      explain: '摆绳越短，单摆周期越小，摆动越快！',
+    },
   },
   {
     id: 2,
@@ -181,6 +241,16 @@ export const LEVELS = [
       body: '虽然重球受到的向下拉力更大，但它本身质量大、更不容易改变运动状态（惯性也按同样比例变大），两者恰好抵消！因此摆锤再轻再重，只要摆长不变，摆动周期就完全一样。',
       formula: 'T = 2π√(L / g) —— 公式里完全没有质量 m！',
     },
+    predict: {
+      prompt: '把摆锤重量加倍，保持摆绳长度不变，摆动 10 次的时间会……',
+      options: [
+        { id: 'faster', label: '⚡ 明显变快' },
+        { id: 'same', label: '⚖️ 几乎完全不变' },
+        { id: 'slower', label: '🐢 明显变慢' },
+      ],
+      correctId: 'same',
+      explain: '重力与惯性同步抵消，快点击下方「📌 双摆对比」看轻重铜球完全同步齐摆！',
+    },
   },
   {
     id: 3,
@@ -213,6 +283,16 @@ export const LEVELS = [
       title: '老式机械摆钟怎么调快慢？',
       body: '家里老摆钟要是走慢了，钟表匠会把摆锤下面的螺母往上拧，让摆长变短、摆动变快；要是走快了，就把摆锤往下调长一点。大约 25 厘米长的单摆正好每 1 秒来回摆动一次！',
       formula: '摆钟走慢 → 缩短摆长 ｜ 摆钟走快 → 增长摆长',
+    },
+    predict: {
+      prompt: '老摆钟走慢了，想让它恢复精准节拍，最有效的调校方法是……',
+      options: [
+        { id: 'shorten', label: '📏 缩短摆绳长度' },
+        { id: 'heavier', label: '🟡 换成更重的铜球' },
+        { id: 'lengthen', label: '📏 加长摆绳长度' },
+      ],
+      correctId: 'shorten',
+      explain: '换铜球轻重无法改变周期，缩短摆长才能加快摆钟节拍！',
     },
   },
   {
@@ -256,6 +336,16 @@ export const LEVELS = [
       title: '伽利略平方根定律',
       body: '单摆周期并不是和摆长成简单正比，而是和“摆长的平方根”成正比！因为 √2 ≈ 1.41，√4 = 2，所以摆长变成 2 倍时周期约 1.41 倍，摆长变成 4 倍时周期才正好翻倍（25 cm → 1 秒，100 cm → 2 秒）。',
       formula: 'T ∝ √L ｜ 摆长 ×2 → 周期 ×1.41 ｜ 摆长 ×4 → 周期 ×2',
+    },
+    predict: {
+      prompt: '把摆绳长度拉长到原来的 2 倍，摆动周期会变成几倍？',
+      options: [
+        { id: 'x2', label: '✖️ 刚好变成 2 倍' },
+        { id: 'sqrt2', label: '📐 不到 2 倍（约 1.4 倍）' },
+        { id: 'x4', label: '🚀 变成 4 倍' },
+      ],
+      correctId: 'sqrt2',
+      explain: '打开「📊 能量与T²曲线」可以看到：T² 与 L 才成完美直线，所以 L×2 时 T×√2 ≈ 1.41！',
     },
   },
 
@@ -305,6 +395,16 @@ export const LEVELS = [
       body: '物体表面在显微镜下其实坑坑洼洼。冰面最平整光滑，阻碍运动的摩擦力很小，木块能滑出很远；毛巾和粗砂纸凹凸不平，相互咬合产生的摩擦力非常大，木块很快就会停下！',
       formula: '表面越光滑 → μ 越小 → 滑得越远 ｜ 表面越粗糙 → μ 越大 → 迅速刹停',
     },
+    predict: {
+      prompt: '从同一斜坡滑下，哪种表面会让木块滑出最远的距离？',
+      options: [
+        { id: 'ice', label: '🧊 光滑冰面' },
+        { id: 'towel', label: '🧶 蓬松毛巾' },
+        { id: 'sandpaper', label: '🪨 粗砂纸' },
+      ],
+      correctId: 'ice',
+      explain: '冰面最光滑、阻力最小，动能消耗最慢，滑行距离远远领先！',
+    },
   },
   {
     id: 6,
@@ -345,6 +445,16 @@ export const LEVELS = [
       title: '斜面倾角与能量转化',
       body: '斜面长度相同时，倾斜角度越大，起点越高，木块储存的重力势能越大；滑到坡底时转化成的运动速度更快，因此在同一跑道上能滑出更远的距离。',
       formula: '斜面越陡 → 坡底速度 v ↑ → 平地滑行距离 s ↑',
+    },
+    predict: {
+      prompt: '把斜坡调得更陡峭，木块滑到坡底后在平地会……',
+      options: [
+        { id: 'farther', label: '🚀 速度更快、滑得更远' },
+        { id: 'same', label: '➖ 滑行距离不变' },
+        { id: 'shorter', label: '🛑 停得更近' },
+      ],
+      correctId: 'farther',
+      explain: '坡度越陡，起点势能 Ep 越大，坡底动能 Ek 越大，平地滑行更远！',
     },
   },
   {
@@ -395,6 +505,16 @@ export const LEVELS = [
       body: '车轮是人类历史上最伟大的发明之一！相同表面上，把物体“拖着滑”（滑动摩擦）改成“滚着走”（滚动摩擦），阻力会减小到原来的几分之一，拉车、滑板和滚珠轴承都利用了这个原理。',
       formula: '滑动摩擦 → 🛞 滚动摩擦：有效摩擦力大幅降低！',
     },
+    predict: {
+      prompt: '在粗糙毛巾跑道上给木块装上小轮子，滑行距离会……',
+      options: [
+        { id: 'huge', label: '🛞 暴涨好几倍' },
+        { id: 'little', label: '➖ 几乎没变化' },
+        { id: 'less', label: '📉 反而更短' },
+      ],
+      correctId: 'huge',
+      explain: '滚动摩擦远小于滑动摩擦，摩擦生热大幅减少，小车滚得远得多！',
+    },
   },
   {
     id: 8,
@@ -435,6 +555,16 @@ export const LEVELS = [
       title: '增大摩擦实现安全刹车',
       body: '在生活中摩擦力并非越少越好！汽车紧急刹车、轮胎花纹、下雪天挂防滑链以及下坡避险车道铺粗砂石，都是通过增大摩擦、把滚动改为滑动或加粗接触面来迅速刹停。',
       formula: '安全刹停策略：粗糙接触面 + 制动防滑 + 控制坡度',
+    },
+    predict: {
+      prompt: '想让失控的下坡小车稳稳刹停在安全区，最有效的刹车策略是……',
+      options: [
+        { id: 'rough_brake', label: '🛑 变粗糙表面 + 取消轮子制动' },
+        { id: 'ice_wheel', label: '🧊 换光滑冰面 + 装小轮子' },
+        { id: 'steeper', label: '📐 把斜坡调得更陡' },
+      ],
+      correctId: 'rough_brake',
+      explain: '增大粗糙度并由滚动转为滑动摩擦，就能迅速把动能消耗为热能、安全刹停！',
     },
   },
 
@@ -482,6 +612,16 @@ export const LEVELS = [
       body: '用弹簧测力计水平匀速拉动物体时，拉力大小正好等于物体受到的滑动摩擦力。接触面粗糙度相同时，压在上面的重物越重，表面咬合得越紧，摩擦力就按质量比例成倍增大！',
       formula: '水平匀速拉动：F拉 = Ff = μ × m × g（质量翻倍，摩擦力翻倍）',
     },
+    predict: {
+      prompt: '接触面材质不变，给木块加配重让总重量翻倍，水平匀速拉力会……',
+      options: [
+        { id: 'double', label: '📈 也跟着翻倍' },
+        { id: 'same', label: '➖ 保持不变' },
+        { id: 'half', label: '📉 减少一半' },
+      ],
+      correctId: 'double',
+      explain: '接触面相同时，滑动摩擦力与物体对桌面的正压力成正比：Ff = μ·m·g！',
+    },
   },
   {
     id: 10,
@@ -517,6 +657,16 @@ export const LEVELS = [
       title: '省力搬运的两大减摩法宝',
       body: '当货物重量没法减少时，工程师会通过“让接触面更光滑（如润滑油、冰道）”和“变滑动为滚动（如装滚轮、滑轮车）”来大幅降低摩擦系数 μ，成倍节省搬运力气！',
       formula: '减摩公式：F拉 = μ有效 × G → 降低 μ有效 即可成倍省力！',
+    },
+    predict: {
+      prompt: '货箱不能减重，想把水平拉力降下来，最有效的减摩办法是……',
+      options: [
+        { id: 'smooth_wheel', label: '🛞 换光滑表面并装上小轮子' },
+        { id: 'sand', label: '🪨 换成粗砂纸跑道' },
+        { id: 'towel', label: '🧶 铺上蓬松毛巾' },
+      ],
+      correctId: 'smooth_wheel',
+      explain: '光滑接触面叠加滚动摩擦，可以成倍降低有效摩擦系数！',
     },
   },
   {
@@ -560,6 +710,16 @@ export const LEVELS = [
       title: '斜面省力原理与盘山公路',
       body: '斜面是一种经典的省力简单机械：坡度越平缓，把重物拉上同样高度所需的拉力就越小（只是需要走更长的斜坡）；再配合小轮子减小摩擦，就能轻松省掉一半以上的力气！无障碍坡道和盘山公路都是这个原理。',
       formula: '沿斜面上拉：F = m·g·(sin θ + μ·cos θ) ＜ 竖直重力 m·g',
+    },
+    predict: {
+      prompt: '把陡峭粗糙的斜坡改造成平缓光滑并装小轮子，沿斜面上拉重箱会……',
+      options: [
+        { id: 'save', label: '✨ 比竖直抬起省力一半以上' },
+        { id: 'same', label: '➖ 和竖直抬起力气完全一样' },
+        { id: 'harder', label: '💦 比竖直抬起更费力' },
+      ],
+      correctId: 'save',
+      explain: '平缓斜面配合低摩擦轮子，是人类运送重物上高台的经典省力机械！',
     },
   },
   {
@@ -617,6 +777,16 @@ export const LEVELS = [
       title: '工程智慧：驾驭摩擦力的两面性',
       body: '摩擦力既能帮我们稳稳走路、刹车防滑、握紧铅笔（有益摩擦），也会在搬运和机器运转时白白消耗力气（有害摩擦）。优秀的工程师懂得按需调控：该防滑时变粗去轮，该省力时变滑装轮！',
       formula: '🛑 防滑刹停 → 增大 μ、禁用滚动 ｜ 🛞 省力搬运 → 减小 μ、变滑为滚',
+    },
+    predict: {
+      prompt: '面对陡坡防滑和平地搬运两个相反任务，工程师应该如何驾驭摩擦力？',
+      options: [
+        { id: 'dual', label: '⚖️ 防滑增大摩擦，搬运减小摩擦' },
+        { id: 'all_min', label: '🧊 两边都把摩擦降到最低' },
+        { id: 'all_max', label: '🪨 两边都把摩擦调到最大' },
+      ],
+      correctId: 'dual',
+      explain: '按需调控有益摩擦与有害摩擦，才是力学总工程师的终极智慧！',
     },
   },
 ];

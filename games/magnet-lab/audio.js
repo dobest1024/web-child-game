@@ -202,6 +202,19 @@ class MagnetAudioSystem {
       this.playTone(f, i === 3 ? 0.38 : 0.15, 'triangle', 0.19, i * 0.085);
     });
   }
+
+  playInductionPulse(intensity = 0.5, positive = true) {
+    // 法拉第感应电流脉冲微弱蜂鸣（音高随电动势方向与强度微调）
+    const level = Math.max(0.1, Math.min(1, Number(intensity) || 0.4));
+    const startFreq = positive ? 360 + level * 260 : 280 + level * 160;
+    const endFreq = positive ? startFreq * 1.18 : startFreq * 0.84;
+    this.playTone(startFreq, 0.11, 'sine', 0.05 + level * 0.06, 0, endFreq);
+  }
+
+  playFilingsScatter() {
+    // 铁屑撒落细碎金属沙沙声
+    this.playFilteredNoise({ freq: 3400, freqEnd: 1800, q: 1.8, dur: 0.18, vol: 0.09, type: 'bandpass' });
+  }
 }
 
 export const sound = new MagnetAudioSystem();

@@ -8,6 +8,8 @@ import {
   BENCH_HEIGHT,
   COLOR_INFO,
   SPECTRUM_COLORS,
+  OPTICAL_MEDIA,
+  EYE_RETINA_MM,
   mixRGBColors,
   filterRGB,
   reflectRay,
@@ -16,8 +18,14 @@ import {
   evaluateMission,
   calculateStars,
   sanitizeProgress,
+  computeCriticalAngle,
+  computeSnellRefraction,
+  generateSnellCurve,
+  computeThinLensImage,
+  generateThinLensCurve,
+  computeEyeOptics,
 } from '../engine.js';
-import { CHAPTERS, LEVELS, SANDBOX_MODE } from '../levels.js';
+import { CHAPTERS, LEVELS, SANDBOX_MODE, PRO_BENCHES, LEVEL_PREDICTIONS, BENCH_PREDICTIONS } from '../levels.js';
 import { VOICE_MAP, VOICE_SCRIPTS } from '../voice-map.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -331,6 +339,158 @@ test('Rainbow Optics Lab Physics & Mission Engine', async (t) => {
     for (const item of VOICE_SCRIPTS) {
       assert.ok(typeof item.key === 'string' && item.key.length > 0);
       assert.ok(typeof item.text === 'string' && item.text.length >= 12);
+    }
+  });
+
+  await t.test('Snell Law refraction, Fresnel energy conservation, critical angle, and Total Internal Reflection', () => {
+    assert.equal(OPTICAL_MEDIA.air.n, 1.00);
+    assert.equal(OPTICAL_MEDIA.water.n, 1.33);
+    assert.equal(OPTICAL_MEDIA.glass.n, 1.52);
+    assert.equal(OPTICAL_MEDIA.diamond.n, 2.42);
+
+    // 1. 光疏 -> 光密 (空气 -> 水, 30°): n1*sin(theta1) === n2*sin(theta2)，折射角 < 入射角，无全反射临界角
+    const airToWater = computeSnellRefraction(1.0, 1.33, 30);
+    assert.equal(airToWater.isTotalInternalReflection, false);
+    assert.equal(airToWater.criticalAngleDeg, null);
+    assert.ok(airToWater.refractedDeg < 30, 'Air to water must bend toward normal');
+    const lhs = 1.0 * Math.sin((airToWater.incidentDeg * Math.PI) / 180);
+    const rhs = 1.33 * Math.sin((airToWater.refractedDeg * Math.PI) / 180);
+    assert.ok(Math.abs(lhs - rhs) < 1e-9, 'Exact Snell identity n1*sin(t1) === n2*sin(t2)');
+    assert.ok(Math.abs(airToWater.reflectance + airToWater.transmittance - 1) < 1e-9, 'Fresnel R + T === 1');
+
+    // 2. 光密 -> 光疏临界角计算：水->空气 (~48.75°), 玻璃->空气 (~41.14°), 钻石->空气 (~24.41°)
+    const critWater = computeCriticalAngle(1.33, 1.0);
+    const critGlass = computeCriticalAngle(1.52, 1.0);
+    const critDiamond = computeCriticalAngle(2.42, 1.0);
+    assert.ok(Math.abs(critWater - 48.753) < 0.05);
+    assert.ok(Math.abs(critGlass - 41.139) < 0.05);
+    assert.ok(Math.abs(critDiamond - 24.407) < 0.05);
+    assert.equal(computeCriticalAngle(1.0, 1.52), null);
+
+    // 3. 玻璃 -> 空气：低于临界角 (30°) 发生远离法线的折射；高于临界角 (45°) 触发 100% 全反射
+    const belowCrit = computeSnellRefraction(1.52, 1.0, 30);
+    assert.equal(belowCrit.isTotalInternalReflection, false);
+    assert.ok(belowCrit.refractedDeg > 30, 'Dense to rare below critical angle bends away from normal');
+    assert.ok(Math.abs(1.52 * Math.sin((30 * Math.PI) / 180) - Math.sin((belowCrit.refractedDeg * Math.PI) / 180)) < 1e-9);
+
+    const aboveCrit = computeSnellRefraction(1.52, 1.0, 45);
+    assert.equal(aboveCrit.isTotalInternalReflection, true);
+    assert.equal(aboveCrit.refractedDeg, null);
+    assert.equal(aboveCrit.reflectance, 1);
+    assert.equal(aboveCrit.transmittance, 0);
+    assert.equal(aboveCrit.phenomenon, '全反射');
+
+    // 4. 斯涅尔曲线采样单调递增且在临界角终止于 90°
+    const curve = generateSnellCurve(1.52, 1.0, 2);
+    assert.ok(curve.length > 10);
+    assert.equal(curve[0].x, 0);
+    assert.equal(curve[0].y, 0);
+    assert.equal(curve[curve.length - 1].y, 90);
+    for (let i = 1; i < curve.length; i++) {
+      assert.ok(curve[i].y >= curve[i - 1].y, 'Refracted angle should increase monotonically with incident angle');
+    }
+  });
+
+  await t.test('Thin-Lens Equation (1/u + 1/v = 1/f) covers all 5 convex-lens imaging regimes accurately', () => {
+    const f = 10;
+
+    // 1. u > 2f (照相机：倒立缩小实像)
+    const cam = computeThinLensImage(30, f, 4);
+    assert.equal(cam.regime, 'u>2f');
+    assert.equal(cam.isReal, true);
+    assert.equal(cam.orientation, '倒立');
+    assert.equal(cam.sizeRelation, '缩小');
+    assert.ok(Math.abs(cam.v - 15) < 1e-9);
+    assert.ok(Math.abs(cam.magnification + 0.5) < 1e-9);
+    assert.ok(Math.abs((1 / cam.u + 1 / cam.v) - 1 / f) < 1e-9);
+
+    // 2. u = 2f (等大倒立实像, v = 2f)
+    const eq2f = computeThinLensImage(20, f, 4);
+    assert.equal(eq2f.regime, 'u=2f');
+    assert.equal(eq2f.isReal, true);
+    assert.equal(eq2f.sizeRelation, '等大');
+    assert.ok(Math.abs(eq2f.v - 20) < 1e-9);
+    assert.ok(Math.abs(eq2f.magnification + 1) < 1e-9);
+
+    // 3. f < u < 2f (投影仪：倒立放大实像)
+    const proj = computeThinLensImage(15, f, 4);
+    assert.equal(proj.regime, 'f<u<2f');
+    assert.equal(proj.isReal, true);
+    assert.equal(proj.orientation, '倒立');
+    assert.equal(proj.sizeRelation, '放大');
+    assert.ok(Math.abs(proj.v - 30) < 1e-9);
+    assert.ok(Math.abs(proj.magnification + 2) < 1e-9);
+
+    // 4. u = f (平行光不成像)
+    const atF = computeThinLensImage(10, f, 4);
+    assert.equal(atF.regime, 'u=f');
+    assert.equal(atF.isAtFocus, true);
+    assert.equal(atF.v, Infinity);
+
+    // 5. u < f (放大镜：正立放大虚像, v < 0)
+    const mag = computeThinLensImage(5, f, 4);
+    assert.equal(mag.regime, 'u<f');
+    assert.equal(mag.isReal, false);
+    assert.equal(mag.orientation, '正立');
+    assert.equal(mag.sizeRelation, '放大');
+    assert.ok(Math.abs(mag.v + 10) < 1e-9);
+    assert.ok(Math.abs(mag.magnification - 2) < 1e-9);
+    assert.ok(Math.abs((1 / mag.u + 1 / mag.v) - 1 / f) < 1e-9);
+
+    const uvCurve = generateThinLensCurve(10, 40);
+    assert.ok(uvCurve.length >= 10);
+    assert.ok(uvCurve.every((pt) => pt.x > 10 && pt.y > 10));
+  });
+
+  await t.test('Eye Optics accurately models normal, myopia (concave correction), and hyperopia (convex correction)', () => {
+    // 1. 正常眼无镜片：正好聚焦视网膜
+    const normal = computeEyeOptics({ eyeType: 'normal', lensType: 'none', lensDiopter: 0 });
+    assert.equal(normal.focused, true);
+    assert.equal(normal.focusZone, 'onRetina');
+    assert.equal(normal.focalLengthMm, EYE_RETINA_MM);
+    assert.equal(normal.clarityPct, 100);
+
+    // 2. 近视眼无镜片：焦点落在视网膜前方 (<0)
+    const myopiaRaw = computeEyeOptics({ eyeType: 'myopia', lensType: 'none', lensDiopter: 0 });
+    assert.equal(myopiaRaw.focused, false);
+    assert.equal(myopiaRaw.focusZone, 'beforeRetina');
+    assert.ok(myopiaRaw.focusErrorMm < -0.5);
+
+    // 近视眼戴 -4.0D 凹透镜：焦点重新落在视网膜上；误戴凸透镜反而更靠前
+    const myopiaFixed = computeEyeOptics({ eyeType: 'myopia', lensType: 'concave', lensDiopter: 4.0 });
+    assert.equal(myopiaFixed.focused, true);
+    assert.equal(myopiaFixed.clarityPct, 100);
+    const myopiaWrong = computeEyeOptics({ eyeType: 'myopia', lensType: 'convex', lensDiopter: 3.0 });
+    assert.equal(myopiaWrong.focused, false);
+    assert.ok(myopiaWrong.focusErrorMm < myopiaRaw.focusErrorMm);
+
+    // 3. 远视眼无镜片：焦点落在视网膜后方 (>0)
+    const hyperRaw = computeEyeOptics({ eyeType: 'hyperopia', lensType: 'none', lensDiopter: 0 });
+    assert.equal(hyperRaw.focused, false);
+    assert.equal(hyperRaw.focusZone, 'afterRetina');
+    assert.ok(hyperRaw.focusErrorMm > 0.5);
+
+    // 远视眼戴 +3.5D 凸透镜：焦点重新拉回视网膜上；误戴凹透镜反而更靠后
+    const hyperFixed = computeEyeOptics({ eyeType: 'hyperopia', lensType: 'convex', lensDiopter: 3.5 });
+    assert.equal(hyperFixed.focused, true);
+    assert.equal(hyperFixed.clarityPct, 100);
+    const hyperWrong = computeEyeOptics({ eyeType: 'hyperopia', lensType: 'concave', lensDiopter: 3.0 });
+    assert.equal(hyperWrong.focused, false);
+    assert.ok(hyperWrong.focusErrorMm > hyperRaw.focusErrorMm);
+  });
+
+  await t.test('Pro Optical Benches & POE predictions cover all 3 new benches and 12 missions cleanly', () => {
+    assert.equal(PRO_BENCHES.length, 3);
+    assert.deepEqual(PRO_BENCHES.map((b) => b.benchMode), ['snell', 'thinlens', 'eye']);
+    for (const lv of LEVELS) {
+      const poe = LEVEL_PREDICTIONS[lv.id];
+      assert.ok(poe && poe.prompt && Array.isArray(poe.options) && poe.options.length >= 3, `Missing POE for level ${lv.id}`);
+      assert.ok(poe.options.some((o) => o.id === poe.correctId), `POE correctId missing in options for level ${lv.id}`);
+    }
+    for (const mode of ['raytrace', 'snell', 'thinlens', 'eye']) {
+      const poe = BENCH_PREDICTIONS[mode];
+      assert.ok(poe && poe.prompt && poe.options.length >= 3, `Missing BENCH_PREDICTIONS for ${mode}`);
+      assert.ok(poe.options.some((o) => o.id === poe.correctId), `BENCH_PREDICTIONS invalid correctId for ${mode}`);
     }
   });
 });

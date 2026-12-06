@@ -1091,6 +1091,351 @@ input:focus-visible {
   }
 }
 
+/* ==========================================================================
+   Pro Virtual Lab Upgrades (Bench Theme, Archimedes, Submarine, Guide)
+   ========================================================================== */
+
+#stage-canvas {
+  touch-action: none;
+}
+
+#stage-canvas.can-drag {
+  cursor: grab;
+}
+
+#stage-canvas.is-dragging {
+  cursor: grabbing;
+}
+
+.canvas-hint-chip {
+  position: absolute;
+  left: 10px;
+  top: 8px;
+  pointer-events: none;
+  padding: 3px 9px;
+  border-radius: 99px;
+  background: rgba(15, 28, 46, 0.84);
+  border: 1px solid rgba(125, 211, 252, 0.45);
+  color: #e0f2fe;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  backdrop-filter: blur(4px);
+  z-index: 3;
+}
+
+.chap-btn.pro-tab {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1e40af;
+}
+
+.chap-btn.pro-tab.active {
+  background: linear-gradient(135deg, #1d4ed8 0%, #0f766e 100%);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 4px 12px rgba(29, 78, 216, 0.28);
+}
+
+.seg-group.apparatus-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.seg-group.five-wrap {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.arch-sub-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--lk-border, #cbd5e1);
+}
+
+.lab-slider.teal-slider {
+  accent-color: #0f766e;
+}
+
+.arch-proof-banner {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: #0f1c2e;
+  border: 1px solid #2b4263;
+  color: #7dd3fc;
+  font-family: var(--lk-mono, monospace);
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  line-height: 1.45;
+}
+
+.arch-proof-banner.verified {
+  background: #052e16;
+  border-color: #22c55e;
+  color: #86efac;
+}
+
+.arch-proof-banner.floating {
+  background: #172554;
+  border-color: #38bdf8;
+  color: #bae6fd;
+}
+
+/* Submarine Ballast Valves */
+.valve-action-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.valve-flood-btn {
+  border: none;
+  border-radius: 10px;
+  min-height: 42px;
+  padding: 8px 10px;
+  background: linear-gradient(180deg, #0284c7 0%, #1d4ed8 100%);
+  box-shadow: 0 3px 0 #1e3a8a;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.valve-flood-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #1e3a8a;
+}
+
+.valve-blow-btn {
+  border: none;
+  border-radius: 10px;
+  min-height: 42px;
+  padding: 8px 10px;
+  background: linear-gradient(180deg, #14b8a6 0%, #0f766e 100%);
+  box-shadow: 0 3px 0 #115e59;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.valve-blow-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #115e59;
+}
+
+.mini-tag {
+  font-family: var(--lk-mono, monospace);
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--lk-muted, #5c738f);
+  font-variant-numeric: tabular-nums;
+}
+
+.sub-env-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mini-ghost-btn.accent-outline {
+  border-color: #38bdf8;
+  color: #0369a1;
+  background: #f0f9ff;
+  min-height: 36px;
+}
+
+.mini-ghost-btn.accent-outline:hover {
+  background: #e0f2fe;
+}
+
+.compact-seg .seg-btn {
+  padding: 6px 6px;
+  font-size: 12px;
+}
+
+/* High-contrast OLED status pills on Bench */
+html[data-lab-theme="bench"] .status-pill {
+  font-family: var(--lk-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  border-radius: 7px;
+}
+
+/* Guide Pane (Archimedes Handbook) */
+.guide-oled-card {
+  background: #0f1c2e;
+  border: 1px solid #263c59;
+  border-radius: 12px;
+  padding: 12px;
+  color: #eef6ff;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guide-card-title {
+  font-size: 13px;
+  font-weight: 900;
+  color: #38bdf8;
+}
+
+.guide-formula-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.guide-formula-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(125, 211, 252, 0.16);
+  flex-wrap: wrap;
+}
+
+.gf-name {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #9eb4d4;
+}
+
+.gf-eq {
+  font-family: var(--lk-mono, monospace);
+  font-size: 12px;
+  font-weight: 800;
+  color: #7dd3fc;
+  font-variant-numeric: tabular-nums;
+}
+
+.guide-ref-card {
+  background: var(--lk-surface-alt, #f5f8fc);
+  border: 1px solid var(--lk-border, #cfdbe8);
+  border-radius: 12px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guide-ref-title {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: var(--lk-ink, #0f1c2e);
+}
+
+.guide-ref-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.ref-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #dbeafe;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #1e293b;
+}
+
+.ref-chip.liq {
+  background: #ecfeff;
+  border-color: #a5f3fc;
+}
+
+.ref-chip strong {
+  font-family: var(--lk-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  color: #1d4ed8;
+}
+
+.guide-science-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.guide-empty {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--lk-muted, #5c738f);
+  padding: 6px 2px;
+}
+
+.guide-unlocked-item {
+  background: #ffffff;
+  border: 1px solid #bfdbfe;
+  border-left: 3px solid #1d4ed8;
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.guide-unlocked-head {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #1e3a8a;
+}
+
+.guide-unlocked-body {
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: #334155;
+}
+
+.guide-unlocked-formula {
+  font-family: var(--lk-mono, monospace);
+  font-size: 11px;
+  font-weight: 800;
+  color: #0f766e;
+}
+
+@media (max-width: 640px) {
+  .valve-action-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .canvas-hint-chip {
+    font-size: 10px;
+    padding: 2px 7px;
+  }
+
+  .step-btn,
+  .seg-btn,
+  .object-btn {
+    min-height: 40px;
+  }
+
+  .lk-probe-hud {
+    min-width: 90px;
+    padding: 4px 6px;
+  }
+
+  .lk-probe-val {
+    font-size: 11.5px;
+  }
+
+  .lk-probe-sub {
+    font-size: 9.5px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

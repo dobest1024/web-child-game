@@ -1,4 +1,4 @@
-// 神奇变色化学屋 (acid-base-lab) - 实时 Canvas 化学实验台、动画渲染与交互控制
+// 神奇变色化学屋 (acid-base-lab) - Pro 虚拟化学实验台（滴定 S 曲线、数字 pH 电极、微观离子视角、生活化学实验）
 import {
   PH_CLASS_INFO,
   SOLUTIONS,
@@ -6,16 +6,31 @@ import {
   REAGENTS,
   PH_SPECTRUM,
   normalizePH,
+  normalizePrecisePH,
   classifyPH,
+  classifyDetailedPH,
   getIndicatorColor,
   mixSolutionPH,
   computeCO2Reaction,
   evaluateMission,
   calculateStars,
   sanitizeProgress,
+  computeTitrationStep,
+  computeIonCounts,
+  LIFE_SCENARIOS,
+  evaluateLifeScenario,
+  sampleProbeAtPH,
 } from './engine.js';
-import { CHAPTERS, LEVELS, SANDBOX_MODE } from './levels.js';
+import { CHAPTERS, LEVELS, SANDBOX_MODE, POE_PROMPTS, ION_GUIDE_CARDS } from './levels.js';
 import { sound } from './audio.js';
+import {
+  initLabWorkbench,
+  createTimeController,
+  createLiveChart,
+  createDataNotebook,
+  createPredictGate,
+  createCanvasProbe,
+} from '/portal/lab-kit/lab-kit.js';
 
 const STORAGE_KEY = 'lpi:acid-base-lab';
 const W = 680;
@@ -30,7 +45,12 @@ function cloneState(obj) {
 }
 
 function hexToRgb(hex) {
-  const clean = String(hex || '#e2e8f0').replace('#', '');
+  const str = String(hex || '#e2e8f0').trim();
+  const rgbMatch = str.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgbMatch) {
+    return [Number(rgbMatch[1]) || 0, Number(rgbMatch[2]) || 0, Number(rgbMatch[3]) || 0];
+  }
+  const clean = str.replace('#', '');
   const full = clean.length === 3
     ? clean.split('').map((c) => c + c).join('')
     : clean.padEnd(6, '0');
@@ -45,10 +65,8 @@ function lerpHex(hexA, hexB, t) {
   const k = clamp(t, 0, 1);
   const a = hexToRgb(hexA);
   const b = hexToRgb(hexB);
-  const r = Math.round(a[0] + (b[0] - a[0]) * k);
-  const g = Math.round(a[1] + (b[1] - a[1]) * k);
-  const bl = Math.round(a[2] + (b[2] - a[2]) * k);
-  return `rgb(${r}, ${g}, ${bl})`;
+  const toHex = (n) => clamp(Math.round(n), 0, 255).toString(16).padStart(2, '0');
+  return `#${toHex(a[0] + (b[0] - a[0]) * k)}${toHex(a[1] + (b[1] - a[1]) * k)}${toHex(a[2] + (b[2] - a[2]) * k)}`;
 }
 
 function roundRectPath(ctx, x, y, w, h, r) {
@@ -62,11 +80,17 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function getReagentBottlePH(reagentId) {
+  if (SOLUTIONS[reagentId]?.ph !== undefined) return SOLUTIONS[reagentId].ph;
+  if (REAGENTS[reagentId]?.targetPH !== undefined) return REAGENTS[reagentId].targetPH;
+  return 7.0;
+}
+
 class AcidBaseLabGame {
   constructor() {
     this.progress = this.loadProgress();
     this.isSandbox = false;
-    this.sandboxBench = 'ph';
+    this.sandboxBench = 'ph'; // 'ph' | 'co2' | 'antacid' | 'acidRain'
     this.levelIdx = 0;
     this.wrongAttempts = 0;
     this.hintsUsed = 0;
@@ -78,6 +102,18 @@ class AcidBaseLabGame {
 
     // 当前实验核心状态（与 engine.js 契约一致）
     this.lab = {};
+    this.activeReagentId = 'bakingSoda';
+
+    // Pro 工具状态
+    this.microIonEnabled = false;
+    this.ionParticles = [];
+    this.ionFlashes = [];
+    this.titrationHistory = [];
+    this.co2TrialHistory = [];
+    this.pinnedSnapshot = null;
+    this.autoTitrating = false;
+    this.autoTitrateTimer = 0;
+    this.poeRevealedForCurrent = false;
 
     // 视觉动画状态
     this.time = 0;
@@ -86,12 +122,22 @@ class AcidBaseLabGame {
 
     this.dropper = {
       x: 340,
+      y: 76,
       targetX: 340,
+      targetY: 76,
       squeeze: 0,
+      dragging: false,
+      pointerId: null,
+      dragStartX: 0,
+      dragStartY: 0,
+      dragMoved: false,
+      hoverTarget: null, // { kind: 'beaker'|'tube'|'bottle', id }
       drops: [], // { x, y, targetY, color, onHit }
     };
     this.swirls = []; // { x, y, r, maxR, color, alpha }
-    this.bubbles = []; // { x, y, r, vy, alpha }
+    this.bubbles = []; // { x, y, r, vy, alpha, tint }
+    this.effervescenceBubbles = []; // { x, y, r, vy, alpha }
+    this.rainDrops = []; // { x, y, vy, alpha }
     this.smokes = []; // { x, y, vx, vy, r, alpha }
     this.tubeColorMix = {}; // tubeId -> { fromHex, toHex, t }
     this.beakerDisplayHex = '#dbeafe';
@@ -99,6 +145,7 @@ class AcidBaseLabGame {
     this.beakerColorT = 1;
     this.litmusDip = { tubeId: null, progress: 0, targetHex: '#8b5cf6' };
     this.tubeHitboxes = [];
+    this.reagentBottleHitboxes = [];
 
     // CO2 动效状态
     this.animBalloonRatio = 0;
@@ -110,7 +157,10 @@ class AcidBaseLabGame {
 
     this.bindDOM();
     this.setupHiDPICanvas();
+    this.initProToolkit();
+    this.renderGuideCards();
     this.bindEvents();
+    this.initIonParticles(7.0);
     this.loadLevel(0);
     this.startLoop();
   }
@@ -149,6 +199,42 @@ class AcidBaseLabGame {
     this.canvas = document.getElementById('stage-canvas');
     this.ctx = this.canvas.getContext('2d');
 
+    // OLED Telemetry
+    this.elTelePhLabel = document.getElementById('tele-ph-label');
+    this.elTelePhVal = document.getElementById('tele-ph-val');
+    this.elTeleIonLabel = document.getElementById('tele-ion-label');
+    this.elTeleIonVal = document.getElementById('tele-ion-val');
+    this.elTeleSwatchLabel = document.getElementById('tele-swatch-label');
+    this.elTeleSwatchDot = document.getElementById('tele-swatch-dot');
+    this.elTeleSwatchText = document.getElementById('tele-swatch-text');
+    this.elTeleStateLabel = document.getElementById('tele-state-label');
+    this.elTeleStateVal = document.getElementById('tele-state-val');
+
+    // Pro mounts
+    this.elTimebarMount = document.getElementById('timebar-mount');
+    this.elMicroIonBtn = document.getElementById('micro-ion-btn');
+    this.elPredictMount = document.getElementById('predict-gate-mount');
+    this.elChartMount = document.getElementById('titration-chart-mount');
+    this.elNotebookMount = document.getElementById('data-notebook-mount');
+
+    // Life scenario banner
+    this.elLifeBanner = document.getElementById('life-scenario-banner');
+    this.elLifeTitle = document.getElementById('life-banner-title');
+    this.elLifeRange = document.getElementById('life-banner-range');
+    this.elLifeZone = document.getElementById('life-meter-zone');
+    this.elLifeNeedle = document.getElementById('life-meter-needle');
+    this.elLifeStatus = document.getElementById('life-banner-status');
+
+    // Guide tab live ion monitor
+    this.elGuideIonBadge = document.getElementById('guide-ion-badge');
+    this.elGuideHConc = document.getElementById('guide-h-conc');
+    this.elGuideOHConc = document.getElementById('guide-oh-conc');
+    this.elGuideBarH = document.getElementById('guide-bar-h');
+    this.elGuideBarH2O = document.getElementById('guide-bar-h2o');
+    this.elGuideBarOH = document.getElementById('guide-bar-oh');
+    this.elGuideIonCaption = document.getElementById('guide-ion-caption');
+    this.elIonGuideCards = document.getElementById('ion-guide-cards');
+
     this.elStageTip = document.getElementById('stage-tip');
     this.elColorBadge = document.getElementById('color-badge');
     this.elPhBadge = document.getElementById('ph-badge');
@@ -173,6 +259,9 @@ class AcidBaseLabGame {
     this.elCtrlReagents = document.getElementById('ctrl-reagents');
     this.elDropCountVal = document.getElementById('drop-count-val');
     this.elReagentBtns = document.getElementById('reagent-buttons');
+    this.elAutoTitrateRow = document.getElementById('auto-titrate-row');
+    this.elHalfDropBtn = document.getElementById('half-drop-btn');
+    this.elAutoTitrateBtn = document.getElementById('auto-titrate-btn');
 
     this.elCtrlClassify = document.getElementById('ctrl-classify');
     this.elClassifyRows = document.getElementById('classify-rows');
@@ -208,6 +297,122 @@ class AcidBaseLabGame {
     this.elNextBtn = document.getElementById('next-btn');
   }
 
+  initProToolkit() {
+    this.workbench = initLabWorkbench({
+      theme: 'bench',
+      labCode: 'CHM-01',
+      discipline: '酸碱化学与滴定',
+      tabs: {
+        controlEl: '#tab-pane-control',
+        dataEl: '#tab-pane-data',
+        guideEl: '#tab-pane-guide',
+        defaultTab: 'control',
+        labels: {
+          control: '🎛️ 化学操控',
+          data: '📊 滴定曲线与记录',
+          guide: '📖 离子原理与生活实验',
+        },
+        onTabChange: (tabId) => {
+          if (tabId === 'data') {
+            requestAnimationFrame(() => this.titrationChart?.render());
+          }
+        },
+      },
+    });
+
+    this.timeCtrl = createTimeController(this.elTimebarMount, {
+      speeds: [0.25, 0.5, 1, 2],
+      defaultSpeed: 1,
+      allowSnapshot: true,
+      snapshotLabel: '定格对照',
+      allowProbeToggle: true,
+      probeLabel: '数字 pH 电极',
+      spaceKey: false,
+      onChange: () => {
+        if (this.timeCtrl.getState().paused && this.autoTitrating) {
+          this.stopAutoTitrate();
+        }
+      },
+      onStep: (stepDt) => {
+        this.updateAnimations(stepDt * 3.5);
+        this.render();
+        this.phProbe?.refresh();
+      },
+      onSnapshot: (active) => this.handleSnapshotPin(active),
+      onProbeToggle: (active) => {
+        this.phProbe?.setEnabled(active);
+        if (active) {
+          this.setFeedback('🔍 数字 pH 电极已开启！拖动电极探针进入任意烧杯、试管或试剂瓶即可实时读取 pH 0.00–14.00 与三指示剂预测！', 'ok');
+        }
+        this.syncUI();
+      },
+    });
+
+    this.predictGate = createPredictGate(this.elPredictMount, {
+      prompt: '动手前先猜一猜会发生什么化学现象？',
+      options: [],
+      onLock: () => sound.playClick(),
+    });
+
+    this.titrationChart = createLiveChart(this.elChartMount, {
+      title: '实时酸碱滴定 S 型曲线',
+      xLabel: '滴入试剂',
+      xUnit: '滴',
+      yLabel: '实时 pH',
+      yUnit: 'pH',
+      type: 'line',
+      height: 205,
+      xRange: [0, 16],
+      yRange: [0, 14],
+      series: [
+        { id: 'ph', label: '实时 pH', color: '#1d4ed8' },
+        { id: 'neutral', label: 'pH 7 中性参考线', color: '#6366f1', dashed: true },
+      ],
+      onClear: () => {
+        this.pinnedSnapshot = null;
+        this.timeCtrl?.setSnapshotActive(false);
+        this.resetTitrationCurveData();
+      },
+    });
+
+    this.notebook = createDataNotebook(this.elNotebookMount, {
+      title: '酸碱滴定与反应记录本',
+      labTitle: '神奇变色化学屋 (CHM-01)',
+      columns: [
+        { key: 'scene', label: '场景/试剂' },
+        { key: 'drops', label: '滴数' },
+        { key: 'ph', label: 'pH' },
+        { key: 'color', label: '显色' },
+        { key: 'phenomenon', label: '酸碱性/现象' },
+      ],
+      onRecord: () => this.captureNotebookSample(),
+      summaryBuilder: (rows) => this.buildNotebookSummary(rows),
+      onClear: () => this.workbench?.setDataBadge(0),
+    });
+
+    this.phProbe = createCanvasProbe(this.canvas, {
+      label: '数字 pH 电极',
+      unit: 'pH',
+      style: 'ph',
+      enabled: false,
+      defaultPos: { nx: 0.44, ny: 0.62 },
+      onSample: (nx, ny) => this.samplePhProbe(nx, ny),
+    });
+  }
+
+  renderGuideCards() {
+    if (!this.elIonGuideCards) return;
+    this.elIonGuideCards.innerHTML = '';
+    for (const card of ION_GUIDE_CARDS) {
+      const box = document.createElement('article');
+      box.className = 'ion-guide-card';
+      box.innerHTML = `<div class="ion-guide-card-head">${card.icon} ${card.title}</div>`
+        + `<p>${card.body}</p>`
+        + `<code>${card.formula}</code>`;
+      this.elIonGuideCards.appendChild(box);
+    }
+  }
+
   setupHiDPICanvas() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.canvas.width = W * dpr;
@@ -225,15 +430,57 @@ class AcidBaseLabGame {
     this.elSpeakBtn.addEventListener('click', () => {
       sound.playClick();
       if (this.isSandbox) {
-        sound.speak('sandbox', SANDBOX_MODE.subtitle);
+        if (this.isLifeScenario()) {
+          const cfg = LIFE_SCENARIOS[this.sandboxBench];
+          sound.speak('', `${cfg.name}。${cfg.subtitle}`);
+        } else {
+          sound.speak('sandbox', SANDBOX_MODE.subtitle);
+        }
       } else {
         const lv = LEVELS[this.levelIdx];
         sound.speak('', `${lv.title}。${lv.question}`);
       }
     });
 
+    this.elMicroIonBtn.addEventListener('click', () => {
+      this.microIonEnabled = !this.microIonEnabled;
+      sound.playClick();
+      this.elMicroIonBtn.classList.toggle('active', this.microIonEnabled);
+      this.elMicroIonBtn.setAttribute('aria-pressed', String(this.microIonEnabled));
+      this.elMicroIonBtn.textContent = this.microIonEnabled ? '🔬 微观离子视角：开' : '🔬 微观离子视角：关';
+      if (this.microIonEnabled) {
+        this.syncIonParticles(this.getLiveReferencePH(), false);
+      }
+    });
+
     this.elDripBtn.addEventListener('click', () => {
       this.triggerIndicatorDrip();
+    });
+
+    this.elHalfDropBtn.addEventListener('click', () => {
+      this.dripReagent(this.activeReagentId, 0.5);
+    });
+
+    this.elAutoTitrateBtn.addEventListener('click', () => {
+      if (this.autoTitrating) {
+        this.stopAutoTitrate();
+      } else {
+        this.startAutoTitrate();
+      }
+    });
+
+    // Tab 3 生活化学快速启动卡片
+    document.querySelectorAll('[data-launch-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.launchPreset;
+        sound.playClick();
+        if (target === 'antacid' || target === 'acidRain') {
+          this.enterLifeScenario(target);
+        } else {
+          this.enterSandbox('ph');
+        }
+        this.workbench?.setTab('control');
+      });
     });
 
     // CO2 滑块与步进
@@ -292,20 +539,56 @@ class AcidBaseLabGame {
       }
     });
 
-    // Canvas 直接点击交互（点试管选管/滴加、点烧杯/锥形瓶触发）
-    this.canvas.addEventListener('pointerdown', (e) => this.handleCanvasPointer(e));
+    // Canvas 直接交互（支持拖拽滴管、点击试剂瓶、点烧杯/试管/锥形瓶）
+    this.canvas.addEventListener('pointerdown', (e) => this.handleCanvasPointerDown(e));
+    this.canvas.addEventListener('pointermove', (e) => this.handleCanvasPointerMove(e));
+    const endDropper = (e) => this.handleCanvasPointerUp(e);
+    this.canvas.addEventListener('pointerup', endDropper);
+    this.canvas.addEventListener('pointercancel', endDropper);
 
     // 键盘快捷键
     window.addEventListener('keydown', (e) => this.handleKeydown(e));
   }
 
-  handleCanvasPointer(e) {
+  getCanvasCoords(e) {
     const rect = this.canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const x = ((e.clientX - rect.left) / rect.width) * W;
-    const y = ((e.clientY - rect.top) / rect.height) * H;
+    if (!rect.width || !rect.height) return { x: 0, y: 0 };
+    return {
+      x: ((e.clientX - rect.left) / rect.width) * W,
+      y: ((e.clientY - rect.top) / rect.height) * H,
+    };
+  }
 
+  isDropperHit(x, y) {
     const scene = this.getActiveScene();
+    const isDropperScene = scene === 'rack' || scene === 'mystery' || scene === 'crossCheck'
+      || scene === 'beaker' || scene === 'soil' || scene === 'sandbox-ph'
+      || scene === 'life-antacid' || scene === 'life-acidRain';
+    if (!isDropperScene) return false;
+    if ((scene === 'rack' || scene === 'mystery' || scene === 'crossCheck') && this.lab.indicator === 'litmus') {
+      return false;
+    }
+    return Math.abs(x - this.dropper.x) <= 28 && y >= this.dropper.y - 12 && y <= this.dropper.y + 66;
+  }
+
+  handleCanvasPointerDown(e) {
+    const { x, y } = this.getCanvasCoords(e);
+    const scene = this.getActiveScene();
+
+    // 1. 优先支持抓取顶部玻璃滴管拖拽
+    if (this.isDropperHit(x, y)) {
+      this.dropper.dragging = true;
+      this.dropper.pointerId = e.pointerId;
+      this.dropper.dragStartX = x;
+      this.dropper.dragStartY = y;
+      this.dropper.dragMoved = false;
+      this.dropper.hoverTarget = null;
+      this.canvas.classList.add('dragging-dropper');
+      this.canvas.setPointerCapture?.(e.pointerId);
+      return;
+    }
+
+    // 2. 试管场景点击
     if (scene === 'rack' || scene === 'mystery' || scene === 'crossCheck') {
       for (const box of this.tubeHitboxes) {
         if (x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h) {
@@ -320,25 +603,113 @@ class AcidBaseLabGame {
       return;
     }
 
-    if (scene === 'beaker' || scene === 'soil' || scene === 'sandbox-ph') {
-      // 点击烧杯中心触发首选滴液
-      if (x >= 200 && x <= 480 && y >= 110 && y <= 355) {
+    // 3. 烧杯与滴定/生活实验场景：点击实验台试剂瓶切换并滴加，或点击烧杯直接滴加
+    if (scene === 'beaker' || scene === 'soil' || scene === 'sandbox-ph' || scene === 'life-antacid' || scene === 'life-acidRain') {
+      for (const bottle of this.reagentBottleHitboxes) {
+        if (x >= bottle.x && x <= bottle.x + bottle.w && y >= bottle.y && y <= bottle.y + bottle.h) {
+          this.activeReagentId = bottle.reagentId;
+          this.dripReagent(bottle.reagentId, 1);
+          return;
+        }
+      }
+      if (x >= 230 && x <= 450 && y >= 110 && y <= 355) {
         const reagents = this.getAvailableReagents();
-        if (reagents.length > 0) {
-          this.dripReagent(reagents[0]);
+        const chosen = reagents.includes(this.activeReagentId) ? this.activeReagentId : reagents[0];
+        if (chosen) {
+          this.dripReagent(chosen, 1);
         }
       }
       return;
     }
 
+    // 4. CO2 锥形瓶/阶梯蜡烛场景
     if (scene === 'control' || scene === 'balloon' || scene === 'candles') {
-      // 点击左侧锥形瓶触发反应；点击右侧阶梯烧杯触发倾倒
       if (scene === 'candles' && x >= 340 && this.lab.reactTriggered) {
         this.triggerCO2Pour();
       } else if (x <= 360) {
         this.triggerCO2Reaction();
       }
     }
+  }
+
+  handleCanvasPointerMove(e) {
+    if (!this.dropper.dragging || this.dropper.pointerId !== e.pointerId) return;
+    const { x, y } = this.getCanvasCoords(e);
+    if (Math.hypot(x - this.dropper.dragStartX, y - this.dropper.dragStartY) > 6) {
+      this.dropper.dragMoved = true;
+    }
+    this.dropper.x = clamp(x, 42, W - 42);
+    this.dropper.y = clamp(y - 26, 56, 210);
+    this.dropper.hoverTarget = this.detectDropperHover(this.dropper.x, this.dropper.y + 52);
+  }
+
+  handleCanvasPointerUp(e) {
+    if (!this.dropper.dragging || this.dropper.pointerId !== e.pointerId) return;
+    const tipX = this.dropper.x;
+    const tipY = this.dropper.y + 52;
+    const moved = this.dropper.dragMoved;
+
+    this.dropper.dragging = false;
+    this.dropper.pointerId = null;
+    this.dropper.hoverTarget = null;
+    this.canvas.classList.remove('dragging-dropper');
+    this.canvas.releasePointerCapture?.(e.pointerId);
+
+    const scene = this.getActiveScene();
+    if (scene === 'rack' || scene === 'mystery' || scene === 'crossCheck') {
+      const hit = this.tubeHitboxes.find((b) => tipX >= b.x && tipX <= b.x + b.w);
+      if (hit) {
+        this.selectTube(hit.tubeId);
+        this.triggerIndicatorDrip();
+      } else if (!moved) {
+        this.triggerIndicatorDrip();
+      }
+      this.dropper.targetY = 76;
+      return;
+    }
+
+    // 烧杯滴定场景
+    const overBottle = this.reagentBottleHitboxes.find(
+      (b) => tipX >= b.x - 8 && tipX <= b.x + b.w + 8 && tipY >= b.y - 36 && tipY <= b.y + b.h + 10,
+    );
+    if (overBottle && moved) {
+      this.activeReagentId = overBottle.reagentId;
+      sound.playGlassClink();
+      this.setFeedback(`🧪 滴管已吸取「${REAGENTS[overBottle.reagentId]?.name || ''}」，拖到烧杯上方松手即可滴加！`, '');
+      this.dropper.targetX = 340;
+      this.dropper.targetY = 76;
+      this.syncUI();
+      return;
+    }
+
+    const overBeaker = tipX >= 232 && tipX <= 448 && tipY >= 70 && tipY <= 345;
+    if (overBeaker || !moved) {
+      const reagents = this.getAvailableReagents();
+      const chosen = reagents.includes(this.activeReagentId) ? this.activeReagentId : reagents[0];
+      if (chosen) {
+        const dropStartX = clamp(tipX, 272, 408);
+        const dropStartY = clamp(tipY, 120, 200);
+        this.dripReagent(chosen, 1, { x: dropStartX, y: dropStartY });
+      }
+    }
+    this.dropper.targetX = 340;
+    this.dropper.targetY = 76;
+  }
+
+  detectDropperHover(tipX, tipY) {
+    const scene = this.getActiveScene();
+    if (scene === 'rack' || scene === 'mystery' || scene === 'crossCheck') {
+      const tube = this.tubeHitboxes.find((b) => tipX >= b.x && tipX <= b.x + b.w);
+      return tube ? { kind: 'tube', id: tube.tubeId } : null;
+    }
+    const bottle = this.reagentBottleHitboxes.find(
+      (b) => tipX >= b.x - 8 && tipX <= b.x + b.w + 8 && tipY >= b.y - 36 && tipY <= b.y + b.h + 10,
+    );
+    if (bottle) return { kind: 'bottle', id: bottle.reagentId };
+    if (tipX >= 232 && tipX <= 448 && tipY >= 70 && tipY <= 345) {
+      return { kind: 'beaker', id: 'main' };
+    }
+    return null;
   }
 
   handleKeydown(e) {
@@ -351,13 +722,12 @@ class AcidBaseLabGame {
       return;
     }
 
-    const scene = this.getActiveScene();
     if (e.key === '1' || e.key === '2' || e.key === '3') {
       const idx = Number(e.key) - 1;
       if (this.lab.mode === 'indicator' && Array.isArray(this.lab.tubes) && this.lab.tubes[idx]) {
         e.preventDefault();
         this.selectTube(this.lab.tubes[idx]);
-      } else if (this.isSandbox && this.sandboxBench === 'ph') {
+      } else if (this.isSandbox && this.sandboxBench !== 'co2') {
         const inds = ['cabbage', 'litmus', 'phenolphthalein'];
         if (inds[idx]) {
           e.preventDefault();
@@ -393,7 +763,8 @@ class AcidBaseLabGame {
       } else if (this.lab.mode === 'neutralize') {
         e.preventDefault();
         const reagents = this.getAvailableReagents();
-        if (reagents[0]) this.dripReagent(reagents[0]);
+        const chosen = reagents.includes(this.activeReagentId) ? this.activeReagentId : reagents[0];
+        if (chosen) this.dripReagent(chosen, 1);
       } else if (this.lab.mode === 'co2') {
         e.preventDefault();
         this.triggerCO2Reaction();
@@ -427,9 +798,16 @@ class AcidBaseLabGame {
     return this.isSandbox ? null : LEVELS[this.levelIdx];
   }
 
+  isLifeScenario() {
+    return this.isSandbox && (this.sandboxBench === 'antacid' || this.sandboxBench === 'acidRain');
+  }
+
   getActiveScene() {
     if (this.isSandbox) {
-      return this.sandboxBench === 'ph' ? 'sandbox-ph' : (this.lab.apparatus || 'balloon');
+      if (this.sandboxBench === 'co2') return this.lab.apparatus || 'balloon';
+      if (this.sandboxBench === 'antacid') return 'life-antacid';
+      if (this.sandboxBench === 'acidRain') return 'life-acidRain';
+      return 'sandbox-ph';
     }
     return LEVELS[this.levelIdx].scene;
   }
@@ -442,23 +820,62 @@ class AcidBaseLabGame {
 
   getAvailableReagents() {
     if (this.isSandbox) {
+      if (this.sandboxBench === 'antacid') return LIFE_SCENARIOS.antacid.reagents;
+      if (this.sandboxBench === 'acidRain') return LIFE_SCENARIOS.acidRain.reagents;
       return SANDBOX_MODE.benches[0].reagents;
     }
     return LEVELS[this.levelIdx].availableReagents || [];
   }
 
-  // ==================== 关卡与自由实验台加载 ====================
+  getLiveReferencePH() {
+    if (this.lab.mode === 'neutralize') {
+      return normalizePrecisePH(this.lab.ph);
+    }
+    if (this.lab.mode === 'indicator') {
+      const sol = SOLUTIONS[this.lab.activeTube];
+      return normalizePrecisePH(sol?.ph ?? 7.0);
+    }
+    // CO2 锥形瓶实时近似 pH
+    return this.getCO2FlaskPH();
+  }
+
+  getCO2FlaskPH() {
+    const vinegar = Number(this.lab.vinegarMl) || 0;
+    const spoons = Number(this.lab.bakingSodaSpoons) || 0;
+    if (vinegar === 0 && spoons === 0) return 7.0;
+    if (vinegar === 0 && spoons > 0) return 8.5;
+    if (!this.lab.reactTriggered || spoons === 0) return 3.0;
+    const reactedFrac = Math.min(1, (spoons * 20) / Math.max(1, vinegar));
+    return normalizePrecisePH(3.0 + reactedFrac * 3.4);
+  }
+
+  getTotalDrops() {
+    const drops = this.lab.dropsAdded || {};
+    const raw = Object.values(drops).reduce((s, n) => s + (Number(n) || 0), 0);
+    return Math.round(raw * 100) / 100;
+  }
+
+  // ==================== 关卡、自由实验台与生活化学预设加载 ====================
 
   loadLevel(index) {
+    this.stopAutoTitrate();
     this.isSandbox = false;
     this.levelIdx = clamp(index, 0, LEVELS.length - 1);
     const lv = LEVELS[this.levelIdx];
     this.wrongAttempts = 0;
     this.hintsUsed = 0;
     this.solved = false;
+    this.poeRevealedForCurrent = false;
     this.lab = cloneState(lv.initialState);
+    if (this.lab.mode === 'neutralize') {
+      this.lab.initialPH = this.lab.ph;
+      const reagents = this.getAvailableReagents();
+      this.activeReagentId = reagents[0] || 'bakingSoda';
+    }
 
     this.resetAnimationsForCurrentMode();
+    this.resetTitrationCurveData();
+    this.loadPredictPrompt(lv.id);
     this.renderNavigation();
     this.buildDynamicControls();
     this.syncUI();
@@ -469,16 +886,27 @@ class AcidBaseLabGame {
   }
 
   enterSandbox(benchId = 'ph') {
+    if (benchId === 'antacid' || benchId === 'acidRain') {
+      this.enterLifeScenario(benchId);
+      return;
+    }
+    this.stopAutoTitrate();
     this.isSandbox = true;
     this.sandboxBench = benchId === 'co2' ? 'co2' : 'ph';
     this.solved = false;
+    this.poeRevealedForCurrent = false;
 
     if (this.sandboxBench === 'ph') {
       const def = SANDBOX_MODE.benches[0].defaultState;
       this.lab = {
         mode: 'neutralize',
         ...cloneState(def),
+        solutionId: 'lemon',
+        ph: SOLUTIONS.lemon.ph,
+        initialPH: SOLUTIONS.lemon.ph,
+        useTitrationModel: true,
       };
+      this.activeReagentId = 'limewater';
     } else {
       const def = SANDBOX_MODE.benches[1].defaultState;
       this.lab = {
@@ -489,23 +917,78 @@ class AcidBaseLabGame {
     }
 
     this.resetAnimationsForCurrentMode();
+    this.resetTitrationCurveData();
+    this.loadPredictPrompt(this.sandboxBench === 'ph' ? 'sandbox-ph' : 'sandbox-co2');
     this.renderNavigation();
     this.buildDynamicControls();
     this.syncUI();
     this.updateSandboxDiscoveryCard();
     this.setFeedback(
       this.sandboxBench === 'ph'
-        ? '自由实验台已就绪！挑选任意液体、切换三大指示剂，随意滴加酸液和碱液观察彩虹 pH 变色！'
+        ? '自由 S 曲线滴定台已就绪！默认倒入柠檬汁（pH 2.2），试着逐滴滴加石灰水或小苏打水，在「📊 滴定曲线与记录」观察经典 S 型跃迁！'
         : '自由二氧化碳实验台已就绪！自由搭配小苏打和白醋用量，切换吹气球或阶梯蜡烛尽情探索！',
       'ok',
     );
   }
 
+  enterLifeScenario(scenarioId) {
+    const preset = SANDBOX_MODE.lifePresets.find((p) => p.id === scenarioId) || SANDBOX_MODE.lifePresets[0];
+    const cfg = LIFE_SCENARIOS[preset.id];
+    this.stopAutoTitrate();
+    this.isSandbox = true;
+    this.sandboxBench = preset.id;
+    this.solved = false;
+    this.poeRevealedForCurrent = false;
+
+    this.lab = {
+      mode: 'neutralize',
+      ...cloneState(preset.defaultState),
+      initialPH: preset.initialPH,
+      useTitrationModel: true,
+      lifeScenarioId: preset.id,
+    };
+    this.activeReagentId = preset.reagents[0];
+
+    this.resetAnimationsForCurrentMode();
+    this.resetTitrationCurveData();
+    this.loadPredictPrompt(preset.id === 'antacid' ? 'life-antacid' : 'life-acidRain');
+    this.renderNavigation();
+    this.buildDynamicControls();
+    this.syncUI();
+    this.updateSandboxDiscoveryCard();
+    this.setFeedback(cfg.subtitle, 'ok');
+  }
+
+  loadPredictPrompt(key) {
+    const q = POE_PROMPTS[key];
+    if (q && this.predictGate) {
+      this.predictGate.setQuestion(q);
+      if (this.predictGate.element) this.predictGate.element.hidden = false;
+    } else if (this.predictGate?.element) {
+      this.predictGate.element.hidden = true;
+    }
+  }
+
+  revealPOE(key) {
+    if (this.poeRevealedForCurrent) return;
+    const q = POE_PROMPTS[key];
+    if (q && this.predictGate) {
+      this.poeRevealedForCurrent = true;
+      this.predictGate.reveal(q.correctId, q.explain);
+    }
+  }
+
   resetAnimationsForCurrentMode() {
     this.dropper.drops = [];
     this.dropper.squeeze = 0;
+    this.dropper.dragging = false;
+    this.dropper.hoverTarget = null;
+    this.dropper.y = 76;
+    this.dropper.targetY = 76;
     this.swirls = [];
     this.bubbles = [];
+    this.effervescenceBubbles = [];
+    this.rainDrops = [];
     this.smokes = [];
     this.tubeColorMix = {};
     this.litmusDip = { tubeId: null, progress: 0, targetHex: '#8b5cf6' };
@@ -533,6 +1016,311 @@ class AcidBaseLabGame {
       this.beakerTargetHex = colorInfo.hex;
       this.beakerColorT = 1;
     }
+
+    this.syncIonParticles(this.getLiveReferencePH(), false);
+    this.phProbe?.refresh();
+  }
+
+  // ==================== 实时滴定 S 曲线与对照定格 ====================
+
+  resetTitrationCurveData() {
+    if (!this.titrationChart) return;
+    if (this.lab.mode === 'co2') {
+      this.co2TrialHistory = [];
+      this.titrationChart.setBounds([0, 6], [0, 900]);
+      this.titrationChart.setSeriesData('ph', []);
+      this.titrationChart.setSeriesData('neutral', []);
+      return;
+    }
+
+    const startPH = this.lab.mode === 'neutralize'
+      ? normalizePrecisePH(this.lab.ph)
+      : (this.isMysteryHidden() ? null : normalizePrecisePH(SOLUTIONS[this.lab.activeTube]?.ph ?? 7.0));
+
+    this.titrationHistory = startPH !== null ? [{ x: 0, y: startPH }] : [];
+    this.titrationChart.setBounds([0, 16], [0, 14]);
+    this.titrationChart.setSeriesData('ph', this.titrationHistory);
+    this.titrationChart.setSeriesData('neutral', [{ x: 0, y: 7 }, { x: 16, y: 7 }]);
+  }
+
+  pushTitrationPoint(drops, ph) {
+    if (!this.titrationChart || this.lab.mode === 'co2') return;
+    const xVal = Math.round(Number(drops) * 100) / 100;
+    const yVal = normalizePrecisePH(ph);
+    this.titrationHistory.push({ x: xVal, y: yVal });
+    const xMax = Math.max(16, Math.ceil(xVal + 2));
+    this.titrationChart.setBounds([0, xMax], [0, 14]);
+    this.titrationChart.setSeriesData('ph', this.titrationHistory);
+    this.titrationChart.setSeriesData('neutral', [{ x: 0, y: 7 }, { x: xMax, y: 7 }]);
+  }
+
+  handleSnapshotPin(active) {
+    if (active) {
+      if (this.lab.mode === 'neutralize') {
+        const ok = this.titrationChart?.pinGhost('ph', `对照 A (${REAGENTS[this.activeReagentId]?.shortName || '当前'})`);
+        const ph = normalizePrecisePH(this.lab.ph);
+        const col = getIndicatorColor(this.lab.indicator || 'cabbage', ph);
+        this.pinnedSnapshot = {
+          ph,
+          drops: this.getTotalDrops(),
+          colorHex: col.hex,
+          colorName: col.colorName,
+          label: `${SOLUTIONS[this.lab.solutionId]?.shortName || '溶液'} · ${this.getTotalDrops()}滴`,
+        };
+        this.setFeedback(
+          ok
+            ? '📌 已定格当前滴定曲线与烧杯状态为对照 A！现在可以重置或换另一种试剂滴定，同屏对比两条 S 曲线！'
+            : '📌 已定格当前烧杯状态为对照 A！',
+          'ok',
+        );
+      } else {
+        const ph = this.getLiveReferencePH();
+        const col = getIndicatorColor(this.lab.indicator || 'cabbage', ph);
+        this.pinnedSnapshot = {
+          ph,
+          drops: 0,
+          colorHex: col.hex,
+          colorName: col.colorName,
+          label: '已定格状态 A',
+        };
+        this.titrationChart?.pinGhost('ph', '对照曲线 A');
+      }
+    } else {
+      this.pinnedSnapshot = null;
+      this.titrationChart?.clearGhost();
+    }
+  }
+
+  // ==================== 微观离子放大镜粒子系统 ====================
+
+  initIonParticles(ph) {
+    const counts = computeIonCounts(ph, 28);
+    this.ionParticles = [];
+    const pushKind = (kind, n) => {
+      for (let i = 0; i < n; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const rad = Math.sqrt(Math.random()) * 0.78;
+        const speed = kind === 'H+' ? 0.58 : (kind === 'OH-' ? 0.45 : 0.34);
+        const dir = Math.random() * Math.PI * 2;
+        this.ionParticles.push({
+          kind,
+          x: Math.cos(angle) * rad,
+          y: Math.sin(angle) * rad,
+          vx: Math.cos(dir) * speed,
+          vy: Math.sin(dir) * speed,
+          phase: Math.random() * Math.PI * 2,
+          glow: 0,
+        });
+      }
+    };
+    pushKind('H+', counts.hCount);
+    pushKind('OH-', counts.ohCount);
+    pushKind('H2O', counts.h2oCount);
+  }
+
+  syncIonParticles(ph, animateNeutralization = true) {
+    const counts = computeIonCounts(ph, 28);
+    if (this.ionParticles.length !== counts.totalParticles) {
+      this.initIonParticles(ph);
+      return;
+    }
+
+    const prevH = this.ionParticles.filter((p) => p.kind === 'H+').length;
+    const prevOH = this.ionParticles.filter((p) => p.kind === 'OH-').length;
+    const prevH2O = this.ionParticles.filter((p) => p.kind === 'H2O').length;
+    const newlyFormedWater = counts.h2oCount > prevH2O;
+
+    const targetKinds = [
+      ...Array(counts.hCount).fill('H+'),
+      ...Array(counts.ohCount).fill('OH-'),
+      ...Array(counts.h2oCount).fill('H2O'),
+    ];
+
+    // 原地平滑替换发生中和的粒子，避免位置突变
+    let flashes = 0;
+    for (let i = 0; i < this.ionParticles.length; i++) {
+      const p = this.ionParticles[i];
+      const nextKind = targetKinds[i];
+      if (p.kind !== nextKind) {
+        if (animateNeutralization && newlyFormedWater && nextKind === 'H2O' && flashes < 3) {
+          this.ionFlashes.push({ x: p.x, y: p.y, r: 0.06, alpha: 1 });
+          p.glow = 1;
+          flashes += 1;
+        }
+        p.kind = nextKind;
+      }
+    }
+
+    if (animateNeutralization && (prevH !== counts.hCount || prevOH !== counts.ohCount) && newlyFormedWater && this.microIonEnabled) {
+      sound.playIonNeutralize();
+    }
+  }
+
+  // ==================== 数字 pH 电极探针采样 ====================
+
+  samplePhProbe(nx, ny) {
+    const lx = nx * W;
+    const ly = ny * H;
+    const scene = this.getActiveScene();
+
+    // 1. 顶部彩虹 pH 比色带悬停采样
+    if ((scene !== 'control' && scene !== 'balloon' && scene !== 'candles') && lx >= 48 && lx <= W - 48 && ly >= 10 && ly <= 44) {
+      const stripW = W - 96;
+      const previewPh = clamp(1 + ((lx - 48) / stripW) * 13, 1, 14);
+      return sampleProbeAtPH(previewPh, '比色标尺预览');
+    }
+
+    // 2. 试管架场景
+    if (scene === 'rack' || scene === 'mystery' || scene === 'crossCheck') {
+      for (const box of this.tubeHitboxes) {
+        if (lx >= box.x && lx <= box.x + box.w && ly >= box.y + 50 && ly <= box.y + box.h) {
+          const sol = SOLUTIONS[box.tubeId];
+          if (sol) return sampleProbeAtPH(sol.ph, sol.name);
+        }
+      }
+      return {
+        valueText: '空气 (未浸液)',
+        subText: '拖入任意试管液面实时测 pH 0.00–14.00',
+        accent: '#94a3b8',
+      };
+    }
+
+    // 3. 滴定烧杯与生活化学场景
+    if (scene === 'beaker' || scene === 'soil' || scene === 'sandbox-ph' || scene === 'life-antacid' || scene === 'life-acidRain') {
+      // 烧杯液面区域
+      if (lx >= 252 && lx <= 428 && ly >= 176 && ly <= 344) {
+        const solName = SOLUTIONS[this.lab.solutionId]?.name || '反应烧杯';
+        return sampleProbeAtPH(this.lab.ph, solName);
+      }
+      // 试剂瓶区域
+      for (const bottle of this.reagentBottleHitboxes) {
+        if (lx >= bottle.x - 4 && lx <= bottle.x + bottle.w + 4 && ly >= bottle.y - 6 && ly <= bottle.y + bottle.h + 4) {
+          const r = REAGENTS[bottle.reagentId];
+          return sampleProbeAtPH(getReagentBottlePH(bottle.reagentId), `${r?.name || bottle.reagentId}瓶`);
+        }
+      }
+      return {
+        valueText: '空气 (未浸液)',
+        subText: '拖入烧杯或左侧试剂瓶液面测 pH',
+        accent: '#94a3b8',
+      };
+    }
+
+    // 4. CO2 锥形瓶与阶梯蜡烛场景
+    const flaskCx = scene === 'candles' ? 185 : 340;
+    const flaskTop = scene === 'balloon' ? 210 : 184;
+    if (Math.abs(lx - flaskCx) <= 74 && ly >= flaskTop && ly <= 364) {
+      const flaskPH = this.getCO2FlaskPH();
+      const rx = computeCO2Reaction({
+        bakingSodaSpoons: this.lab.bakingSodaSpoons,
+        vinegarMl: this.lab.vinegarMl,
+      });
+      const sample = sampleProbeAtPH(flaskPH, '锥形瓶液');
+      if (this.lab.reactTriggered && rx.hasReaction) {
+        sample.subText = `反应液中和上升 · 已产 CO₂ ${rx.co2VolumeMl} mL`;
+      }
+      return sample;
+    }
+
+    if (scene === 'candles' && lx >= 406 && lx <= 628 && ly >= 148 && ly <= 340) {
+      if (this.lab.poured && this.pourProgress > 0.25) {
+        return {
+          valueText: 'CO₂ 沉降气层',
+          subText: '密度 1.53×空气 · 溶于水呈弱酸 (pH ≈ 5.6)',
+          accent: '#0284c7',
+        };
+      }
+      return {
+        valueText: '常压空气',
+        subText: '阶梯蜡烛正常助燃中 (O₂ ≈ 21%)',
+        accent: '#f59e0b',
+      };
+    }
+
+    return {
+      valueText: '空气 (未浸液)',
+      subText: '拖入烧杯、锥形瓶或试剂瓶测量',
+      accent: '#94a3b8',
+    };
+  }
+
+  // ==================== 数据记录本采集与报告总结 ====================
+
+  captureNotebookSample() {
+    sound.playClick();
+    let row;
+    if (this.lab.mode === 'neutralize') {
+      const ph = normalizePrecisePH(this.lab.ph);
+      const det = classifyDetailedPH(ph);
+      const ind = INDICATORS[this.lab.indicator || 'cabbage'];
+      const col = getIndicatorColor(ind.id, ph);
+      const solName = SOLUTIONS[this.lab.solutionId]?.shortName || '烧杯';
+      const rName = REAGENTS[this.activeReagentId]?.shortName || '试剂';
+      let phenom = det.label;
+      if (this.isLifeScenario()) {
+        phenom = evaluateLifeScenario(this.sandboxBench, ph, this.lab.dropsAdded).label;
+      }
+      row = {
+        scene: `${solName}+${rName}`,
+        drops: `${this.getTotalDrops()} 滴`,
+        ph: ph.toFixed(2),
+        color: `${ind.shortName}:${col.colorName}`,
+        phenomenon: phenom,
+      };
+    } else if (this.lab.mode === 'indicator') {
+      const tid = this.lab.activeTube;
+      const sol = SOLUTIONS[tid];
+      const ind = INDICATORS[this.lab.indicator || 'cabbage'];
+      const used = this.lab.tested?.[tid] || [];
+      const testedThis = used.includes(ind.id);
+      const col = testedThis && sol ? getIndicatorColor(ind.id, sol.ph) : null;
+      const phVal = !this.isMysteryHidden() && sol ? sol.ph.toFixed(2) : (this.phProbe?.isEnabled() && sol ? sol.ph.toFixed(2) : '待解密');
+      row = {
+        scene: `${sol?.shortName || tid}`,
+        drops: testedThis ? `${ind.shortName}已检` : '未滴加',
+        ph: phVal,
+        color: col ? col.colorName : '原色',
+        phenomenon: !this.isMysteryHidden() && sol ? classifyDetailedPH(sol.ph).label : (this.lab.guesses?.[tid] ? PH_CLASS_INFO[this.lab.guesses[tid]].name : '待判定'),
+      };
+    } else {
+      const rx = computeCO2Reaction({
+        bakingSodaSpoons: this.lab.bakingSodaSpoons,
+        vinegarMl: this.lab.vinegarMl,
+      });
+      const vol = this.lab.reactTriggered ? rx.co2VolumeMl : 0;
+      row = {
+        scene: `CO₂(${this.lab.bakingSodaSpoons}勺+${this.lab.vinegarMl}mL)`,
+        drops: `${vol} mL`,
+        ph: this.getCO2FlaskPH().toFixed(2),
+        color: rx.hasReaction ? '大量白沫' : '无冒泡',
+        phenomenon: this.lab.poured
+          ? (rx.extinguishedHighCandle ? '矮高蜡烛均灭' : (rx.extinguishedLowCandle ? '仅矮蜡烛熄灭' : '均未熄灭'))
+          : (rx.hasReaction ? `气球 ${Math.round(rx.balloonRadiusRatio * 100)}%` : '未发生反应'),
+      };
+    }
+
+    const nextCount = (this.notebook?.getRows().length || 0) + 1;
+    this.workbench?.setDataBadge(nextCount);
+    this.setFeedback(`📝 已记录第 ${nextCount} 组实验数据（${row.scene} · pH ${row.ph}），可在「📊 滴定曲线与记录」对比或导出报告！`, 'ok');
+    return row;
+  }
+
+  buildNotebookSummary(rows) {
+    if (!rows.length) {
+      return '暂未采集滴定或显色数据，请点击「＋ 记录本次数据」保存实验读数。';
+    }
+    const numericPhs = rows.map((r) => Number(r.ph)).filter((n) => Number.isFinite(n));
+    const pinned = rows.find((r) => r._pinned);
+    const parts = [`本次实验共记录 ${rows.length} 组有效化学数据。`];
+    if (numericPhs.length >= 2) {
+      const minP = Math.min(...numericPhs);
+      const maxP = Math.max(...numericPhs);
+      parts.push(`实测 pH 覆盖 ${minP.toFixed(2)} ~ ${maxP.toFixed(2)}，清晰验证了 H⁺ 与 OH⁻ 中和过程中 pH 与指示剂显色的连续演化规律。`);
+    }
+    if (pinned) {
+      parts.push(`对比基准 A 组：${pinned.scene}（${pinned.drops}，pH ${pinned.ph}，${pinned.color}）。`);
+    }
+    return parts.join(' ');
   }
 
   // ==================== 导航与动态控件构建 ====================
@@ -558,19 +1346,19 @@ class AcidBaseLabGame {
       this.elChapterStrip.appendChild(btn);
     }
 
-    // 自由实验台沙盒页签
+    // 自由实验台 + 生活化学页签
     const sbBtn = document.createElement('button');
     sbBtn.type = 'button';
     sbBtn.id = 'sandbox-tab-btn';
     sbBtn.className = `chap-btn sandbox-tab${this.isSandbox ? ' active' : ''}`;
-    sbBtn.textContent = `${SANDBOX_MODE.icon} ${SANDBOX_MODE.title}`;
+    sbBtn.textContent = `${SANDBOX_MODE.icon} ${SANDBOX_MODE.title} · 生活化学`;
     sbBtn.addEventListener('click', () => {
       sound.playClick();
       this.enterSandbox(this.sandboxBench);
     });
     this.elChapterStrip.appendChild(sbBtn);
 
-    // 二级条：关卡选择或沙盒实验台选择
+    // 二级条：关卡选择或沙盒 + 2 个生活化学预设
     this.elLevelStrip.innerHTML = '';
     if (this.isSandbox) {
       for (const bench of SANDBOX_MODE.benches) {
@@ -578,10 +1366,22 @@ class AcidBaseLabGame {
         pill.type = 'button';
         pill.className = `lv-pill${this.sandboxBench === bench.id ? ' active' : ''}`;
         pill.dataset.bench = bench.id;
-        pill.innerHTML = `<span class="lv-num">${bench.icon} ${bench.name}</span><span class="lv-stars">无限自由探索</span>`;
+        pill.innerHTML = `<span class="lv-num">${bench.icon} ${bench.name}</span><span class="lv-stars">自由 S 曲线探索</span>`;
         pill.addEventListener('click', () => {
           sound.playClick();
           this.enterSandbox(bench.id);
+        });
+        this.elLevelStrip.appendChild(pill);
+      }
+      for (const preset of SANDBOX_MODE.lifePresets) {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = `lv-pill life-pill${this.sandboxBench === preset.id ? ' active' : ''}`;
+        pill.dataset.bench = preset.id;
+        pill.innerHTML = `<span class="lv-num">${preset.icon} ${preset.shortName}</span><span class="lv-stars">${preset.badge} · pH ${preset.targetMin}–${preset.targetMax}</span>`;
+        pill.addEventListener('click', () => {
+          sound.playClick();
+          this.enterLifeScenario(preset.id);
         });
         this.elLevelStrip.appendChild(pill);
       }
@@ -608,7 +1408,6 @@ class AcidBaseLabGame {
   buildDynamicControls() {
     const lv = this.getCurrentLevel();
 
-    // 默认隐藏所有可选控件组
     this.elCtrlSandboxSol.hidden = true;
     this.elCtrlIndicators.hidden = true;
     this.elCtrlTubes.hidden = true;
@@ -616,12 +1415,30 @@ class AcidBaseLabGame {
     this.elCtrlClassify.hidden = true;
     this.elCtrlCo2.hidden = true;
     this.elCtrlChoice.hidden = true;
+    this.elLifeBanner.hidden = true;
+    this.elAutoTitrateRow.hidden = true;
 
     this.elSubmitBtn.hidden = this.isSandbox;
     this.elHintBtn.hidden = this.isSandbox;
-    this.elPanelTitle.textContent = this.isSandbox ? '🧪 自由实验控制台' : '🎛️ 化学实验操作台';
+    this.elPanelTitle.textContent = this.isLifeScenario()
+      ? `${LIFE_SCENARIOS[this.sandboxBench].icon} 生活化学探究台`
+      : (this.isSandbox ? '🧪 自由滴定控制台' : '🎛️ 化学实验操作台');
 
     if (this.isSandbox) {
+      if (this.isLifeScenario()) {
+        const cfg = LIFE_SCENARIOS[this.sandboxBench];
+        this.elQuestion.textContent = cfg.subtitle;
+        this.elLevelTag.textContent = cfg.shortName;
+        this.elLevelTag.classList.add('sandbox');
+        this.elLifeBanner.hidden = false;
+        this.elCtrlIndicators.hidden = false;
+        this.elCtrlReagents.hidden = false;
+        this.elAutoTitrateRow.hidden = false;
+        this.buildIndicatorButtons(['cabbage', 'litmus', 'phenolphthalein']);
+        this.buildReagentButtons(cfg.reagents);
+        return;
+      }
+
       this.elQuestion.textContent = SANDBOX_MODE.subtitle;
       this.elLevelTag.textContent = '自由实验台';
       this.elLevelTag.classList.add('sandbox');
@@ -630,6 +1447,7 @@ class AcidBaseLabGame {
         this.elCtrlSandboxSol.hidden = false;
         this.elCtrlIndicators.hidden = false;
         this.elCtrlReagents.hidden = false;
+        this.elAutoTitrateRow.hidden = false;
         this.buildSandboxSolutionGrid();
         this.buildIndicatorButtons(SANDBOX_MODE.benches[0].indicators);
         this.buildReagentButtons(SANDBOX_MODE.benches[0].reagents);
@@ -696,12 +1514,17 @@ class AcidBaseLabGame {
       btn.dataset.solution = solId;
       btn.textContent = `${sol.icon} ${sol.shortName}`;
       btn.addEventListener('click', () => {
+        this.stopAutoTitrate();
         sound.playGlassClink();
         this.lab.solutionId = solId;
         this.lab.ph = sol.ph;
+        this.lab.initialPH = sol.ph;
         this.lab.dropsAdded = { vinegar: 0, lemon: 0, bakingSoda: 0, limewater: 0, water: 0 };
+        this.activeReagentId = sol.ph < 7 ? 'limewater' : 'vinegar';
         this.morphBeakerColor();
         this.spawnSwirl(340, 235, getIndicatorColor(this.lab.indicator, this.lab.ph).hex);
+        this.resetTitrationCurveData();
+        this.syncIonParticles(sol.ph, false);
         this.syncUI();
         this.updateSandboxDiscoveryCard();
       });
@@ -751,8 +1574,12 @@ class AcidBaseLabGame {
       btn.className = `reagent-btn ${r.type}`;
       btn.dataset.reagent = id;
       const typeLabel = r.type === 'base' ? '碱性滴液 ↑pH' : (r.type === 'acid' ? '酸性滴液 ↓pH' : '中性稀释');
-      btn.innerHTML = `<span>${r.icon} +1 滴${r.name}</span><span class="reagent-sub">${typeLabel} · <b data-count="${id}">0</b> 滴</span>`;
-      btn.addEventListener('click', () => this.dripReagent(id));
+      const unitLabel = id === 'antacid' ? '+1 粒' : '+1 滴';
+      btn.innerHTML = `<span>${r.icon} ${unitLabel}${r.name}</span><span class="reagent-sub">${typeLabel} · <b data-count="${id}">0</b> 滴</span>`;
+      btn.addEventListener('click', () => {
+        this.activeReagentId = id;
+        this.dripReagent(id, 1);
+      });
       this.elReagentBtns.appendChild(btn);
     }
   }
@@ -821,6 +1648,7 @@ class AcidBaseLabGame {
     const centers = this.getTubeCenters(this.lab.tubes.length);
     this.dropper.targetX = centers[idx] || 340;
     sound.playGlassClink();
+    this.syncIonParticles(this.getLiveReferencePH(), false);
     this.syncUI();
   }
 
@@ -861,7 +1689,6 @@ class AcidBaseLabGame {
 
     const resultColor = getIndicatorColor(indId, sol.ph);
 
-    // 立即记录已检验状态（保证测试与点击提交同步可靠）
     if (!this.lab.tested) this.lab.tested = {};
     if (!Array.isArray(this.lab.tested[tid])) this.lab.tested[tid] = [];
     if (!this.lab.tested[tid].includes(indId)) {
@@ -892,53 +1719,116 @@ class AcidBaseLabGame {
       }
     }
 
+    // 在非神秘关卡里将测过的试管记录到图表供观察
+    if (!this.isMysteryHidden()) {
+      this.pushTitrationPoint(idx + 1, sol.ph);
+    }
+
     const indName = INDICATORS[indId]?.name || indId;
-    const msg = `${sol.name} 遇到 ${indName} 呈现出【${resultColor.colorName}】！`;
-    this.setFeedback(msg, '');
+    this.setFeedback(`${sol.name} 遇到 ${indName} 呈现出【${resultColor.colorName}】！`, '');
     this.syncUI();
   }
 
-  dripReagent(reagentId) {
+  startAutoTitrate() {
+    if (!this.isSandbox || this.lab.mode !== 'neutralize') return;
+    if (this.timeCtrl?.getState().paused) this.timeCtrl.setPaused(false);
+    this.autoTitrating = true;
+    this.autoTitrateTimer = 0.05;
+    this.elAutoTitrateBtn.classList.add('running');
+    this.elAutoTitrateBtn.textContent = '⏹ 停止自动滴定';
+  }
+
+  stopAutoTitrate() {
+    this.autoTitrating = false;
+    this.autoTitrateTimer = 0;
+    if (this.elAutoTitrateBtn) {
+      this.elAutoTitrateBtn.classList.remove('running');
+      this.elAutoTitrateBtn.textContent = '▶ 自动滴定 S 曲线';
+    }
+  }
+
+  dripReagent(reagentId, amount = 1, originPos = null) {
     if (this.lab.mode !== 'neutralize') return;
     const reagent = REAGENTS[reagentId];
     if (!reagent) return;
 
-    const prevPH = normalizePH(this.lab.ph);
-    const nextPH = mixSolutionPH(prevPH, reagentId, 1);
-    this.lab.ph = nextPH;
-    if (!this.lab.dropsAdded) this.lab.dropsAdded = {};
-    this.lab.dropsAdded[reagentId] = (Number(this.lab.dropsAdded[reagentId]) || 0) + 1;
+    this.activeReagentId = reagentId;
+    const stepAmt = Math.max(0.25, Number(amount) || 1);
+    const prevPH = normalizePrecisePH(this.lab.ph);
 
-    sound.playDrip();
+    if (!this.lab.dropsAdded) this.lab.dropsAdded = {};
+    this.lab.dropsAdded[reagentId] = Math.round(((Number(this.lab.dropsAdded[reagentId]) || 0) + stepAmt) * 100) / 100;
+
+    let nextPH;
+    if (this.lab.useTitrationModel) {
+      const titration = computeTitrationStep({
+        initialPH: this.lab.initialPH ?? SOLUTIONS[this.lab.solutionId]?.ph ?? 7.0,
+        solutionId: this.lab.solutionId || '',
+        dropsAdded: this.lab.dropsAdded,
+      });
+      nextPH = titration.ph;
+    } else {
+      nextPH = mixSolutionPH(prevPH, reagentId, stepAmt);
+    }
+
+    this.lab.ph = nextPH;
+    const totalDrops = this.getTotalDrops();
+    this.pushTitrationPoint(totalDrops, nextPH);
+    this.syncIonParticles(nextPH, true);
+
+    if (reagentId === 'antacid' || (this.sandboxBench === 'antacid' && reagent.type === 'base')) {
+      sound.playEffervescence();
+      this.spawnEffervescence(10);
+    } else {
+      sound.playDrip();
+    }
+
+    if (reagentId === 'acidRain') {
+      this.spawnAcidRainShower();
+    }
+
+    const dropX = originPos?.x ?? 340;
+    const dropY = originPos?.y ?? 122;
     this.dropper.targetX = 340;
-    this.dropper.x = 340;
+    this.dropper.targetY = 76;
     this.dropper.squeeze = 1;
 
-    const nextColor = getIndicatorColor(this.lab.indicator || 'cabbage', nextPH);
+    const nextColor = getIndicatorColor(this.lab.indicator || 'cabbage', clamp(nextPH, 1, 14));
     if (this.reducedMotion) {
       this.beakerDisplayHex = nextColor.hex;
       this.beakerTargetHex = nextColor.hex;
       this.beakerColorT = 1;
     } else {
       this.dropper.drops.push({
-        x: 340,
-        y: 122,
+        x: dropX,
+        y: dropY,
         targetY: 206,
         color: reagent.hex,
         onHit: () => {
           this.morphBeakerColor();
-          this.spawnSwirl(340, 224, nextColor.hex);
+          this.spawnSwirl(dropX, 224, nextColor.hex);
         },
       });
     }
 
-    const cls = classifyPH(nextPH);
-    if (cls === 'neutral') {
-      this.setFeedback(`滴入 ${reagent.name} 后，指示剂呈现【${nextColor.colorName}】，已进入温和的中性区啦！`, 'ok');
-    } else if (cls === 'acid') {
-      this.setFeedback(`已滴入 ${reagent.name}，当前指示剂呈【${nextColor.colorName}】（偏酸性）。`, '');
+    // 实时反馈与 POE 揭示
+    if (this.isLifeScenario()) {
+      const evalRes = evaluateLifeScenario(this.sandboxBench, nextPH, this.lab.dropsAdded);
+      this.setFeedback(evalRes.feedback, evalRes.status === 'optimal' ? 'ok' : (evalRes.status === 'tooBase' ? 'warn' : ''));
+      if (evalRes.status === 'optimal') {
+        this.revealPOE(this.sandboxBench === 'antacid' ? 'life-antacid' : 'life-acidRain');
+      }
     } else {
-      this.setFeedback(`已滴入 ${reagent.name}，当前指示剂呈【${nextColor.colorName}】（偏碱性）。`, '');
+      const cls = classifyPH(nextPH);
+      if (cls === 'neutral') {
+        this.setFeedback(`滴入 ${reagent.name} 后，溶液达 pH ${nextPH.toFixed(2)}（${nextColor.colorName}），已进入温和中性区！`, 'ok');
+        if (this.isSandbox) this.revealPOE('sandbox-ph');
+      } else if (cls === 'acid') {
+        this.setFeedback(`已滴入 ${reagent.name}，当前 pH ${nextPH.toFixed(2)}（${nextColor.colorName} · ${classifyDetailedPH(nextPH).label}）。`, '');
+      } else {
+        this.setFeedback(`已滴入 ${reagent.name}，当前 pH ${nextPH.toFixed(2)}（${nextColor.colorName} · ${classifyDetailedPH(nextPH).label}）。`, '');
+        if (this.isSandbox && prevPH < 6.5 && nextPH > 7.5) this.revealPOE('sandbox-ph');
+      }
     }
 
     this.syncUI();
@@ -947,7 +1837,7 @@ class AcidBaseLabGame {
 
   morphBeakerColor() {
     const curHex = this.getDisplayedBeakerHex();
-    const target = getIndicatorColor(this.lab.indicator || 'cabbage', this.lab.ph).hex;
+    const target = getIndicatorColor(this.lab.indicator || 'cabbage', clamp(this.lab.ph, 1, 14)).hex;
     this.beakerDisplayHex = curHex;
     this.beakerTargetHex = target;
     this.beakerColorT = this.reducedMotion ? 1 : 0;
@@ -983,6 +1873,12 @@ class AcidBaseLabGame {
 
     this.targetBalloonRatio = rx.balloonRadiusRatio;
 
+    // 写入 CO2 产量柱/曲线点
+    this.co2TrialHistory.push({ x: this.co2TrialHistory.length + 1, y: rx.co2VolumeMl });
+    const maxX = Math.max(6, this.co2TrialHistory.length + 1);
+    this.titrationChart?.setBounds([0, maxX], [0, 900]);
+    this.titrationChart?.setSeriesData('ph', this.co2TrialHistory);
+
     if (rx.hasReaction) {
       this.co2FizzTimer = 3.2;
       sound.playFizz(rx.fizzIntensity);
@@ -994,6 +1890,8 @@ class AcidBaseLabGame {
         extra = '（小苏打先反应完啦，瓶里还有多余的白醋）';
       } else if (rx.limitingReagent === 'vinegar') {
         extra = '（白醋先反应完啦，瓶底还留有小苏打）';
+      } else if (this.isSandbox && rx.limitingReagent === 'balanced') {
+        this.revealPOE('sandbox-co2');
       }
       this.setFeedback(`咕嘟咕嘟！反应产生了约 ${rx.co2VolumeMl} mL 二氧化碳气体！${extra}`, 'ok');
     } else if (spoons === 0 && vinegar === 0) {
@@ -1005,6 +1903,7 @@ class AcidBaseLabGame {
       this.setFeedback(`观察记录：${onlyWhat}，瓶内静悄悄的，完全没有产生气泡！`, 'warn');
     }
 
+    this.syncIonParticles(this.getCO2FlaskPH(), true);
     this.syncUI();
     if (this.isSandbox) this.updateSandboxDiscoveryCard();
   }
@@ -1066,6 +1965,7 @@ class AcidBaseLabGame {
       this.solved = true;
       const stars = calculateStars(this.wrongAttempts, this.hintsUsed);
       this.saveProgress(lv.id, stars);
+      this.revealPOE(lv.id);
       this.renderNavigation();
       this.syncUI();
 
@@ -1096,9 +1996,14 @@ class AcidBaseLabGame {
   }
 
   handleReset() {
+    this.stopAutoTitrate();
     sound.playClick();
     if (this.isSandbox) {
-      this.enterSandbox(this.sandboxBench);
+      if (this.isLifeScenario()) {
+        this.enterLifeScenario(this.sandboxBench);
+      } else {
+        this.enterSandbox(this.sandboxBench);
+      }
     } else {
       this.loadLevel(this.levelIdx);
     }
@@ -1114,15 +2019,23 @@ class AcidBaseLabGame {
     this.elScienceCard.hidden = false;
     this.elNextBtn.hidden = true;
 
+    if (this.isLifeScenario()) {
+      const cfg = LIFE_SCENARIOS[this.sandboxBench];
+      this.elScienceTitle.textContent = `${cfg.icon} ${cfg.scienceTitle}`;
+      this.elScienceBody.textContent = cfg.scienceBody;
+      this.elScienceFormula.textContent = cfg.scienceFormula;
+      return;
+    }
+
     if (this.sandboxBench === 'ph') {
-      const ph = normalizePH(this.lab.ph);
-      const cls = classifyPH(ph);
-      const clsInfo = PH_CLASS_INFO[cls];
+      const ph = normalizePrecisePH(this.lab.ph);
+      const det = classifyDetailedPH(ph);
       const ind = INDICATORS[this.lab.indicator || 'cabbage'];
-      const col = getIndicatorColor(ind.id, ph);
-      this.elScienceTitle.textContent = `实时化学观察：${clsInfo.name}（pH ${ph.toFixed(1)}）`;
-      this.elScienceBody.textContent = `当前指示剂「${ind.name}」呈现出【${col.colorName}】。${clsInfo.desc}`;
-      this.elScienceFormula.textContent = `${SOLUTIONS[this.lab.solutionId]?.name || '混合溶液'} + ${ind.name} → ${col.colorName}（pH ${ph.toFixed(1)}）`;
+      const col = getIndicatorColor(ind.id, clamp(ph, 1, 14));
+      const ions = computeIonCounts(ph);
+      this.elScienceTitle.textContent = `实时滴定观察：${det.label}（pH ${ph.toFixed(2)}）`;
+      this.elScienceBody.textContent = `指示剂「${ind.name}」呈【${col.colorName}】，溶液中 [H⁺] = ${ions.hConcText}、[OH⁻] = ${ions.ohConcText}（${ions.ratioText}）。`;
+      this.elScienceFormula.textContent = `${SOLUTIONS[this.lab.solutionId]?.name || '混合溶液'} + ${ind.name} → ${col.colorName}（pH ${ph.toFixed(2)}）`;
     } else {
       const rx = computeCO2Reaction({
         bakingSodaSpoons: this.lab.bakingSodaSpoons,
@@ -1142,7 +2055,7 @@ class AcidBaseLabGame {
     }
   }
 
-  // ==================== UI 同步 ====================
+  // ==================== UI 与 OLED 仪表同步 ====================
 
   syncUI() {
     const lv = this.getCurrentLevel();
@@ -1194,13 +2107,40 @@ class AcidBaseLabGame {
     // 酸碱中和试剂计数
     if (this.lab.mode === 'neutralize') {
       const drops = this.lab.dropsAdded || {};
-      const total = Object.values(drops).reduce((s, n) => s + (Number(n) || 0), 0);
+      const total = this.getTotalDrops();
       this.elDropCountVal.textContent = `已滴 ${total} 滴`;
+      this.elReagentBtns.querySelectorAll('.reagent-btn').forEach((btn) => {
+        btn.classList.toggle('selected-bottle', btn.dataset.reagent === this.activeReagentId);
+      });
       this.elReagentBtns.querySelectorAll('[data-count]').forEach((el) => {
         const rid = el.dataset.count;
         el.textContent = String(drops[rid] || 0);
       });
+      if (this.elHalfDropBtn) {
+        const rShort = REAGENTS[this.activeReagentId]?.shortName || '当前试剂';
+        this.elHalfDropBtn.textContent = `💧 +0.5 滴${rShort}`;
+      }
     }
+
+    // 生活化学目标条更新
+    if (this.isLifeScenario()) {
+      const cfg = LIFE_SCENARIOS[this.sandboxBench];
+      const ph = normalizePrecisePH(this.lab.ph);
+      const evalRes = evaluateLifeScenario(this.sandboxBench, ph, this.lab.dropsAdded);
+      this.elLifeTitle.textContent = `${cfg.icon} ${cfg.name}`;
+      this.elLifeRange.textContent = `目标 pH ${cfg.targetMin}–${cfg.targetMax}`;
+      this.elLifeZone.style.left = `${(cfg.targetMin / 14) * 100}%`;
+      this.elLifeZone.style.width = `${((cfg.targetMax - cfg.targetMin) / 14) * 100}%`;
+      this.elLifeNeedle.style.left = `${clamp((ph / 14) * 100, 1, 99)}%`;
+      this.elLifeStatus.textContent = `${evalRes.label}（当前 pH ${ph.toFixed(2)}）`;
+      this.elLifeBanner.className = `life-banner${evalRes.status === 'optimal' ? ' optimal' : (evalRes.status === 'tooBase' ? ' warn' : '')}`;
+    }
+
+    // Tab 3 生活启动卡片高亮
+    document.querySelectorAll('[data-launch-preset]').forEach((btn) => {
+      const active = this.isSandbox && btn.dataset.launchPreset === this.sandboxBench;
+      btn.classList.toggle('active', active);
+    });
 
     // 神秘液体分类按钮高亮
     if (!this.elCtrlClassify.hidden) {
@@ -1249,8 +2189,110 @@ class AcidBaseLabGame {
       });
     }
 
-    // 底部舞台状态徽章
+    this.syncOLEDTelemetry(mysteryHidden);
     this.syncStageBadges(lv, mysteryHidden);
+    this.phProbe?.refresh();
+  }
+
+  syncOLEDTelemetry(mysteryHidden) {
+    if (this.lab.mode === 'co2') {
+      const rx = computeCO2Reaction({
+        bakingSodaSpoons: this.lab.bakingSodaSpoons,
+        vinegarMl: this.lab.vinegarMl,
+      });
+      const activeVol = this.lab.reactTriggered ? rx.co2VolumeMl : 0;
+      const flaskPH = this.getCO2FlaskPH();
+      this.elTelePhLabel.textContent = '锥形瓶液 pH';
+      this.elTelePhVal.textContent = flaskPH.toFixed(2);
+      this.elTelePhVal.className = 'tele-v amber';
+
+      this.elTeleIonLabel.textContent = 'CO₂ 实时产量';
+      this.elTeleIonVal.textContent = `${activeVol} mL`;
+      this.elTeleIonVal.className = 'tele-v cyan';
+
+      this.elTeleSwatchLabel.textContent = '气球/泡沫强度';
+      this.elTeleSwatchDot.style.background = activeVol > 0 ? '#38bdf8' : '#64748b';
+      this.elTeleSwatchText.textContent = activeVol > 0 ? `剧烈 ${Math.round(rx.fizzIntensity * 100)}%` : '静置待命';
+
+      this.elTeleStateLabel.textContent = '化学计量状态';
+      this.elTeleStateVal.textContent = !this.lab.reactTriggered
+        ? '未启动'
+        : (rx.limitingReagent === 'balanced' ? '配比均衡 ✓' : (rx.limitingReagent === 'bakingSoda' ? '小苏打限量' : '白醋限量'));
+      this.elTeleStateVal.className = 'tele-v orange';
+      this.syncGuideIonPanel(flaskPH, false);
+      return;
+    }
+
+    const livePH = this.getLiveReferencePH();
+    const indId = this.lab.indicator || 'cabbage';
+    const col = getIndicatorColor(indId, clamp(livePH, 1, 14));
+    const det = classifyDetailedPH(livePH);
+    const ions = computeIonCounts(livePH);
+    const mask = mysteryHidden && this.lab.mode === 'indicator';
+
+    this.elTelePhLabel.textContent = '数字 pH 计';
+    this.elTeleIonLabel.textContent = '[H⁺] / [OH⁻] 比例';
+    this.elTeleSwatchLabel.textContent = `显色条 · ${INDICATORS[indId]?.shortName || ''}`;
+    this.elTeleStateLabel.textContent = '溶液酸碱度';
+
+    if (mask) {
+      const used = this.lab.tested?.[this.lab.activeTube] || [];
+      const testedCur = used.includes(indId);
+      this.elTelePhVal.textContent = '??.??';
+      this.elTelePhVal.className = 'tele-v purple';
+      this.elTeleIonVal.textContent = '用电极或指示剂测';
+      this.elTeleIonVal.className = 'tele-v blue';
+      this.elTeleSwatchDot.style.background = testedCur ? col.hex : '#94a3b8';
+      this.elTeleSwatchText.textContent = testedCur ? col.colorName : '待滴检验';
+      this.elTeleStateVal.textContent = '神秘待解密';
+      this.elTeleStateVal.className = 'tele-v amber';
+      this.syncGuideIonPanel(7.0, true);
+      return;
+    }
+
+    this.elTelePhVal.textContent = livePH.toFixed(2);
+    this.elTelePhVal.className = `tele-v ${det.group === 'acid' ? 'red' : (det.group === 'base' ? 'teal' : 'blue')}`;
+
+    this.elTeleIonVal.textContent = ions.ratioText;
+    this.elTeleIonVal.className = `tele-v ${ions.dominantIon === 'H+' ? 'red' : (ions.dominantIon === 'OH-' ? 'cyan' : 'purple')}`;
+
+    this.elTeleSwatchDot.style.background = col.hex;
+    this.elTeleSwatchText.textContent = col.colorName;
+
+    if (this.lab.mode === 'neutralize') {
+      this.elTeleStateVal.textContent = `${det.label} · ${this.getTotalDrops()} 滴`;
+    } else {
+      this.elTeleStateVal.textContent = `${det.label} · ${SOLUTIONS[this.lab.activeTube]?.shortName || ''}`;
+    }
+    this.elTeleStateVal.className = `tele-v ${det.group === 'acid' ? 'orange' : (det.group === 'base' ? 'green' : 'blue')}`;
+
+    this.syncGuideIonPanel(livePH, false);
+  }
+
+  syncGuideIonPanel(ph, masked) {
+    if (!this.elGuideIonBadge) return;
+    if (masked) {
+      this.elGuideIonBadge.textContent = '神秘液待测';
+      this.elGuideHConc.textContent = '?.?×10⁻? M';
+      this.elGuideOHConc.textContent = '?.?×10⁻? M';
+      this.elGuideBarH.style.width = '33%';
+      this.elGuideBarH2O.style.width = '34%';
+      this.elGuideBarOH.style.width = '33%';
+      this.elGuideIonCaption.textContent = '开启「🔍 数字 pH 电极」或滴加指示剂即可揭示真实酸碱离子浓度！';
+      return;
+    }
+    const ions = computeIonCounts(ph, 28);
+    this.elGuideIonBadge.textContent = `pH ${ions.ph.toFixed(2)}`;
+    this.elGuideHConc.textContent = ions.hConcText;
+    this.elGuideOHConc.textContent = ions.ohConcText;
+    this.elGuideBarH.style.width = `${(ions.hRatio * 100).toFixed(1)}%`;
+    this.elGuideBarH2O.style.width = `${(ions.h2oRatio * 100).toFixed(1)}%`;
+    this.elGuideBarOH.style.width = `${(ions.ohRatio * 100).toFixed(1)}%`;
+    this.elGuideIonCaption.textContent = ions.dominantIon === 'H+'
+      ? `酸性：红球 H⁺ (${ions.hCount}) 远多于蓝球 OH⁻ (${ions.ohCount})，${ions.ratioText}`
+      : (ions.dominantIon === 'OH-'
+        ? `碱性：蓝球 OH⁻ (${ions.ohCount}) 远多于红球 H⁺ (${ions.hCount})，${ions.ratioText}`
+        : `中性平衡：H⁺ (${ions.hCount}) = OH⁻ (${ions.ohCount})，绝大多数结合成稳定水分子 H₂O (${ions.h2oCount})`);
   }
 
   syncStageBadges(lv, mysteryHidden) {
@@ -1268,7 +2310,7 @@ class AcidBaseLabGame {
           const cls = classifyPH(sol.ph);
           this.elPhBadge.hidden = false;
           this.elPhBadge.className = `status-pill ph-${cls}`;
-          this.elPhBadge.textContent = `⚗️ pH ${sol.ph.toFixed(1)} · ${PH_CLASS_INFO[cls].name}`;
+          this.elPhBadge.textContent = `⚗️ pH ${sol.ph.toFixed(2)} · ${classifyDetailedPH(sol.ph).label}`;
         } else {
           this.elPhBadge.hidden = true;
         }
@@ -1276,21 +2318,25 @@ class AcidBaseLabGame {
         this.elColorBadge.textContent = `🧪 当前选中：${sol?.shortName || ''}（待检验）`;
         this.elPhBadge.hidden = true;
       }
-      this.elStageTip.textContent = '💡 点击画布里的试管可选中并直接滴入指示剂';
+      this.elStageTip.textContent = this.phProbe?.isEnabled()
+        ? '🔍 拖动数字 pH 电极探针进入任意试管测精确 pH'
+        : '💡 点击试管或拖动顶部玻璃滴管到试管口即可滴加指示剂';
       return;
     }
 
     if (this.lab.mode === 'neutralize') {
       this.elCo2Badge.hidden = true;
-      const ph = normalizePH(this.lab.ph);
+      const ph = normalizePrecisePH(this.lab.ph);
       const cls = classifyPH(ph);
       const indId = this.lab.indicator || 'cabbage';
-      const col = getIndicatorColor(indId, ph);
+      const col = getIndicatorColor(indId, clamp(ph, 1, 14));
       this.elColorBadge.textContent = `🎨 ${INDICATORS[indId].shortName}：${col.colorName}`;
       this.elPhBadge.hidden = false;
       this.elPhBadge.className = `status-pill ph-${cls}`;
-      this.elPhBadge.textContent = `⚗️ pH ${ph.toFixed(1)} · ${PH_CLASS_INFO[cls].name}`;
-      this.elStageTip.textContent = '💡 逐滴滴加试剂，沿着顶部彩虹色卡把颜色调向中性蓝紫色';
+      this.elPhBadge.textContent = `⚗️ pH ${ph.toFixed(2)} · ${classifyDetailedPH(ph).label}`;
+      this.elStageTip.textContent = this.phProbe?.isEnabled()
+        ? '🔍 拖动数字 pH 电极进入烧杯或左下试剂瓶查看读数'
+        : '💡 拖动顶部滴管到烧杯上方松手滴加，或点击左下试剂瓶换液';
       return;
     }
 
@@ -1309,7 +2355,7 @@ class AcidBaseLabGame {
       const lowOut = this.lab.poured && rx.extinguishedLowCandle;
       const highOut = this.lab.poured && rx.extinguishedHighCandle;
       this.elColorBadge.textContent = `🕯️ 矮蜡烛：${lowOut ? '已熄灭' : '燃烧中'} ｜ 高蜡烛：${highOut ? '已熄灭' : '燃烧中'}`;
-      this.elStageTip.textContent = '💡 先点“启动反应”产生 CO₂，再点“倾倒二氧化碳”观察蜡烛熄灭顺序';
+      this.elStageTip.textContent = '💡 先点“启动反应”产生 CO₂，再点“倾倒二氧化碳”观察熄灭顺序';
     } else if (scene === 'balloon') {
       const pct = this.lab.reactTriggered ? Math.round(rx.balloonRadiusRatio * 100) : 0;
       this.elColorBadge.textContent = `🎈 气球膨胀度：${pct}%`;
@@ -1327,9 +2373,12 @@ class AcidBaseLabGame {
   startLoop() {
     const tick = (now) => {
       if (!this.lastFrame) this.lastFrame = now;
-      const dt = Math.min(0.05, (now - this.lastFrame) / 1000);
+      const rawDt = Math.min(0.05, (now - this.lastFrame) / 1000);
       this.lastFrame = now;
-      this.updateAnimations(dt);
+      const simDt = this.timeCtrl ? this.timeCtrl.effectiveDt(rawDt) : rawDt;
+      if (simDt > 0) {
+        this.updateAnimations(simDt);
+      }
       this.render();
       this.rafId = requestAnimationFrame(tick);
     };
@@ -1340,6 +2389,31 @@ class AcidBaseLabGame {
     if (this.reducedMotion) return;
     this.swirls.push({ x, y, r: 5, maxR: 48, color, alpha: 0.78 });
     this.swirls.push({ x: x + 6, y: y + 10, r: 3, maxR: 34, color, alpha: 0.55 });
+  }
+
+  spawnEffervescence(count = 10) {
+    if (this.reducedMotion) return;
+    for (let i = 0; i < count; i++) {
+      this.effervescenceBubbles.push({
+        x: 340 + (Math.random() - 0.5) * 116,
+        y: 324 - Math.random() * 28,
+        r: 2 + Math.random() * 3.5,
+        vy: -36 - Math.random() * 44,
+        alpha: 0.85,
+      });
+    }
+  }
+
+  spawnAcidRainShower() {
+    if (this.reducedMotion) return;
+    for (let i = 0; i < 16; i++) {
+      this.rainDrops.push({
+        x: 518 + Math.random() * 96,
+        y: 158 + Math.random() * 24,
+        vy: 140 + Math.random() * 70,
+        alpha: 0.85,
+      });
+    }
   }
 
   spawnSmoke(x, y) {
@@ -1359,8 +2433,25 @@ class AcidBaseLabGame {
     const step = this.reducedMotion ? dt * 0.25 : dt;
     this.time += step;
 
-    // 滴管平滑移动
-    this.dropper.x += (this.dropper.targetX - this.dropper.x) * Math.min(1, dt * 10);
+    // 自动滴定 S 曲线定时器（仅自由沙盒与生活实验）
+    if (this.autoTitrating && this.isSandbox && this.lab.mode === 'neutralize') {
+      this.autoTitrateTimer -= dt;
+      if (this.autoTitrateTimer <= 0) {
+        const total = this.getTotalDrops();
+        if (total >= 18) {
+          this.stopAutoTitrate();
+        } else {
+          this.dripReagent(this.activeReagentId, 1);
+          this.autoTitrateTimer = 0.42;
+        }
+      }
+    }
+
+    // 滴管平滑回位
+    if (!this.dropper.dragging) {
+      this.dropper.x += (this.dropper.targetX - this.dropper.x) * Math.min(1, dt * 10);
+      this.dropper.y += (this.dropper.targetY - this.dropper.y) * Math.min(1, dt * 10);
+    }
     if (this.dropper.squeeze > 0) {
       this.dropper.squeeze = Math.max(0, this.dropper.squeeze - dt * 3.5);
     }
@@ -1400,6 +2491,52 @@ class AcidBaseLabGame {
       }
     }
 
+    // 抗酸泡腾微气泡
+    for (let i = this.effervescenceBubbles.length - 1; i >= 0; i--) {
+      const b = this.effervescenceBubbles[i];
+      b.y += b.vy * dt;
+      b.x += Math.sin(this.time * 8 + i) * 10 * dt;
+      b.alpha -= dt * 0.6;
+      if (b.alpha <= 0 || b.y < 198) {
+        this.effervescenceBubbles.splice(i, 1);
+      }
+    }
+
+    // 酸雨雨滴动画
+    for (let i = this.rainDrops.length - 1; i >= 0; i--) {
+      const rd = this.rainDrops[i];
+      rd.y += rd.vy * dt;
+      rd.alpha -= dt * 0.9;
+      if (rd.alpha <= 0 || rd.y > 325) {
+        this.rainDrops.splice(i, 1);
+      }
+    }
+
+    // 微观离子布朗运动与碰撞闪光
+    if (this.microIonEnabled) {
+      for (const p of this.ionParticles) {
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        const dist = Math.hypot(p.x, p.y);
+        if (dist > 0.84) {
+          const nx = p.x / dist;
+          const ny = p.y / dist;
+          const dot = p.vx * nx + p.vy * ny;
+          p.vx -= 2 * dot * nx;
+          p.vy -= 2 * dot * ny;
+          p.x = nx * 0.83;
+          p.y = ny * 0.83;
+        }
+        if (p.glow > 0) p.glow = Math.max(0, p.glow - dt * 1.6);
+      }
+      for (let i = this.ionFlashes.length - 1; i >= 0; i--) {
+        const f = this.ionFlashes[i];
+        f.r += dt * 0.55;
+        f.alpha -= dt * 1.6;
+        if (f.alpha <= 0) this.ionFlashes.splice(i, 1);
+      }
+    }
+
     // CO2 气泡与气球弹性充气
     if (this.lab.mode === 'co2') {
       const rx = computeCO2Reaction({
@@ -1426,7 +2563,6 @@ class AcidBaseLabGame {
         }
       }
 
-      // 倾倒 CO2 到阶梯蜡烛的有序熄灭动画（先矮后高！）
       if (this.lab.poured && this.getActiveScene() === 'candles') {
         if (this.pourProgress < 1) {
           this.pourProgress = Math.min(1, this.pourProgress + dt * 0.48);
@@ -1495,115 +2631,138 @@ class AcidBaseLabGame {
     if (scene === 'rack' || scene === 'mystery' || scene === 'crossCheck') {
       this.drawPHRainbowStrip(ctx, null, !this.isMysteryHidden());
       this.drawTestTubeRackScene(ctx);
-    } else if (scene === 'beaker' || scene === 'soil' || scene === 'sandbox-ph') {
-      this.drawPHRainbowStrip(ctx, normalizePH(this.lab.ph), true);
-      this.drawNeutralizeBeakerScene(ctx, scene === 'soil');
+      if (this.microIonEnabled && !this.isMysteryHidden()) {
+        const centers = this.getTubeCenters((this.lab.tubes || []).length);
+        const activeIdx = Math.max(0, (this.lab.tubes || []).indexOf(this.lab.activeTube));
+        this.drawMicroIonInset(ctx, 594, 152, 56, centers[activeIdx] || 340, 240, this.getLiveReferencePH());
+      }
+    } else if (
+      scene === 'beaker'
+      || scene === 'soil'
+      || scene === 'sandbox-ph'
+      || scene === 'life-antacid'
+      || scene === 'life-acidRain'
+    ) {
+      this.drawPHRainbowStrip(ctx, normalizePrecisePH(this.lab.ph), true);
+      this.drawNeutralizeBeakerScene(ctx, scene);
     } else if (scene === 'candles') {
       this.drawSteppedCandlesScene(ctx);
     } else {
       this.drawCO2FlaskScene(ctx, scene === 'balloon');
     }
+
+    // 如果数字 pH 电极开启，绘制一根优雅的仪器导联线连接到右上角数字接口
+    if (this.phProbe?.isEnabled()) {
+      const pos = this.phProbe.getNormPos();
+      const px = pos.nx * W;
+      const py = pos.ny * H;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(147, 51, 234, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(W - 14, 12);
+      ctx.quadraticCurveTo(W - 22, py - 40, px, py);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   drawLabBackground(ctx) {
-    // 实验室墙面渐变
+    // 洁净专业化学实验台工程背景
     const bg = ctx.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, '#f8fafc');
-    bg.addColorStop(0.75, '#f1f5f9');
-    bg.addColorStop(1, '#e2e8f0');
+    bg.addColorStop(0, '#f4f8fc');
+    bg.addColorStop(0.76, '#ebf1f8');
+    bg.addColorStop(1, '#dce6f2');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
-    // 淡雅瓷砖格线
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+    // 淡雅实验室工程毫米格线
+    ctx.strokeStyle = 'rgba(29, 78, 216, 0.05)';
     ctx.lineWidth = 1;
-    for (let x = 40; x < W; x += 48) {
+    for (let x = 20; x < W; x += 20) {
       ctx.beginPath();
       ctx.moveTo(x, 0);
       ctx.lineTo(x, 342);
       ctx.stroke();
     }
-    for (let y = 48; y < 342; y += 48) {
+    for (let y = 20; y < 342; y += 20) {
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(W, y);
       ctx.stroke();
     }
 
-    // 柔和木纹实验台面
+    // 专业防腐蚀实验台台面
     const benchGrad = ctx.createLinearGradient(0, 340, 0, H);
-    benchGrad.addColorStop(0, '#e2e8f0');
-    benchGrad.addColorStop(0.14, '#cbd5e1');
-    benchGrad.addColorStop(1, '#94a3b8');
+    benchGrad.addColorStop(0, '#cfdbe8');
+    benchGrad.addColorStop(0.14, '#b8c8db');
+    benchGrad.addColorStop(1, '#93a9c4');
     ctx.fillStyle = benchGrad;
     ctx.fillRect(0, 340, W, H - 340);
 
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 340, W, 3);
+    ctx.fillRect(0, 340, W, 2.5);
   }
 
   drawPHRainbowStrip(ctx, activePH, showPointer) {
     const startX = 48;
     const stripW = W - 96;
-    const y = 14;
-    const h = 24;
+    const y = 12;
+    const h = 22;
     const cellW = stripW / 14;
 
-    // 柔和白底卡片
     ctx.save();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
-    roundRectPath(ctx, startX - 10, y - 6, stripW + 20, 58, 12);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+    roundRectPath(ctx, startX - 10, y - 5, stripW + 20, 54, 10);
     ctx.fill();
-    ctx.strokeStyle = '#e2e8f0';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#cfdbe8';
+    ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    // 14 格花青素真实色阶
     PH_SPECTRUM.forEach((cell, i) => {
       const cx = startX + i * cellW;
       ctx.fillStyle = cell.hex;
       if (i === 0) {
-        roundRectPath(ctx, cx, y, cellW + 1, h, 6);
+        roundRectPath(ctx, cx, y, cellW + 1, h, 5);
         ctx.fill();
       } else if (i === 13) {
-        roundRectPath(ctx, cx, y, cellW, h, 6);
+        roundRectPath(ctx, cx, y, cellW, h, 5);
         ctx.fill();
       } else {
         ctx.fillRect(cx, y, cellW + 0.8, h);
       }
 
       ctx.fillStyle = cell.ph >= 12 ? '#422006' : '#ffffff';
-      ctx.font = 'bold 11px sans-serif';
+      ctx.font = 'bold 10.5px ui-monospace, Menlo, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(String(cell.ph), cx + cellW / 2, y + h / 2 + 0.5);
     });
 
-    // 实时 pH 指针放在色块与文字之间的专属通道，永不遮挡文字！
     if (showPointer && Number.isFinite(activePH)) {
       const px = startX + ((clamp(activePH, 1, 14) - 0.5) / 14) * stripW;
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = '#0f1c2e';
       ctx.beginPath();
       ctx.moveTo(px, y + h + 1);
-      ctx.lineTo(px - 6, y + h + 9);
-      ctx.lineTo(px + 6, y + h + 9);
+      ctx.lineTo(px - 5.5, y + h + 8.5);
+      ctx.lineTo(px + 5.5, y + h + 8.5);
       ctx.closePath();
       ctx.fill();
     }
 
-    // 色带下方说明文字（留足指针高度）
-    ctx.font = 'bold 10.5px sans-serif';
+    ctx.font = 'bold 10px sans-serif';
     ctx.fillStyle = '#be123c';
     ctx.textAlign = 'left';
-    ctx.fillText('← 强酸性（紫甘蓝鲜红）', startX, y + h + 19);
+    ctx.fillText('← 强酸性（H⁺ 主导）', startX, y + h + 17);
 
     ctx.fillStyle = '#4338ca';
     ctx.textAlign = 'center';
-    ctx.fillText('pH 7 中性（蓝紫）', startX + stripW * (6.5 / 14), y + h + 19);
+    ctx.fillText('pH 7.0 中性平衡（H⁺ = OH⁻）', startX + stripW * (6.5 / 14), y + h + 17);
 
     ctx.fillStyle = '#0f766e';
     ctx.textAlign = 'right';
-    ctx.fillText('强碱性（翠绿 → 金黄）→', startX + stripW, y + h + 19);
+    ctx.fillText('强碱性（OH⁻ 主导）→', startX + stripW, y + h + 17);
     ctx.restore();
   }
 
@@ -1615,25 +2774,21 @@ class AcidBaseLabGame {
     const tested = this.lab.tested || {};
     const curInd = this.lab.indicator || 'cabbage';
 
-    // 木质试管架底座与横梁
     ctx.save();
     const rackLeft = centers[0] - 80;
     const rackRight = centers[centers.length - 1] + 80;
     const rackW = rackRight - rackLeft;
 
-    // 底座
     ctx.fillStyle = '#d97706';
     roundRectPath(ctx, rackLeft, 326, rackW, 18, 6);
     ctx.fill();
     ctx.fillStyle = '#b45309';
     ctx.fillRect(rackLeft + 6, 338, rackW - 12, 6);
 
-    // 两侧木柱
     ctx.fillStyle = '#b45309';
     ctx.fillRect(rackLeft + 12, 186, 12, 144);
     ctx.fillRect(rackRight - 24, 186, 12, 144);
 
-    // 上层横梁（后层）
     ctx.fillStyle = '#f59e0b';
     roundRectPath(ctx, rackLeft + 4, 184, rackW - 8, 12, 4);
     ctx.fill();
@@ -1645,6 +2800,7 @@ class AcidBaseLabGame {
       const cx = centers[idx];
       const sol = SOLUTIONS[tid];
       const isActive = this.lab.activeTube === tid;
+      const isHover = this.dropper.hoverTarget?.kind === 'tube' && this.dropper.hoverTarget.id === tid;
       const usedList = Array.isArray(tested[tid]) ? tested[tid] : [];
       const tubeW = 54;
       const tubeTop = 148;
@@ -1659,30 +2815,23 @@ class AcidBaseLabGame {
         h: 225,
       });
 
-      // 选中高亮光晕
-      if (isActive) {
+      if (isActive || isHover) {
         ctx.save();
-        ctx.fillStyle = 'rgba(168, 85, 247, 0.14)';
-        roundRectPath(ctx, cx - 44, tubeTop - 16, 88, tubeH + 34, 18);
+        ctx.fillStyle = isHover ? 'rgba(29, 78, 216, 0.16)' : 'rgba(124, 58, 237, 0.12)';
+        roundRectPath(ctx, cx - 44, tubeTop - 16, 88, tubeH + 34, 16);
         ctx.fill();
-        ctx.strokeStyle = '#a855f7';
+        ctx.strokeStyle = isHover ? '#1d4ed8' : '#7c3aed';
         ctx.lineWidth = 2;
         ctx.setLineDash([5, 4]);
         ctx.stroke();
         ctx.restore();
       }
 
-      // 决定管内液体展示颜色（优先按当前指示剂或紫甘蓝/酚酞已显色结果）
       let liquidColor = this.getDisplayedTubeHex(tid);
-      if (usedList.includes('cabbage') && curInd === 'cabbage') {
-        liquidColor = this.getDisplayedTubeHex(tid);
-      } else if (usedList.includes('phenolphthalein') && curInd === 'phenolphthalein') {
-        liquidColor = this.getDisplayedTubeHex(tid);
-      } else if (usedList.length === 0) {
+      if (usedList.length === 0) {
         liquidColor = sol?.baseHex || '#e2e8f0';
       }
 
-      // 试管液体（U 形底）
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(cx - tubeW / 2 + 4, 212);
@@ -1693,14 +2842,12 @@ class AcidBaseLabGame {
       ctx.fillStyle = liquidColor;
       ctx.fill();
 
-      // 液面波动弧线
       const wave = this.reducedMotion ? 0 : Math.sin(this.time * 3 + idx * 1.4) * 2;
       ctx.beginPath();
       ctx.ellipse(cx, 212 + wave * 0.4, tubeW / 2 - 4, 5, 0, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
       ctx.fill();
 
-      // 扩散波纹限定在试管内
       ctx.clip();
       for (const sw of this.swirls) {
         if (Math.abs(sw.x - cx) < 35) {
@@ -1714,24 +2861,21 @@ class AcidBaseLabGame {
       }
       ctx.restore();
 
-      // 玻璃试管外壁与高光
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(cx - tubeW / 2, tubeTop);
       ctx.lineTo(cx - tubeW / 2, tubeBottom - 24);
       ctx.arc(cx, tubeBottom - 24, tubeW / 2, Math.PI, 0, true);
       ctx.lineTo(cx + tubeW / 2, tubeTop);
-      ctx.strokeStyle = isActive ? '#7e22ce' : '#64748b';
-      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = isActive ? '#1d4ed8' : '#475569';
+      ctx.lineWidth = 2.5;
       ctx.stroke();
 
-      // 试管口卷边
       ctx.fillStyle = '#ffffff';
       roundRectPath(ctx, cx - tubeW / 2 - 4, tubeTop - 4, tubeW + 8, 8, 4);
       ctx.fill();
       ctx.stroke();
 
-      // 玻璃竖向反光条
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
       ctx.lineWidth = 4;
       ctx.lineCap = 'round';
@@ -1741,7 +2885,6 @@ class AcidBaseLabGame {
       ctx.stroke();
       ctx.restore();
 
-      // 如果用过石蕊试纸，在试管右侧绘制一枚变色试纸卡片！
       if (usedList.includes('litmus') && sol) {
         const litRes = getIndicatorColor('litmus', sol.ph);
         const sx = cx + 33;
@@ -1753,16 +2896,13 @@ class AcidBaseLabGame {
         ctx.strokeStyle = '#cbd5e1';
         ctx.lineWidth = 1;
         ctx.stroke();
-        // 上半段原紫色石蕊
         ctx.fillStyle = '#a78bfa';
         ctx.fillRect(sx, sy, 12, 24);
-        // 下半段浸液变色区
         ctx.fillStyle = litRes.hex;
         ctx.fillRect(sx, sy + 24, 12, 28);
         ctx.restore();
       }
 
-      // 正在蘸入中的石蕊试纸动画
       if (this.litmusDip.tubeId === tid && this.litmusDip.progress > 0 && this.litmusDip.progress < 1) {
         const p = this.litmusDip.progress;
         const dipOffset = Math.sin(p * Math.PI) * 58;
@@ -1776,113 +2916,160 @@ class AcidBaseLabGame {
         ctx.restore();
       }
 
-      // 试管标签牌
       ctx.save();
       ctx.fillStyle = '#ffffff';
       roundRectPath(ctx, cx - 40, 350, 80, 24, 8);
       ctx.fill();
-      ctx.strokeStyle = isActive ? '#9333ea' : '#cbd5e1';
+      ctx.strokeStyle = isActive ? '#1d4ed8' : '#cbd5e1';
       ctx.lineWidth = 1.6;
       ctx.stroke();
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = '#0f1c2e';
       ctx.font = 'bold 12px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(sol?.shortName || tid, cx, 362);
 
-      // 显示每支试管已经测得的指示剂结果小标签（方便第 8 关双指示剂交叉对照！）
       if (usedList.length > 0 && sol) {
         const summary = usedList
           .map((indId) => `${INDICATORS[indId].shortName}:${getIndicatorColor(indId, sol.ph).colorName}`)
           .join(' | ');
         ctx.font = 'bold 10.5px sans-serif';
-        ctx.fillStyle = '#4c1d95';
+        ctx.fillStyle = '#1e40af';
         ctx.fillText(summary, cx, 386);
       } else {
         ctx.font = '10.5px sans-serif';
-        ctx.fillStyle = '#64748b';
-        ctx.fillText('点击检验', cx, 386);
+        ctx.fillStyle = '#5c738f';
+        ctx.fillText('点击或拖滴管检验', cx, 386);
       }
       ctx.restore();
     });
 
-    // 绘制上方玻璃滴管（非石蕊模式或指示液模式）
     if (curInd !== 'litmus') {
-      this.drawDropper(ctx, this.dropper.x, 76, INDICATORS[curInd]?.dropHex || '#7e22ce');
+      this.drawDropper(ctx, this.dropper.x, this.dropper.y, INDICATORS[curInd]?.dropHex || '#7e22ce', true);
     }
 
-    // 绘制下落液滴
     this.drawFallingDrops(ctx);
   }
 
-  // ==================== 场景 2：酸碱中和滴定烧杯 ====================
+  // ==================== 场景 2：酸碱中和滴定烧杯 + 试剂瓶 + 微观离子 + 生活实验 ====================
 
-  drawNeutralizeBeakerScene(ctx, isSoilScene) {
+  drawNeutralizeBeakerScene(ctx, scene) {
     const bx = 340;
     const bw = 176;
     const bh = 166;
     const topY = 172;
     const bottomY = topY + bh;
-    const ph = normalizePH(this.lab.ph);
+    const ph = normalizePrecisePH(this.lab.ph);
     const cls = classifyPH(ph);
+    const det = classifyDetailedPH(ph);
     const indId = this.lab.indicator || 'cabbage';
-    const colInfo = getIndicatorColor(indId, ph);
+    const colInfo = getIndicatorColor(indId, clamp(ph, 1, 14));
     const liquidHex = this.getDisplayedBeakerHex();
 
-    // 若为第 6 关土壤改良场景，在右侧画一盆会随酸碱度恢复精神的小嫩芽！
-    if (isSoilScene) {
-      this.drawGardenSprout(ctx, 562, 338, ph);
-    }
+    const isSoilScene = scene === 'soil' || scene === 'life-acidRain';
+    const isAntacidScene = scene === 'life-antacid';
 
-    // 左侧信息立牌（当前指示剂与显色状态）
+    // 1. 左上角：实时显色与定格 A 对照立牌
     ctx.save();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
-    roundRectPath(ctx, 32, 146, 168, 134, 14);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+    roundRectPath(ctx, 20, 82, 198, 126, 12);
     ctx.fill();
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-
-    ctx.fillStyle = '#475569';
-    ctx.font = 'bold 12px sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(`当前指示剂：${INDICATORS[indId].name}`, 46, 170);
-
-    // 显色大圆点
-    ctx.fillStyle = colInfo.hex;
-    ctx.beginPath();
-    ctx.arc(62, 206, 15, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#94a3b8';
+    ctx.strokeStyle = '#cfdbe8';
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 16px sans-serif';
-    ctx.fillText(colInfo.colorName, 86, 203);
-    ctx.font = 'bold 12px sans-serif';
-    ctx.fillStyle = PH_CLASS_INFO[cls].color;
-    ctx.fillText(`pH ${ph.toFixed(1)} · ${PH_CLASS_INFO[cls].name}`, 86, 222);
-
-    // 中性目标提示条
-    ctx.fillStyle = cls === 'neutral' ? '#dcfce7' : '#f1f5f9';
-    roundRectPath(ctx, 44, 240, 144, 28, 8);
-    ctx.fill();
-    ctx.fillStyle = cls === 'neutral' ? '#166534' : '#475569';
+    ctx.fillStyle = '#475569';
     ctx.font = 'bold 11.5px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(cls === 'neutral' ? '✨ 已进入中性平衡区！' : '目标：调回中性蓝紫色', 116, 258);
+    ctx.textAlign = 'left';
+    ctx.fillText(`指示剂：${INDICATORS[indId].name}`, 32, 102);
+
+    ctx.fillStyle = colInfo.hex;
+    ctx.beginPath();
+    ctx.arc(48, 134, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.fillStyle = '#0f1c2e';
+    ctx.font = 'bold 15px sans-serif';
+    ctx.fillText(colInfo.colorName, 70, 131);
+    ctx.font = 'bold 11.5px ui-monospace, Menlo, sans-serif';
+    ctx.fillStyle = det.color;
+    ctx.fillText(`pH ${ph.toFixed(2)} · ${det.label}`, 70, 149);
+
+    // 目标区或对照 A 状态条
+    if (this.pinnedSnapshot) {
+      ctx.fillStyle = '#fef3c7';
+      roundRectPath(ctx, 30, 166, 178, 30, 8);
+      ctx.fill();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = this.pinnedSnapshot.colorHex;
+      ctx.beginPath();
+      ctx.arc(44, 181, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#92400e';
+      ctx.font = 'bold 10.5px sans-serif';
+      ctx.fillText(`📌 对照A: pH ${this.pinnedSnapshot.ph.toFixed(2)} (${this.pinnedSnapshot.drops}滴)`, 56, 185);
+    } else {
+      let targetText = cls === 'neutral' ? '✨ 已进入中性平衡区！' : '目标：平稳调至中性区';
+      let okState = cls === 'neutral';
+      if (isAntacidScene) {
+        const res = evaluateLifeScenario('antacid', ph, this.lab.dropsAdded);
+        targetText = res.label;
+        okState = res.status === 'optimal';
+      } else if (scene === 'life-acidRain') {
+        const res = evaluateLifeScenario('acidRain', ph, this.lab.dropsAdded);
+        targetText = res.label;
+        okState = res.status === 'optimal';
+      }
+      ctx.fillStyle = okState ? '#dcfce7' : '#eef3f9';
+      roundRectPath(ctx, 30, 166, 178, 30, 8);
+      ctx.fill();
+      ctx.fillStyle = okState ? '#15803d' : '#2c415c';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(targetText, 119, 185);
+    }
     ctx.restore();
 
+    // 2. 左下角实验台：可点击、可探针测量、可拖滴管吸取的玻璃试剂瓶组
+    this.drawBenchReagentBottles(ctx);
+
+    // 3. 右侧情景装置（嫩芽 / 酸雨云 / 胃部舒适监测仪 / 微观离子放大镜）
+    if (isSoilScene) {
+      if (scene === 'life-acidRain') {
+        this.drawAcidRainCloud(ctx, 566, 124, !this.microIonEnabled);
+      }
+      this.drawGardenSprout(ctx, 566, 338, ph, scene === 'life-acidRain' ? [6.5, 7.2] : [6.5, 7.5], this.microIonEnabled ? 0.66 : 1.0);
+    } else if (isAntacidScene) {
+      this.drawStomachComfortGauge(ctx, 472, this.microIonEnabled ? 248 : 148, ph, this.microIonEnabled ? 88 : 176);
+    } else if (!this.microIonEnabled) {
+      this.drawBeakerSideIonMeter(ctx, 474, 152, ph);
+    }
+
+    // 4. 烧杯拖拽投放高亮光环
+    if (this.dropper.hoverTarget?.kind === 'beaker') {
+      ctx.save();
+      ctx.strokeStyle = '#1d4ed8';
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([6, 4]);
+      roundRectPath(ctx, bx - bw / 2 - 12, topY - 12, bw + 24, bh + 22, 16);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // 烧杯阴影
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.1)';
+    ctx.fillStyle = 'rgba(15, 28, 46, 0.1)';
     ctx.beginPath();
     ctx.ellipse(bx, bottomY + 4, bw * 0.52, 8, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 烧杯内液体（带轻微波浪）
-    const totalDrops = Object.values(this.lab.dropsAdded || {}).reduce((s, n) => s + (Number(n) || 0), 0);
-    const liquidHeight = clamp(96 + totalDrops * 2.5, 96, 134);
+    // 烧杯液体
+    const totalDrops = this.getTotalDrops();
+    const liquidHeight = clamp(96 + totalDrops * 2.4, 96, 136);
     const surfaceY = bottomY - liquidHeight;
 
     ctx.save();
@@ -1893,7 +3080,7 @@ class AcidBaseLabGame {
     ctx.moveTo(bx - bw / 2, bottomY);
     ctx.lineTo(bx - bw / 2, surfaceY);
     for (let x = bx - bw / 2; x <= bx + bw / 2; x += 12) {
-      const amp = this.reducedMotion ? 0 : 2.5;
+      const amp = this.reducedMotion ? 0 : 2.3;
       const wy = surfaceY + Math.sin(this.time * 3.5 + x * 0.05) * amp;
       ctx.lineTo(x, wy);
     }
@@ -1913,11 +3100,22 @@ class AcidBaseLabGame {
       ctx.lineWidth = 4;
       ctx.stroke();
     }
+
+    // 抗酸泡腾微气泡
+    for (const eb of this.effervescenceBubbles) {
+      ctx.beginPath();
+      ctx.arc(eb.x, eb.y, eb.r, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255, 255, 255, ${clamp(eb.alpha, 0, 1)})`;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(14, 165, 233, ${clamp(eb.alpha * 0.85, 0, 1)})`;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
     ctx.restore();
 
-    // 玻璃烧杯外轮廓、倾倒嘴与刻度线
+    // 玻璃烧杯外轮廓与刻度
     ctx.save();
-    ctx.strokeStyle = '#475569';
+    ctx.strokeStyle = '#334155';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(bx - bw / 2 - 6, topY);
@@ -1929,11 +3127,10 @@ class AcidBaseLabGame {
     ctx.lineTo(bx + bw / 2, topY);
     ctx.stroke();
 
-    // 刻度线
-    ctx.strokeStyle = 'rgba(71, 85, 105, 0.5)';
-    ctx.lineWidth = 1.5;
-    ctx.font = 'bold 10px sans-serif';
-    ctx.fillStyle = '#475569';
+    ctx.strokeStyle = 'rgba(51, 65, 85, 0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.font = 'bold 10px ui-monospace, Menlo, sans-serif';
+    ctx.fillStyle = '#334155';
     ctx.textAlign = 'right';
     [50, 100, 150].forEach((ml, i) => {
       const ly = bottomY - 36 - i * 36;
@@ -1944,7 +3141,6 @@ class AcidBaseLabGame {
       ctx.fillText(`${ml}mL`, bx + bw / 2 - 26, ly + 3);
     });
 
-    // 高光条
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
     ctx.lineWidth = 5;
     ctx.lineCap = 'round';
@@ -1953,7 +3149,6 @@ class AcidBaseLabGame {
     ctx.lineTo(bx - bw / 2 + 12, bottomY - 22);
     ctx.stroke();
 
-    // 石蕊模式下同时展示浸入烧杯的石蕊试纸条
     if (indId === 'litmus') {
       ctx.fillStyle = '#a78bfa';
       ctx.fillRect(bx + 42, topY - 18, 16, 44);
@@ -1964,57 +3159,381 @@ class AcidBaseLabGame {
       ctx.strokeRect(bx + 42, topY - 18, 16, 92);
     }
 
-    // 烧杯下方名称牌
     const sol = SOLUTIONS[this.lab.solutionId];
     ctx.fillStyle = '#ffffff';
-    roundRectPath(ctx, bx - 68, 350, 136, 26, 9);
+    roundRectPath(ctx, bx - 72, 350, 144, 26, 9);
     ctx.fill();
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = '#9fb7d0';
     ctx.lineWidth = 1.5;
     ctx.stroke();
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 12.5px sans-serif';
+    ctx.fillStyle = '#0f1c2e';
+    ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(`${sol?.icon || '🧪'} ${sol?.name || '实验烧杯'}`, bx, 363);
     ctx.restore();
 
-    // 烧杯上方滴管
-    this.drawDropper(ctx, bx, 76, cls === 'acid' ? '#0d9488' : '#e11d48');
+    // 5. 微观离子放大镜浮层（开启时渲染在右上方，指向烧杯内部）
+    if (this.microIonEnabled) {
+      const lensY = (isSoilScene || isAntacidScene) ? 148 : 216;
+      const lensR = (isSoilScene || isAntacidScene) ? 52 : 68;
+      this.drawMicroIonInset(ctx, 566, lensY, lensR, bx + 44, surfaceY + 46, ph);
+    }
+
+    // 6. 顶部可拖拽玻璃滴管
+    const activeColor = REAGENTS[this.activeReagentId]?.hex || (cls === 'acid' ? '#0d9488' : '#e11d48');
+    this.drawDropper(ctx, this.dropper.x, this.dropper.y, activeColor, true);
     this.drawFallingDrops(ctx);
   }
 
-  drawGardenSprout(ctx, x, baseY, ph) {
-    const cls = classifyPH(ph);
-    const healthy = cls === 'neutral';
-    const droop = healthy ? 0 : (cls === 'acid' ? 16 : 12);
+  drawBenchReagentBottles(ctx) {
+    const reagents = this.getAvailableReagents().slice(0, 4);
+    this.reagentBottleHitboxes = [];
+    if (!reagents.length) return;
+
+    const shelfLeft = 20;
+    const shelfW = 198;
+    const baseY = 338;
+    const spacing = shelfW / reagents.length;
 
     ctx.save();
-    // 陶土花盆
+    // 试剂瓶小托盘
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    roundRectPath(ctx, shelfLeft, 224, shelfW, 118, 11);
+    ctx.fill();
+    ctx.strokeStyle = '#cfdbe8';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    ctx.fillStyle = '#5c738f';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('🧪 试剂架（点击滴加 / 电极可测）', shelfLeft + 8, 239);
+
+    reagents.forEach((rid, idx) => {
+      const r = REAGENTS[rid];
+      if (!r) return;
+      const cx = shelfLeft + spacing * (idx + 0.5);
+      const bw = Math.min(36, spacing - 8);
+      const bh = 54;
+      const topY = baseY - bh - 16;
+      const isSelected = this.activeReagentId === rid;
+      const isHovered = this.dropper.hoverTarget?.kind === 'bottle' && this.dropper.hoverTarget.id === rid;
+
+      this.reagentBottleHitboxes.push({
+        reagentId: rid,
+        x: cx - bw / 2 - 3,
+        y: topY - 12,
+        w: bw + 6,
+        h: bh + 28,
+      });
+
+      // 瓶肩与瓶颈
+      ctx.fillStyle = isSelected || isHovered ? '#eff6ff' : '#ffffff';
+      roundRectPath(ctx, cx - bw / 2, topY + 12, bw, bh - 12, 6);
+      ctx.fill();
+
+      // 瓶内试剂液
+      ctx.fillStyle = r.hex;
+      ctx.globalAlpha = 0.78;
+      roundRectPath(ctx, cx - bw / 2 + 2.5, topY + 26, bw - 5, bh - 28, 4);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      // 玻璃瓶描边
+      ctx.strokeStyle = isSelected || isHovered ? '#1d4ed8' : '#64748b';
+      ctx.lineWidth = isSelected || isHovered ? 2.2 : 1.4;
+      roundRectPath(ctx, cx - bw / 2, topY + 12, bw, bh - 12, 6);
+      ctx.stroke();
+
+      // 瓶盖
+      ctx.fillStyle = r.type === 'acid' ? '#e11d48' : (r.type === 'base' ? '#0f766e' : '#0284c7');
+      roundRectPath(ctx, cx - 7, topY + 2, 14, 11, 3);
+      ctx.fill();
+
+      // 瓶身短标签
+      ctx.fillStyle = '#0f1c2e';
+      ctx.font = 'bold 9.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(r.shortName.slice(0, 3), cx, baseY - 4);
+    });
+    ctx.restore();
+  }
+
+  drawMicroIonInset(ctx, cx, cy, r, anchorX, anchorY, ph) {
+    const counts = computeIonCounts(ph, 28);
+
+    ctx.save();
+    // 放大镜与烧杯液面的虚线引线
+    ctx.strokeStyle = 'rgba(15, 118, 110, 0.52)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(anchorX, anchorY);
+    ctx.lineTo(cx - r * 0.7, cy + r * 0.25);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 烧杯取样小圆环
+    ctx.strokeStyle = '#0f766e';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(anchorX, anchorY, 8, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 显微镜外阴影与深色光学暗场底
+    ctx.shadowColor = 'rgba(15, 28, 46, 0.28)';
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = '#0b1628';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // 裁剪视野内绘制离子
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 3, 0, Math.PI * 2);
+    ctx.clip();
+
+    // 细微光学网格
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.12)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - r, cy);
+    ctx.lineTo(cx + r, cy);
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx, cy + r);
+    ctx.stroke();
+
+    // 1. 先绘制晶莹 H2O 水分子（三原子结构）
+    for (const p of this.ionParticles) {
+      if (p.kind !== 'H2O') continue;
+      const px = cx + p.x * (r - 12);
+      const py = cy + p.y * (r - 12);
+      const pulse = p.glow > 0 ? 1 + p.glow * 0.45 : 1;
+      ctx.fillStyle = p.glow > 0 ? 'rgba(125, 211, 252, 0.92)' : 'rgba(148, 184, 232, 0.42)';
+      ctx.beginPath();
+      ctx.arc(px, py, 4.2 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.72)';
+      ctx.beginPath();
+      ctx.arc(px - 3.6 * pulse, py - 3.2 * pulse, 2.2 * pulse, 0, Math.PI * 2);
+      ctx.arc(px + 3.6 * pulse, py - 3.2 * pulse, 2.2 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 2. 绘制红色 H+ 氢离子与蓝色 OH- 氢氧根离子
+    for (const p of this.ionParticles) {
+      if (p.kind === 'H2O') continue;
+      const px = cx + p.x * (r - 13);
+      const py = cy + p.y * (r - 13);
+      const isH = p.kind === 'H+';
+      const pr = isH ? 6.8 : 7.8;
+
+      ctx.fillStyle = isH ? '#f43f5e' : '#0ea5e9';
+      ctx.beginPath();
+      ctx.arc(px, py, pr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = isH ? '#fecdd3' : '#bae6fd';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `bold ${isH ? 8 : 7}px ui-monospace, Menlo, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(isH ? 'H⁺' : 'OH⁻', px, py + 0.4);
+    }
+
+    // 3. 中和碰撞闪光环（H+ + OH- -> H2O）
+    for (const f of this.ionFlashes) {
+      const fx = cx + f.x * (r - 12);
+      const fy = cy + f.y * (r - 12);
+      ctx.strokeStyle = `rgba(253, 224, 71, ${clamp(f.alpha, 0, 1)})`;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(fx, fy, f.r * r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 金属镜筒边框
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#0f1c2e';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 2, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 顶部与底部微观计数铭牌
+    this.drawCalloutPill(ctx, cx, cy - r - 8, '🔬 微观离子视野', '#0f1c2e', '#e0f2fe');
+    this.drawCalloutPill(ctx, cx, cy + r + 10, `H⁺:${counts.hCount}  OH⁻:${counts.ohCount}  H₂O:${counts.h2oCount}`, '#eef6ff', '#0f1c2e');
+    ctx.restore();
+  }
+
+  drawBeakerSideIonMeter(ctx, x, y, ph) {
+    const ions = computeIonCounts(ph, 28);
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    roundRectPath(ctx, x, y, 182, 166, 12);
+    ctx.fill();
+    ctx.strokeStyle = '#cfdbe8';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.fillStyle = '#0f1c2e';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('⚛️ 实时酸碱离子天平', x + 12, y + 22);
+
+    // H+ 条
+    ctx.fillStyle = '#be123c';
+    ctx.font = 'bold 10.5px ui-monospace, Menlo, sans-serif';
+    ctx.fillText(`H⁺  ${ions.hConcText}`, x + 12, y + 46);
+    ctx.fillStyle = '#ffe4e6';
+    roundRectPath(ctx, x + 12, y + 52, 158, 10, 5);
+    ctx.fill();
+    ctx.fillStyle = '#e11d48';
+    roundRectPath(ctx, x + 12, y + 52, Math.max(8, 158 * ions.hRatio), 10, 5);
+    ctx.fill();
+
+    // OH- 条
+    ctx.fillStyle = '#0369a1';
+    ctx.fillText(`OH⁻ ${ions.ohConcText}`, x + 12, y + 82);
+    ctx.fillStyle = '#e0f2fe';
+    roundRectPath(ctx, x + 12, y + 88, 158, 10, 5);
+    ctx.fill();
+    ctx.fillStyle = '#0284c7';
+    roundRectPath(ctx, x + 12, y + 88, Math.max(8, 158 * ions.ohRatio), 10, 5);
+    ctx.fill();
+
+    // 方程式与提示
+    ctx.fillStyle = '#0f1c2e';
+    roundRectPath(ctx, x + 12, y + 112, 158, 42, 8);
+    ctx.fill();
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 11px ui-monospace, Menlo, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('H⁺ + OH⁻ ──▶ H₂O', x + 91, y + 129);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '10px sans-serif';
+    ctx.fillText('点左下🔬可看微观粒子碰撞', x + 91, y + 146);
+    ctx.restore();
+  }
+
+  drawStomachComfortGauge(ctx, x, y, ph, height) {
+    const res = evaluateLifeScenario('antacid', ph, this.lab.dropsAdded);
+    const isOptimal = res.status === 'optimal';
+    const isAcid = res.status === 'tooAcid';
+    const compact = height < 120;
+
+    ctx.save();
+    ctx.fillStyle = isOptimal ? '#f0fdf4' : (isAcid ? '#fff1f2' : '#fffbeb');
+    roundRectPath(ctx, x, y, 186, height, 12);
+    ctx.fill();
+    ctx.strokeStyle = isOptimal ? '#16a34a' : (isAcid ? '#e11d48' : '#d97706');
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#0f1c2e';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText('💊 胃部酸度舒适监测', x + 93, y + 20);
+
+    if (compact) {
+      ctx.font = 'bold 13px sans-serif';
+      ctx.fillStyle = isOptimal ? '#15803d' : (isAcid ? '#be123c' : '#b45309');
+      ctx.fillText(res.label, x + 93, y + 48);
+      ctx.font = 'bold 10.5px ui-monospace, Menlo, sans-serif';
+      ctx.fillStyle = '#334155';
+      ctx.fillText(`pH ${ph.toFixed(2)} ｜ 目标 4.5–6.5`, x + 93, y + 72);
+    } else {
+      // 友好胃部图标
+      const cy = y + 76;
+      ctx.fillStyle = isOptimal ? '#bbf7d0' : (isAcid ? '#fecdd3' : '#fde68a');
+      ctx.beginPath();
+      ctx.arc(x + 93, cy, 34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = '28px sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(isOptimal ? '😊' : (isAcid ? '😣' : '🧐'), x + 93, cy + 2);
+      ctx.textBaseline = 'alphabetic';
+
+      ctx.font = 'bold 12.5px sans-serif';
+      ctx.fillStyle = isOptimal ? '#15803d' : (isAcid ? '#be123c' : '#b45309');
+      ctx.fillText(res.label, x + 93, y + 132);
+
+      ctx.font = 'bold 11px ui-monospace, Menlo, sans-serif';
+      ctx.fillStyle = '#334155';
+      ctx.fillText(`舒适消化区：pH 4.50–6.50`, x + 93, y + 154);
+    }
+    ctx.restore();
+  }
+
+  drawAcidRainCloud(ctx, cx, cy, showCloudBody = true) {
+    ctx.save();
+    if (showCloudBody) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.beginPath();
+      ctx.arc(cx - 22, cy, 16, 0, Math.PI * 2);
+      ctx.arc(cx, cy - 8, 20, 0, Math.PI * 2);
+      ctx.arc(cx + 24, cy, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 9.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('酸雨监测云', cx, cy + 3);
+    }
+
+    // 酸雨下落线
+    for (const rd of this.rainDrops) {
+      ctx.strokeStyle = `rgba(225, 29, 72, ${clamp(rd.alpha, 0, 1)})`;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(rd.x, rd.y);
+      ctx.lineTo(rd.x - 3, rd.y + 10);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  drawGardenSprout(ctx, x, baseY, ph, range = [6.5, 7.5], scale = 1.0) {
+    const healthy = ph >= range[0] && ph <= range[1];
+    const isAcid = ph < range[0];
+    const droop = healthy ? 0 : (isAcid ? 18 : 13);
+
+    ctx.save();
+    ctx.translate(x, baseY);
+    ctx.scale(scale, scale);
+
     ctx.fillStyle = '#d97706';
     ctx.beginPath();
-    ctx.moveTo(x - 36, baseY - 56);
-    ctx.lineTo(x + 36, baseY - 56);
-    ctx.lineTo(x + 26, baseY);
-    ctx.lineTo(x - 26, baseY);
+    ctx.moveTo(-36, -56);
+    ctx.lineTo(36, -56);
+    ctx.lineTo(26, 0);
+    ctx.lineTo(-26, 0);
     ctx.closePath();
     ctx.fill();
     ctx.fillStyle = '#b45309';
-    roundRectPath(ctx, x - 42, baseY - 66, 84, 14, 5);
+    roundRectPath(ctx, -42, -66, 84, 14, 5);
     ctx.fill();
 
-    // 嫩茎与叶子
-    const stemTopX = x + droop * 0.7;
-    const stemTopY = baseY - 122 + droop;
+    const stemTopX = droop * 0.7;
+    const stemTopY = -122 + droop;
     ctx.strokeStyle = healthy ? '#16a34a' : '#84a98c';
     ctx.lineWidth = 5;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(x, baseY - 64);
-    ctx.quadraticCurveTo(x + droop * 0.2, baseY - 94, stemTopX, stemTopY);
+    ctx.moveTo(0, -64);
+    ctx.quadraticCurveTo(droop * 0.2, -94, stemTopX, stemTopY);
     ctx.stroke();
 
-    // 左右叶片
     ctx.fillStyle = healthy ? '#22c55e' : '#a3b18a';
     ctx.beginPath();
     ctx.ellipse(stemTopX - 18, stemTopY + 12, 18, 9, healthy ? -0.35 : 0.45, 0, Math.PI * 2);
@@ -2023,7 +3542,6 @@ class AcidBaseLabGame {
     ctx.ellipse(stemTopX + 18, stemTopY + 10, 18, 9, healthy ? 0.35 : 0.75, 0, Math.PI * 2);
     ctx.fill();
 
-    // 中性开花！
     if (healthy) {
       ctx.fillStyle = '#facc15';
       for (let i = 0; i < 5; i++) {
@@ -2037,27 +3555,36 @@ class AcidBaseLabGame {
       ctx.arc(stemTopX, stemTopY - 8, 4.5, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
 
+    ctx.save();
     ctx.fillStyle = healthy ? '#15803d' : '#9a3412';
-    ctx.font = 'bold 12px sans-serif';
+    ctx.font = 'bold 11.5px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(healthy ? '🌱 嫩芽恢复生机！' : '🥀 土壤酸碱不适', x, baseY + 20);
+    ctx.fillText(healthy ? '🌱 嫩芽恢复生机！' : (isAcid ? '🥀 土壤偏酸发蔫' : '⚠️ 土壤偏碱不适'), x, baseY + 20);
     ctx.restore();
   }
 
-  drawDropper(ctx, x, topY, liquidColor) {
+  drawDropper(ctx, x, topY, liquidColor, showDragHint = false) {
     const squeeze = this.dropper.squeeze * 3.5;
     ctx.save();
-    // 红色/紫红橡皮吸头
-    ctx.fillStyle = '#ef4444';
+
+    if (showDragHint && !this.dropper.dragging) {
+      ctx.fillStyle = 'rgba(15, 28, 46, 0.08)';
+      roundRectPath(ctx, x - 18, topY - 4, 36, 30, 12);
+      ctx.fill();
+    }
+
+    // 红色胶头
+    ctx.fillStyle = this.dropper.dragging ? '#dc2626' : '#ef4444';
     ctx.beginPath();
     ctx.ellipse(x, topY + 12, 11 - squeeze, 15, 0, 0, Math.PI * 2);
     ctx.fill();
 
     // 玻璃滴管身
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 2;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+    ctx.strokeStyle = this.dropper.dragging ? '#1d4ed8' : '#334155';
+    ctx.lineWidth = this.dropper.dragging ? 2.4 : 2;
     ctx.beginPath();
     ctx.moveTo(x - 6, topY + 24);
     ctx.lineTo(x + 6, topY + 24);
@@ -2069,7 +3596,7 @@ class AcidBaseLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 管内指示液
+    // 管内滴液
     ctx.fillStyle = liquidColor;
     ctx.beginPath();
     ctx.moveTo(x - 4.5, topY + 34);
@@ -2078,6 +3605,13 @@ class AcidBaseLabGame {
     ctx.lineTo(x - 3, topY + 48);
     ctx.closePath();
     ctx.fill();
+
+    if (this.dropper.dragging) {
+      const hint = this.dropper.hoverTarget?.kind === 'bottle'
+        ? `吸取 ${REAGENTS[this.dropper.hoverTarget.id]?.shortName || ''}`
+        : (this.dropper.hoverTarget?.kind === 'beaker' ? '松手滴入 +1 滴' : '拖到烧杯上方松手');
+      this.drawCalloutPill(ctx, x, topY - 12, hint, '#ffffff', '#1d4ed8');
+    }
     ctx.restore();
   }
 
@@ -2104,12 +3638,11 @@ class AcidBaseLabGame {
     const rx = computeCO2Reaction({ bakingSodaSpoons: spoons, vinegarMl: vinegar });
     const active = Boolean(this.lab.reactTriggered && rx.hasReaction);
 
-    // 顶部标题说明条
     ctx.save();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-    roundRectPath(ctx, 36, 14, W - 72, 36, 12);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    roundRectPath(ctx, 36, 14, W - 72, 36, 10);
     ctx.fill();
-    ctx.strokeStyle = '#fed7aa';
+    ctx.strokeStyle = '#fdba74';
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.fillStyle = '#9a3412';
@@ -2122,26 +3655,25 @@ class AcidBaseLabGame {
     ctx.fillText(banner, W / 2, 32);
     ctx.restore();
 
-    // 右侧 CO2 产量仪表柱
     this.drawCO2MeterCard(ctx, 520, 124, active ? rx.co2VolumeMl : 0, rx);
 
-    // 锥形瓶本体（带气球模式时瓶座略微下沉，为 100% 大气球留出充裕顶空）
     const flaskBaseY = withBalloon ? 364 : baseY;
     this.drawConicalFlask(ctx, cx, flaskBaseY, spoons, vinegar, active, rx);
 
-    // 如果带气球，在瓶口画弹性气球！
     if (withBalloon) {
       this.drawFlaskBalloon(ctx, cx, flaskBaseY - 154, this.animBalloonRatio, active);
     }
 
-    // 气泡粒子
+    if (this.microIonEnabled) {
+      this.drawMicroIonInset(ctx, 118, 200, 60, cx - 32, flaskBaseY - 44, this.getCO2FlaskPH());
+    }
+
     this.drawBubbles(ctx);
   }
 
   drawConicalFlask(ctx, cx, baseY, spoons, vinegar, active, rx) {
     ctx.save();
 
-    // 锥形瓶内部裁剪区域
     const flaskPath = () => {
       ctx.beginPath();
       ctx.moveTo(cx - 22, baseY - 154);
@@ -2155,13 +3687,11 @@ class AcidBaseLabGame {
       ctx.closePath();
     };
 
-    // 阴影
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.1)';
+    ctx.fillStyle = 'rgba(15, 28, 46, 0.1)';
     ctx.beginPath();
     ctx.ellipse(cx, baseY + 4, 68, 7, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 内部白醋液面 & 小苏打白粉堆 & 冒泡白沫
     ctx.save();
     flaskPath();
     ctx.clip();
@@ -2172,7 +3702,6 @@ class AcidBaseLabGame {
       ctx.fillStyle = active ? 'rgba(254, 243, 199, 0.9)' : 'rgba(254, 249, 195, 0.82)';
       ctx.fillRect(cx - 80, topY, 160, liqH + 6);
 
-      // 泡沫层
       if (active) {
         const foamH = 10 + rx.fizzIntensity * 24;
         ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
@@ -2185,7 +3714,6 @@ class AcidBaseLabGame {
       }
     }
 
-    // 底部白色小苏打粉末堆（若白醋不够会看到明显残留小苏打）
     const remainingSoda = active
       ? Math.max(0, spoons - vinegar / 20)
       : spoons;
@@ -2203,26 +3731,22 @@ class AcidBaseLabGame {
       ctx.stroke();
     }
 
-    // 锥形瓶内淡蓝 CO2 气体微光
     if (active) {
       ctx.fillStyle = `rgba(186, 230, 253, ${0.18 + rx.fizzIntensity * 0.22})`;
       ctx.fillRect(cx - 75, baseY - 154, 150, 110);
     }
     ctx.restore();
 
-    // 玻璃轮廓
     flaskPath();
-    ctx.strokeStyle = '#475569';
+    ctx.strokeStyle = '#334155';
     ctx.lineWidth = 3;
     ctx.stroke();
 
-    // 瓶口环
     ctx.fillStyle = '#ffffff';
     roundRectPath(ctx, cx - 26, baseY - 158, 52, 9, 4);
     ctx.fill();
     ctx.stroke();
 
-    // 玻璃反光
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
     ctx.lineWidth = 4;
     ctx.lineCap = 'round';
@@ -2236,13 +3760,11 @@ class AcidBaseLabGame {
 
   drawFlaskBalloon(ctx, neckX, neckY, ratio, active) {
     ctx.save();
-    // 气球橡胶领口套在瓶口
     ctx.fillStyle = '#e11d48';
     roundRectPath(ctx, neckX - 24, neckY - 8, 48, 12, 5);
     ctx.fill();
 
     if (ratio <= 0.04) {
-      // 未充气时自然垂在瓶口一侧的瘪气球
       ctx.fillStyle = '#f43f5e';
       ctx.beginPath();
       ctx.moveTo(neckX - 10, neckY - 6);
@@ -2257,7 +3779,6 @@ class AcidBaseLabGame {
       return;
     }
 
-    // 充气膨胀的饱满气球（控制在顶栏下方，即使 100% 充满也绝不遮挡顶部信息条）
     const wobble = this.reducedMotion ? 0 : Math.sin(this.time * 4) * 2;
     const rx = 18 + ratio * 42;
     const ry = 20 + ratio * 44;
@@ -2276,13 +3797,11 @@ class AcidBaseLabGame {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // 气球高光
     ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
     ctx.beginPath();
     ctx.ellipse(neckX - rx * 0.36, cy - ry * 0.3, rx * 0.2, ry * 0.3, -0.4, 0, Math.PI * 2);
     ctx.fill();
 
-    // 气球中心 CO2 标识
     if (ratio >= 0.4) {
       ctx.fillStyle = '#ffffff';
       ctx.font = `bold ${Math.round(13 + ratio * 7)}px sans-serif`;
@@ -2300,9 +3819,9 @@ class AcidBaseLabGame {
   drawCO2MeterCard(ctx, x, y, volumeMl, rx) {
     ctx.save();
     ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
-    roundRectPath(ctx, x, y, 134, 178, 14);
+    roundRectPath(ctx, x, y, 134, 178, 12);
     ctx.fill();
-    ctx.strokeStyle = '#fed7aa';
+    ctx.strokeStyle = '#fdba74';
     ctx.lineWidth = 1.6;
     ctx.stroke();
 
@@ -2311,7 +3830,6 @@ class AcidBaseLabGame {
     ctx.textAlign = 'center';
     ctx.fillText('CO₂ 气体测量计', x + 67, y + 22);
 
-    // 竖直量筒柱
     const barX = x + 46;
     const barY = y + 36;
     const barW = 42;
@@ -2335,12 +3853,12 @@ class AcidBaseLabGame {
     roundRectPath(ctx, barX, barY, barW, barH, 8);
     ctx.stroke();
 
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 15px sans-serif';
+    ctx.fillStyle = '#0f1c2e';
+    ctx.font = 'bold 14.5px ui-monospace, Menlo, sans-serif';
     ctx.fillText(`${volumeMl} mL`, x + 67, y + 154);
 
     ctx.font = 'bold 10.5px sans-serif';
-    ctx.fillStyle = '#64748b';
+    ctx.fillStyle = '#5c738f';
     const note = volumeMl === 0
       ? '尚未产生气体'
       : (rx.limitingReagent === 'balanced' ? '配比均衡 ✓' : (rx.limitingReagent === 'bakingSoda' ? '缺小苏打' : '缺白醋'));
@@ -2358,15 +3876,14 @@ class AcidBaseLabGame {
     const poured = Boolean(this.lab.poured && rx.hasReaction);
     const pp = poured ? this.pourProgress : 0;
 
-    // 顶部提示栏
     ctx.save();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
-    roundRectPath(ctx, 32, 14, W - 64, 34, 12);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    roundRectPath(ctx, 32, 14, W - 64, 34, 10);
     ctx.fill();
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = '#cfdbe8';
     ctx.lineWidth = 1.4;
     ctx.stroke();
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = '#0f1c2e';
     ctx.font = 'bold 12.5px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -2378,7 +3895,6 @@ class AcidBaseLabGame {
     ctx.fillText(topMsg, W / 2, 31);
     ctx.restore();
 
-    // 左侧：CO2 发生锥形瓶（倾倒时向右上方倾斜，瓶口精准对准阶梯烧杯杯口！）
     const easePour = pp > 0 ? Math.sin(Math.min(1, pp * 1.65) * Math.PI * 0.5) : 0;
     const tilt = easePour * 0.94;
     const shiftX = easePour * 102;
@@ -2396,15 +3912,12 @@ class AcidBaseLabGame {
 
     this.drawBubbles(ctx);
 
-    // 右侧：宽口阶梯蜡烛玻璃烧杯
     const bkLeft = 406;
     const bkRight = 628;
     const bkTop = 148;
     const bkBottom = 338;
     const bkW = bkRight - bkLeft;
-    const bkH = bkBottom - bkTop;
 
-    // 倾倒时的可见淡蓝 CO2 气瀑流（从瓶口实时流出并沉降到烧杯底部）
     if (poured && pp > 0.1) {
       ctx.save();
       const gradStream = ctx.createLinearGradient(mouthX, mouthY, 434, 330);
@@ -2418,11 +3931,9 @@ class AcidBaseLabGame {
       ctx.quadraticCurveTo(mouthX + 20, mouthY + 34, 430, 326);
       ctx.stroke();
 
-      // 气体沉降粒子箭点
       ctx.fillStyle = 'rgba(14, 165, 233, 0.68)';
       for (let i = 0; i < 6; i++) {
-        const phase = ((this.time * 1.4 + i * 0.17) % 1);
-        const t = phase;
+        const t = ((this.time * 1.4 + i * 0.17) % 1);
         const inv = 1 - t;
         const cpx = mouthX + 20;
         const cpy = mouthY + 34;
@@ -2435,7 +3946,6 @@ class AcidBaseLabGame {
       ctx.restore();
     }
 
-    // 烧杯内底部逐渐升高的无色（淡青可视化）CO2 沉降层
     if (poured) {
       const targetLayerH = rx.extinguishedHighCandle
         ? 162
@@ -2462,7 +3972,6 @@ class AcidBaseLabGame {
       }
     }
 
-    // 阶梯台座（矮台 + 高台）
     ctx.save();
     ctx.fillStyle = '#cbd5e1';
     ctx.fillRect(450, 314, 52, 22);
@@ -2473,14 +3982,12 @@ class AcidBaseLabGame {
     ctx.strokeRect(530, 260, 52, 76);
     ctx.restore();
 
-    // 矮蜡烛与高蜡烛实时火焰状态（保证矮先灭、高后灭！）
     const lowOut = poured && rx.extinguishedLowCandle && pp >= 0.36;
     const highOut = poured && rx.extinguishedHighCandle && pp >= 0.72;
 
     this.drawCandle(ctx, 476, 314, 44, !lowOut, '矮蜡烛');
     this.drawCandle(ctx, 556, 260, 54, !highOut, '高蜡烛');
 
-    // 先后熄灭顺序醒目标签
     if (lowOut) {
       this.drawCalloutPill(ctx, 476, 236, '① 矮蜡烛先灭！', '#dc2626', '#fee2e2');
     }
@@ -2490,9 +3997,8 @@ class AcidBaseLabGame {
       this.drawCalloutPill(ctx, 556, 166, '🔥 高蜡烛继续燃烧', '#15803d', '#dcfce7');
     }
 
-    // 玻璃烧杯外框与高光
     ctx.save();
-    ctx.strokeStyle = '#475569';
+    ctx.strokeStyle = '#334155';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(bkLeft - 6, bkTop);
@@ -2511,28 +4017,25 @@ class AcidBaseLabGame {
     ctx.lineTo(bkLeft + 10, bkBottom - 16);
     ctx.stroke();
 
-    // 烧杯下方标签
     ctx.fillStyle = '#ffffff';
     roundRectPath(ctx, bkLeft + 46, 350, bkW - 92, 24, 8);
     ctx.fill();
     ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = 1.4;
     ctx.stroke();
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = '#0f1c2e';
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('阶梯蜡烛玻璃烧杯', bkLeft + bkW / 2, 362);
     ctx.restore();
 
-    // 青烟粒子
     this.drawSmokes(ctx);
   }
 
   drawCandle(ctx, cx, baseY, height, lit, label) {
     const topY = baseY - height;
     ctx.save();
-    // 蜡烛柱体
     const grad = ctx.createLinearGradient(cx - 12, 0, cx + 12, 0);
     grad.addColorStop(0, '#fffbeb');
     grad.addColorStop(0.5, '#fef3c7');
@@ -2544,7 +4047,6 @@ class AcidBaseLabGame {
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    // 烛芯
     ctx.strokeStyle = '#1e293b';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -2557,7 +4059,6 @@ class AcidBaseLabGame {
       const fx = cx + flicker * 0.5;
       const fy = topY - 19;
 
-      // 暖光晕
       const halo = ctx.createRadialGradient(fx, fy, 3, fx, fy, 28);
       halo.addColorStop(0, 'rgba(251, 191, 36, 0.55)');
       halo.addColorStop(1, 'rgba(251, 191, 36, 0)');
@@ -2566,7 +4067,6 @@ class AcidBaseLabGame {
       ctx.arc(fx, fy, 28, 0, Math.PI * 2);
       ctx.fill();
 
-      // 外焰（橙黄）
       ctx.fillStyle = '#f97316';
       ctx.beginPath();
       ctx.moveTo(cx, topY - 6);
@@ -2574,7 +4074,6 @@ class AcidBaseLabGame {
       ctx.quadraticCurveTo(cx + 11, topY - 16, cx, topY - 6);
       ctx.fill();
 
-      // 内焰（亮黄白）
       ctx.fillStyle = '#fef08a';
       ctx.beginPath();
       ctx.moveTo(cx, topY - 8);
@@ -2592,7 +4091,7 @@ class AcidBaseLabGame {
 
   drawCalloutPill(ctx, cx, cy, text, fg, bg) {
     ctx.save();
-    ctx.font = 'bold 11px sans-serif';
+    ctx.font = 'bold 10.5px sans-serif';
     const w = ctx.measureText(text).width + 16;
     ctx.fillStyle = bg;
     roundRectPath(ctx, cx - w / 2, cy - 11, w, 22, 99);

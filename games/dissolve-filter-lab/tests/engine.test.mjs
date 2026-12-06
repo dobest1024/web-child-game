@@ -5,7 +5,13 @@ import {
   SEPARATION_TOOLS,
   PURIFIER_MATERIALS,
   IDEAL_PURIFIER_ORDER,
+  CHROMATOGRAPHY_INKS,
   computeDissolveRate,
+  computeSolubilityGramsPer100mL,
+  computeSolubilityCurvePoints,
+  computeCoolingCrystals,
+  computeWaterQualityMetrics,
+  computeChromatographyBands,
   createMixtureState,
   applySeparationStep,
   evaluatePurifierLayers,
@@ -297,6 +303,148 @@ test('Dissolve, Separation & Water Purifier Lab Engine', async (t) => {
     for (const item of VOICE_SCRIPTS) {
       assert.ok(typeof item.key === 'string' && item.key.length > 0);
       assert.ok(typeof item.text === 'string' && item.text.length >= 12);
+    }
+  });
+
+  await t.test('computeSolubilityGramsPer100mL contrasts flat NaCl vs steep sugar and dramatic KNO3', () => {
+    const salt20 = computeSolubilityGramsPer100mL('salt', 20);
+    const salt80 = computeSolubilityGramsPer100mL('salt', 80);
+    const sugar20 = computeSolubilityGramsPer100mL('sugar', 20);
+    const sugar80 = computeSolubilityGramsPer100mL('sugar', 80);
+    const kno3_20 = computeSolubilityGramsPer100mL('kno3', 20);
+    const kno3_80 = computeSolubilityGramsPer100mL('kno3', 80);
+
+    // 食盐曲线平缓（升温 60°C 增幅不到 5 g）
+    assert.ok(salt80 > salt20);
+    assert.ok(salt80 - salt20 < 5, `Salt curve should be flat, got delta=${salt80 - salt20}`);
+
+    // 蔗糖溶解度高且随温度陡升
+    assert.ok(sugar80 - sugar20 > 150, `Sugar curve should be steep, got delta=${sugar80 - sugar20}`);
+
+    // 硝酸钾随温度剧烈陡增（80°C 超过 20°C 的 5 倍）
+    assert.ok(kno3_20 >= 28 && kno3_20 <= 35);
+    assert.ok(kno3_80 >= 160 && kno3_80 <= 180);
+    assert.ok(kno3_80 > kno3_20 * 5, 'KNO3 solubility at 80C should exceed 5x solubility at 20C');
+
+    // 支持别名与不溶物
+    assert.equal(computeSolubilityGramsPer100mL('NaCl', 20), salt20);
+    assert.equal(computeSolubilityGramsPer100mL('KNO3', 80), kno3_80);
+    assert.equal(computeSolubilityGramsPer100mL('sand', 80), 0);
+
+    // 曲线采样单调递增覆盖 0–100°C
+    const pts = computeSolubilityCurvePoints('kno3', 10);
+    assert.equal(pts[0].x, 0);
+    assert.equal(pts[pts.length - 1].x, 100);
+    for (let i = 1; i < pts.length; i++) {
+      assert.ok(pts[i].y > pts[i - 1].y);
+    }
+  });
+
+  await t.test('computeCoolingCrystals precipitates large KNO3 crystals vs minimal NaCl crystals', () => {
+    const kno3Cool = computeCoolingCrystals({
+      soluteId: 'kno3',
+      startTempC: 80,
+      endTempC: 20,
+      dissolvedGrams: 100,
+      waterMl: 100,
+    });
+    assert.equal(kno3Cool.supersaturated, true);
+    assert.ok(kno3Cool.precipitatedGrams > 60, `Expected >60g KNO3 crystals, got ${kno3Cool.precipitatedGrams}`);
+    assert.equal(
+      Number((kno3Cool.remainingDissolvedG + kno3Cool.precipitatedGrams).toFixed(2)),
+      kno3Cool.initialDissolvedG,
+    );
+
+    // 同样从 80°C 饱和降温至 20°C，食盐仅析出极少量晶体（因此海水晒盐采用蒸发结晶）
+    const saltCool = computeCoolingCrystals('salt', 80, 20);
+    assert.equal(saltCool.supersaturated, true);
+    assert.ok(saltCool.precipitatedGrams > 0 && saltCool.precipitatedGrams < 4);
+
+    // 升温不析晶
+    const warmUp = computeCoolingCrystals({ soluteId: 'kno3', startTempC: 20, endTempC: 80, dissolvedGrams: 25 });
+    assert.equal(warmUp.supersaturated, false);
+    assert.equal(warmUp.precipitatedGrams, 0);
+  });
+
+  await t.test('computeWaterQualityMetrics distinguishes clear saltwater TDS, cloudy flour NTU, and purifier stages', () => {
+    const pure = computeWaterQualityMetrics({ mode: 'dissolve', substanceId: 'salt', addedGrams: 0, dissolvedG: 0 });
+    assert.equal(pure.rating, '清澈可测');
+    assert.ok(pure.turbidityNtu < 2);
+    assert.ok(pure.tdsPpm < 30);
+
+    // 澄清食盐水：浊度极低但 TDS 极高
+    const salty = computeWaterQualityMetrics({ mode: 'dissolve', substanceId: 'salt', addedGrams: 10, dissolvedG: 10 });
+    assert.equal(salty.rating, '清澈可测');
+    assert.ok(salty.turbidityNtu < 3);
+    assert.ok(salty.tdsPpm > 50000);
+    assert.ok(salty.concentrationPct > 8);
+
+    // 面粉悬浊液：TDS 很低但浊度极高
+    const flour = computeWaterQualityMetrics({ mode: 'dissolve', substanceId: 'flour', addedGrams: 10, dissolvedG: 0 });
+    assert.equal(flour.rating, '浑浊');
+    assert.ok(flour.turbidityNtu > 100);
+    assert.ok(flour.tdsPpm < 50);
+
+    // 多层净水瓶逐级采样：顶层污水 → 粗砂 → 细砂 → 出水口，浊度逐级骤降
+    const topRaw = computeWaterQualityMetrics({
+      mode: 'purifier',
+      zone: 'rawTop',
+      purifierLayers: IDEAL_PURIFIER_ORDER,
+      purifierWaterType: 'coloredMud',
+    });
+    const afterPebbles = computeWaterQualityMetrics({
+      mode: 'purifier',
+      zone: 'layer',
+      stageIndex: 0,
+      purifierLayers: IDEAL_PURIFIER_ORDER,
+      purifierWaterType: 'coloredMud',
+    });
+    const afterFine = computeWaterQualityMetrics({
+      mode: 'purifier',
+      zone: 'layer',
+      stageIndex: 2,
+      purifierLayers: IDEAL_PURIFIER_ORDER,
+      purifierWaterType: 'coloredMud',
+    });
+    const outlet = computeWaterQualityMetrics({
+      mode: 'purifier',
+      zone: 'outlet',
+      purifierLayers: IDEAL_PURIFIER_ORDER,
+      purifierWaterType: 'coloredMud',
+    });
+
+    assert.equal(topRaw.rating, '浑浊');
+    assert.ok(afterPebbles.turbidityNtu < topRaw.turbidityNtu);
+    assert.ok(afterFine.turbidityNtu < afterPebbles.turbidityNtu);
+    assert.ok(outlet.turbidityNtu < afterFine.turbidityNtu);
+    assert.equal(outlet.rating, '清澈可测');
+    assert.ok(outlet.tdsPpm < topRaw.tdsPpm);
+  });
+
+  await t.test('computeChromatographyBands separates ink pigments with accurate Rf values', () => {
+    assert.equal(Object.keys(CHROMATOGRAPHY_INKS).length, 3);
+    for (const inkId of ['blackMarker', 'spinach', 'purpleFood']) {
+      const start = computeChromatographyBands(inkId, 0);
+      assert.equal(start.solventFrontMm, 0);
+      assert.equal(start.separated, false);
+
+      const mid = computeChromatographyBands(inkId, 0.5);
+      const end = computeChromatographyBands(inkId, 1.0);
+      assert.equal(end.separated, true);
+      assert.equal(end.solventFrontMm, 100);
+      assert.ok(end.bands.length >= 3);
+
+      // 色带按 Rf 从高到低排列，且严格在 0 < Rf < 1 区间内，随 progress 单调上升
+      for (let i = 0; i < end.bands.length; i++) {
+        const bMid = mid.bands[i];
+        const bEnd = end.bands[i];
+        assert.ok(bEnd.rf > 0 && bEnd.rf < 1);
+        assert.ok(bEnd.distanceMm > bMid.distanceMm);
+        assert.equal(bEnd.measuredRf, bEnd.rf);
+        if (i > 0) {
+          assert.ok(end.bands[i - 1].rf > bEnd.rf, `${inkId}: bands should be ordered top-to-bottom by Rf`);
+        }
+      }
     }
   });
 });

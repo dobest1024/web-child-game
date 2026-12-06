@@ -14,7 +14,7 @@ export const SANDBOX_MODE = {
   controls: ['sandboxTankMode', 'liquidSelect', 'saltShaker', 'objectTray', 'clayShape', 'marbleLoader'],
   availableLiquids: ['oil', 'water', 'saltwater', 'honey'],
   availableObjects: ['foam', 'wood', 'ice', 'egg', 'clayBall', 'clayBoat', 'stone', 'iron'],
-  question: '自由实验台已就绪！随意切换单液水箱或四层密度彩虹塔，投放不同物体、加盐调密度、捏船装弹珠，打开受力箭头自由探索浮力奥秘吧！',
+  question: '自由实验台已就绪！随意切换单液水箱、四层密度彩虹塔、阿基米德弹簧测力计溢水杯或潜水艇压载水舱，拖动物块与探针深度探究浮力奥秘！',
   initialState: {
     tankMode: 'single',
     liquid: 'saltwater',
@@ -23,6 +23,11 @@ export const SANDBOX_MODE = {
     activeObject: 'egg',
     boatShape: 65,
     marbleCount: 0,
+    archBlock: 'aluminum',
+    archCustomDensity: 2.00,
+    archImmersion: 0,
+    subBallast: 0.35,
+    subLiquid: 'water',
     testedObjects: ['egg'],
     selectedChoice: '',
   },
@@ -37,7 +42,19 @@ export const SANDBOX_MODE = {
       id: 'rainbow_tower',
       label: '🌈 四层密度塔',
       state: { tankMode: 'tower', towerLiquids: ['oil', 'water', 'saltwater', 'honey'], activeObject: 'ice', marbleCount: 0 },
-      tip: '换不同物体投进四层密度彩虹塔，看看泡沫、冰块、鸡蛋和铁块分别停在哪一层！',
+      tip: '换不同物体投进四层密度彩虹塔，并打开“密度水压探针”测测各层密度与压强！',
+    },
+    {
+      id: 'archimedes_proof',
+      label: '⚖️ 阿基米德称重验证',
+      state: { tankMode: 'archimedes', liquid: 'water', archBlock: 'aluminum', archImmersion: 0 },
+      tip: '直接向下拖动物块或滑动浸没进度条，实时验证 F浮 = G空 - F拉 = G排水！',
+    },
+    {
+      id: 'submarine_ballast',
+      label: '🚤 潜水艇压载水舱',
+      state: { tankMode: 'submarine', subBallast: 0.35, subLiquid: 'water' },
+      tip: '控制“注水下潜”与“压缩空气排水”阀门，观察潜艇平均密度越过 1.00 g/cm³ 时的动态浮沉！',
     },
     {
       id: 'heavy_ship',
@@ -560,3 +577,166 @@ export const LEVELS = [
     },
   },
 ];
+
+export const POE_PREDICTIONS = {
+  1: {
+    prompt: '铁块个头比木块小得多，把它们都放进清水箱里，谁会浮在水面？',
+    options: [
+      { id: 'small_float', label: '个头小的铁块浮起' },
+      { id: 'density_decides', label: '密度小的木块浮起、铁块沉底' },
+      { id: 'both_float', label: '两个都能浮在水面' },
+    ],
+    correctId: 'density_decides',
+    explain: '浮沉不由个头大小决定，而是由物体与液体的密度对比决定！',
+  },
+  2: {
+    prompt: '泡沫块、木块、冰块都能浮在清水上，谁的身体浸在水面下最深？',
+    options: [
+      { id: 'foam', label: '最轻的泡沫块浸得最深' },
+      { id: 'ice', label: '密度最接近清水的冰块浸得最深' },
+      { id: 'same', label: '所有浮体浸入水下的比例都一样' },
+    ],
+    correctId: 'ice',
+    explain: '漂浮时浸没比例 = ρ物 / ρ液，冰块密度最接近水，超过九成都在水下。',
+  },
+  3: {
+    prompt: '沉甸甸的小铁块与较大块的浮冰放入清水中，谁让液面刻度上升得更高？',
+    options: [
+      { id: 'iron', label: '更重的铁块水位升得更高' },
+      { id: 'ice', label: '浸入水下体积更大的冰块水位更高' },
+      { id: 'equal', label: '水位上升高度完全相同' },
+    ],
+    correctId: 'ice',
+    explain: '液面上升量等于浸入水中的排水体积 V排，浮冰排水远大于小铁块！',
+  },
+  4: {
+    prompt: '把清水里漂浮着的冰块换放进食用油中，你预测冰块会……',
+    options: [
+      { id: 'higher', label: '浮得比在清水里更高' },
+      { id: 'same', label: '浸入深度保持不变' },
+      { id: 'sink', label: '沉到食用油杯底' },
+    ],
+    correctId: 'sink',
+    explain: '食用油密度小于冰块，同一块冰在油里失去足够浮力就会沉底。',
+  },
+  5: {
+    prompt: '把生鸡蛋放进清水中再不断加盐，它会……',
+    options: [
+      { id: 'stay_bottom', label: '一直牢牢沉在杯底' },
+      { id: 'rise_float', label: '先慢慢悬浮，再浮出水面' },
+      { id: 'shrink', label: '体积缩小沉得更紧' },
+    ],
+    correctId: 'rise_float',
+    explain: '加盐使液体密度不断升高，浮力逐步追上并超过鸡蛋重力！',
+  },
+  6: {
+    prompt: '想让高高浮在浓盐水面的生鸡蛋稳稳停在水中央“悬浮”，需要……',
+    options: [
+      { id: 'more_salt', label: '继续多加盐让液体更浓' },
+      { id: 'dilute_match', label: '加清水稀释，让液体密度刚好等于鸡蛋密度' },
+      { id: 'push_down', label: '用手往下按一下就会停在中间' },
+    ],
+    correctId: 'dilute_match',
+    explain: '只有当 ρ液 = ρ物 时，F浮 恰好等于 G重，物体才能悬浮在任意深度。',
+  },
+  7: {
+    prompt: '把蜂蜜、清水、食用油按任意先后顺序倒进量筒，它们最终会……',
+    options: [
+      { id: 'mix', label: '彻底混合成同一种颜色' },
+      { id: 'pour_order', label: '按倒入先后顺序堆叠' },
+      { id: 'density_order', label: '自动按密度从大到小由底到顶分层' },
+    ],
+    correctId: 'density_order',
+    explain: '互不相溶的液体会按密度自然分层：底蜂蜜、中清水、顶食用油。',
+  },
+  8: {
+    prompt: '把生鸡蛋放进“油 / 清水 / 浓盐水 / 蜂蜜”四层密度塔，它最终会停在……',
+    options: [
+      { id: 'top_oil', label: '最顶层的食用油表面' },
+      { id: 'water_salt', label: '清水与浓盐水的交界处' },
+      { id: 'bottom', label: '一路沉到蜂蜜最底部' },
+    ],
+    correctId: 'water_salt',
+    explain: '鸡蛋比清水密会沉过清水层，但比浓盐水轻，刚好停在两层交界处！',
+  },
+  9: {
+    prompt: '把同一块沉底的橡皮泥捏成空心小船，总重量丝毫未减，放进水中会……',
+    options: [
+      { id: 'still_sink', label: '重量没变，所以肯定还会沉底' },
+      { id: 'float_now', label: '排水空间大大增加，自己浮出水面' },
+      { id: 'water_drop', label: '会让水箱液面反而下降' },
+    ],
+    correctId: 'float_now',
+    explain: '空心船体包裹空气增大排水体积 V排，使平均密度小于水而漂浮。',
+  },
+  10: {
+    prompt: '往漂浮的橡皮泥小船里一颗颗放入玻璃弹珠，小船的吃水深度与浮力会……',
+    options: [
+      { id: 'deeper_more', label: '吃水变深，排开更多水，浮力随之增大' },
+      { id: 'unchanged', label: '吃水深度和浮力都保持不变' },
+      { id: 'higher', label: '小船反而会浮得更高' },
+    ],
+    correctId: 'deeper_more',
+    explain: '漂浮物体满足 F浮 = G总，装货增重后必须加深吃水以换取更大浮力。',
+  },
+  11: {
+    prompt: '想让同一块橡皮泥做成的小船装载更多玻璃弹珠不下沉，最有效的办法是……',
+    options: [
+      { id: 'make_solid', label: '把船壁捏厚、船舱变小' },
+      { id: 'expand_hull', label: '把船身捏得更宽更深，扩大船舱容积' },
+      { id: 'stack_high', label: '把弹珠堆成高塔放进小碗里' },
+    ],
+    correctId: 'expand_hull',
+    explain: '船舱排水容积越大，能提供的最大浮力越大，载重极限就越高！',
+  },
+  12: {
+    prompt: '实心铁块一秒沉底，可万吨钢铁巨轮却能载货远航，核心秘密在于……',
+    options: [
+      { id: 'lighter_steel', label: '造船把钢铁本身的材料密度变轻了' },
+      { id: 'huge_displacement', label: '空心大船体排开海量海水，获得巨大浮力' },
+      { id: 'fast_speed', label: '全靠螺旋桨高速向前冲才能不沉' },
+    ],
+    correctId: 'huge_displacement',
+    explain: '钢铁巨轮靠庞大的空心排水体积排开数万吨海水，使 F浮 ≥ G总。',
+  },
+  sandbox_single: {
+    prompt: '如果你直接用手把漂浮的木块按进水箱更深处，水的液面与浮力会……',
+    options: [
+      { id: 'both_rise', label: '液面继续升高，向上的浮力也不断变大' },
+      { id: 'stay_same', label: '浮力不再变化，很容易按到底' },
+      { id: 'buoy_drop', label: '按得越深，浮力反而越小' },
+    ],
+    correctId: 'both_rise',
+    explain: '浸入水中的体积 V排 越大，液面越高、浮力 F浮 越大，松手后会弹回水面！',
+  },
+  sandbox_tower: {
+    prompt: '在四层密度塔里，用探针从顶层食用油一直向下拖到蜂蜜底部，静水压强会……',
+    options: [
+      { id: 'same_everywhere', label: '每一层深度不同，但压强都差不多' },
+      { id: 'grow_faster', label: '随深度增加而增大，且进入高密度层后增长更快' },
+      { id: 'drop_bottom', label: '到了最底层蜂蜜反而变小' },
+    ],
+    correctId: 'grow_faster',
+    explain: '液体压强 P = Σρgh，深度越深、下方液体密度越大，静水压强上升越迅猛！',
+  },
+  sandbox_archimedes: {
+    prompt: '把挂在弹簧测力计上的金属块缓慢浸入盛满水的溢水杯，弹簧读数减小值与溢出的水重会……',
+    options: [
+      { id: 'scale_up', label: '弹簧读数变大，溢出的水比浮力轻' },
+      { id: 'exact_equal', label: '读数减小量 G空 - F拉 正好等于溢出水的重力 G排水' },
+      { id: 'no_change', label: '金属块沉入水后弹簧读数不会改变' },
+    ],
+    correctId: 'exact_equal',
+    explain: '阿基米德定量定律：F浮 = G空 - F拉 = G排水，三者精确相等！',
+  },
+  sandbox_submarine: {
+    prompt: '打开潜水艇压载水舱阀门持续注水时，潜水艇的总质量、平均密度与状态会……',
+    options: [
+      { id: 'rise_up', label: '平均密度减小，潜艇快速上浮' },
+      { id: 'dive_down', label: '总质量与平均密度增大，超过水密度后下潜' },
+      { id: 'never_sink', label: '外壳体积不变，所以永远浮在水面' },
+    ],
+    correctId: 'dive_down',
+    explain: '潜艇体积不变，靠压载水舱注水增重下潜、压缩空气排水减重上浮，精准调至 ρ艇 = ρ液 即可悬浮！',
+  },
+};

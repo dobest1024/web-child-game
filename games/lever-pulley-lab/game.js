@@ -1,17 +1,37 @@
-// 杠杆与滑轮实验室 (lever-pulley-lab) - 实时物理画布、交互控制与关卡管理
+// 杠杆与滑轮实验室 (lever-pulley-lab) - Pro 虚拟力学实验台（杠杆 / 三类杠杆工坊 / 滑轮树屋与效率）
 import {
   BEAM_MIN_POS,
   BEAM_MAX_POS,
+  LEVER_NOTCH_CM,
   LEVER_TYPE_INFO,
+  LEVER_CLASS_GROUPS,
+  LEVER_CLASS_TOOLS,
+  REAL_PULLEY_DEFAULTS,
   PULLEY_CONFIGS,
   evaluateLever,
   evaluatePulley,
+  evaluateLeverTool,
+  computeLeverForceCurve,
+  computePulleyComparisonCurve,
+  computeLeverWorkMetrics,
   evaluateMission,
   calculateStars,
   sanitizeProgress,
 } from './engine.js';
-import { CHAPTERS, LEVELS, SANDBOX_MODE } from './levels.js';
+import { CHAPTERS, LEVELS, SANDBOX_MODE, POE_PROMPTS } from './levels.js';
 import { sound } from './audio.js';
+import {
+  drawPrecisionSpringDynamometer,
+  drawLeverToolStage,
+} from './lever-tools-renderer.js';
+import {
+  initLabWorkbench,
+  createTimeController,
+  createLiveChart,
+  createDataNotebook,
+  createPredictGate,
+  createCanvasProbe,
+} from '/portal/lab-kit/lab-kit.js';
 
 const STORAGE_KEY = 'lpi:lever-pulley-lab';
 const W = 660;
@@ -56,10 +76,20 @@ function cloneWeights(weights) {
   return (weights || []).map((w) => ({ ...w }));
 }
 
+function distToSegment(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return Math.hypot(px - x1, py - y1);
+  const t = clamp(((px - x1) * dx + (py - y1) * dy) / lenSq, 0, 1);
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
 class LeverPulleyLabGame {
   constructor() {
     this.progress = this.loadProgress();
     this.sandboxActive = false;
+    this.workshopActive = false;
     this.sandboxSubMode = 'lever'; // 'lever' | 'pulley'
     this.levelIdx = 0;
 
@@ -77,7 +107,7 @@ class LeverPulleyLabGame {
 
     // 实时实验状态
     this.lab = {
-      mode: 'lever',
+      mode: 'lever', // 'lever' | 'pulley' | 'leverTool'
       fulcrumPos: 5,
       weights: [],
       pulleyType: 'fixed',
@@ -87,9 +117,24 @@ class LeverPulleyLabGame {
       maxScaleN: 10,
       animal: 'panda',
       selectedChoice: '',
+      realPhysics: false,
+      movablePulleyWeightN: REAL_PULLEY_DEFAULTS.movablePulleyWeightN,
+      frictionCoeff: REAL_PULLEY_DEFAULTS.frictionCoeff,
     };
 
-    // 动画与拖拽状态
+    // 三类杠杆工坊状态
+    const defaultTool = LEVER_CLASS_TOOLS[0];
+    this.toolState = {
+      toolId: defaultTool.id,
+      loadN: defaultTool.defaultLoadN,
+      effortArmCm: defaultTool.effortArmCm,
+      loadArmCm: defaultTool.loadArmCm,
+      squeezeFrac: 0,
+      autoTarget: null,
+      poeRevealed: false,
+    };
+
+    // 动画、定格对照与拖拽状态
     this.currentTiltDeg = 0;
     this.wasBalanced = false;
     this.ropeOffset = 0;
@@ -102,8 +147,11 @@ class LeverPulleyLabGame {
     this.hoverWeightId = null;
     this.hoverFulcrum = false;
     this.dragging = null;
-    this.hitWeights = []; // 每帧缓存可交互钩码矩形
-    this.scaleHandleRect = null; // 滑轮弹簧测力计拉手区域
+    this.hitWeights = [];
+    this.scaleHandleRect = null;
+    this.lastRopeSegments = [];
+    this.lastToolGeom = null;
+    this.ghostSnapshot = null;
 
     this.time = 0;
     this.lastFrame = 0;
@@ -111,6 +159,8 @@ class LeverPulleyLabGame {
     this.rafId = null;
 
     this.bindDOM();
+    this.initProLabKit();
+    this.renderLeverAtlas();
     this.bindEvents();
     this.loadLevel(0);
     this.startLoop();
@@ -153,14 +203,24 @@ class LeverPulleyLabGame {
 
     this.canvas = document.getElementById('stage-canvas');
     this.ctx = this.canvas.getContext('2d');
+    this.elCanvasHint = document.getElementById('canvas-hint-chip');
 
     this.elOverlayToggle = document.getElementById('overlay-toggle-btn');
     this.elPillPrimary = document.getElementById('pill-primary');
     this.elPillSecondary = document.getElementById('pill-secondary');
     this.elPillTertiary = document.getElementById('pill-tertiary');
 
+    this.elTimebarMount = document.getElementById('timebar-mount');
+    this.elPredictMount = document.getElementById('predict-mount');
+
     this.elPanelTitle = document.getElementById('panel-title');
     this.elShortcutTip = document.getElementById('shortcut-tip');
+
+    // OLED 遥测读数
+    this.elTeleMa = document.getElementById('tele-ma');
+    this.elTeleWTotal = document.getElementById('tele-w-total');
+    this.elTeleWUseful = document.getElementById('tele-w-useful');
+    this.elTeleEff = document.getElementById('tele-eff');
 
     // 杠杆控件
     this.elLeverControls = document.getElementById('lever-controls');
@@ -178,10 +238,20 @@ class LeverPulleyLabGame {
     this.elUndoWeightBtn = document.getElementById('undo-weight-btn');
     this.elClearWeightsBtn = document.getElementById('clear-weights-btn');
 
-    // 滑轮控件
+    // 滑轮控件与真实物理开关
     this.elPulleyControls = document.getElementById('pulley-controls');
     this.elPulleySegmentsBadge = document.getElementById('pulley-segments-badge');
     this.elPulleyList = document.getElementById('pulley-list');
+
+    this.elRealPhysicsBadge = document.getElementById('real-physics-badge');
+    this.elPhysicsIdealBtn = document.getElementById('physics-ideal-btn');
+    this.elPhysicsRealBtn = document.getElementById('physics-real-btn');
+    this.elRealPhysicsParams = document.getElementById('real-physics-params');
+    this.elPulleyWeightSlider = document.getElementById('pulley-weight-slider');
+    this.elPulleyWeightVal = document.getElementById('pulley-weight-val');
+    this.elFrictionCoeffSlider = document.getElementById('friction-coeff-slider');
+    this.elFrictionCoeffVal = document.getElementById('friction-coeff-val');
+    this.elRealPhysicsNote = document.getElementById('real-physics-note');
 
     this.elCtrlSandboxLoad = document.getElementById('ctrl-sandbox-load');
     this.elLoadVal = document.getElementById('load-value');
@@ -197,6 +267,24 @@ class LeverPulleyLabGame {
     this.elHoistFullBtn = document.getElementById('hoist-full-btn');
     this.elHoistResetBtn = document.getElementById('hoist-reset-btn');
     this.elScaleStatus = document.getElementById('scale-status');
+
+    // 三类杠杆工坊控件
+    this.elToolControls = document.getElementById('tool-controls');
+    this.elToolClassBadge = document.getElementById('tool-class-badge');
+    this.elToolQuickGrid = document.getElementById('tool-quick-grid');
+    this.elToolSqueezeSlider = document.getElementById('tool-squeeze-slider');
+    this.elToolSqueezeVal = document.getElementById('tool-squeeze-val');
+    this.elToolResetPoseBtn = document.getElementById('tool-reset-pose-btn');
+    this.elToolAnimateBtn = document.getElementById('tool-animate-btn');
+    this.elToolLoadSlider = document.getElementById('tool-load-slider');
+    this.elToolLoadVal = document.getElementById('tool-load-val');
+    this.elToolLoadDec = document.getElementById('tool-load-dec');
+    this.elToolLoadInc = document.getElementById('tool-load-inc');
+    this.elToolArmSlider = document.getElementById('tool-arm-slider');
+    this.elToolArmVal = document.getElementById('tool-arm-val');
+    this.elToolArmDec = document.getElementById('tool-arm-dec');
+    this.elToolArmInc = document.getElementById('tool-arm-inc');
+    this.elToolMechanicsSummary = document.getElementById('tool-mechanics-summary');
 
     // 选择题与通用操作
     this.elCtrlChoice = document.getElementById('ctrl-choice');
@@ -214,10 +302,395 @@ class LeverPulleyLabGame {
     this.elScienceFormula = document.getElementById('science-formula');
     this.elNextBtn = document.getElementById('next-btn');
 
+    // Tab 2: 功与效率条 + 曲线 + 记录本
+    this.elWorkEqBadge = document.getElementById('work-eq-badge');
+    this.elLabelExtra = document.getElementById('label-extra');
+    this.elValUseful = document.getElementById('val-useful');
+    this.elValExtra = document.getElementById('val-extra');
+    this.elValTotal = document.getElementById('val-total');
+    this.elBarUseful = document.getElementById('bar-useful');
+    this.elBarExtra = document.getElementById('bar-extra');
+    this.elBarTotal = document.getElementById('bar-total');
+    this.elGaugeMaVal = document.getElementById('gauge-ma-val');
+    this.elGaugeMaFill = document.getElementById('gauge-ma-fill');
+    this.elGaugeMaNote = document.getElementById('gauge-ma-note');
+    this.elGaugeEffVal = document.getElementById('gauge-eff-val');
+    this.elGaugeEffFill = document.getElementById('gauge-eff-fill');
+    this.elGaugeEffNote = document.getElementById('gauge-eff-note');
+
+    this.elLeverChartWrap = document.getElementById('lever-chart-wrap');
+    this.elLeverChartMount = document.getElementById('lever-chart-mount');
+    this.elPulleyChartWrap = document.getElementById('pulley-chart-wrap');
+    this.elPulleyChartMount = document.getElementById('pulley-chart-mount');
+    this.elNotebookMount = document.getElementById('notebook-mount');
+
+    // Tab 3: 三类杠杆图鉴
+    this.elLaunchWorkshopBtn = document.getElementById('launch-workshop-btn');
+    this.elLeverAtlasList = document.getElementById('lever-atlas-list');
+
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     this.canvas.width = W * dpr;
     this.canvas.height = H * dpr;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  initProLabKit() {
+    // 1. 洁净精密力学工作台主题与右侧三标签栏
+    this.workbench = initLabWorkbench({
+      theme: 'bench',
+      labCode: 'PHY-09',
+      discipline: '简单机械与功',
+      mountRoot: '#rail-tabs-mount',
+      tabs: {
+        controlEl: '#rail-pane-control',
+        dataEl: '#rail-pane-data',
+        guideEl: '#rail-pane-guide',
+        defaultTab: 'control',
+        labels: {
+          control: '🎛️ 机械操控',
+          data: '📊 力臂与机械效率',
+          guide: '📖 三类杠杆图鉴',
+        },
+        onTabChange: (tabId) => {
+          if (tabId === 'data') {
+            this.updateCharts();
+          }
+        },
+      },
+    });
+
+    // 2. 仿真时间控制、定格对照与力臂/测力探针开关
+    this.timeController = createTimeController(this.elTimebarMount, {
+      speeds: [0.25, 0.5, 1, 2],
+      defaultSpeed: 1,
+      stepDt: 0.05,
+      allowSnapshot: true,
+      snapshotLabel: '定格对照',
+      allowProbeToggle: true,
+      probeLabel: '力臂/测力探针',
+      keyboardShortcuts: false,
+      onStep: (stepDt) => {
+        this.stepSimulation(stepDt);
+        this.renderCanvas();
+        this.probe?.refresh();
+      },
+      onSnapshot: (active) => {
+        sound.playClick();
+        if (active) {
+          this.captureGhostSnapshot();
+        } else {
+          this.clearGhostSnapshot();
+        }
+        this.renderCanvas();
+      },
+      onProbeToggle: (active) => {
+        sound.playClick();
+        this.probe?.setEnabled(active);
+        this.updateCanvasHint();
+        this.renderCanvas();
+      },
+    });
+
+    // 3. 非阻塞 POE 先猜一猜预测条
+    this.predictGate = createPredictGate(this.elPredictMount, {
+      onLock: () => {
+        sound.playClick();
+      },
+    });
+
+    // 4. 画布可拖动力臂/力矩/绳张力探针
+    this.probe = createCanvasProbe(this.canvas, {
+      label: '力臂/测力探针',
+      style: 'crosshair',
+      enabled: false,
+      defaultPos: { nx: 0.66, ny: 0.52 },
+      onSample: (nx, ny) => this.sampleProbe(nx, ny),
+    });
+
+    // 5. 实时科学曲线图：杠杆反比例双曲线 & 滑轮绳段对比图
+    this.leverChart = createLiveChart(this.elLeverChartMount, {
+      title: '动力臂 L₁ vs 平衡所需动力 F₁',
+      xLabel: '动力臂 L₁',
+      yLabel: '平衡动力 F₁',
+      xUnit: '格/cm',
+      yUnit: 'N',
+      type: 'line',
+      height: 178,
+      series: [
+        { id: 'curve', label: '平衡反比例曲线', color: '#1d4ed8' },
+        { id: 'current', label: '当前工作点', color: '#15803d' },
+      ],
+    });
+
+    this.pulleyChart = createLiveChart(this.elPulleyChartMount, {
+      title: '承重绳段数 n vs 拉力 F & 拉绳距离 s',
+      xLabel: '承重绳段数 n',
+      yLabel: '拉力 F / 距离 s',
+      xUnit: '股',
+      yUnit: '',
+      type: 'line',
+      height: 178,
+      xRange: [1, 4],
+      series: [
+        { id: 'force', label: '实测拉力 F (N)', color: '#15803d' },
+        { id: 'dist', label: '拉绳距离 s (m)', color: '#7c3aed' },
+        { id: 'ideal', label: '理想拉力 F₀ (N)', color: '#d97706', dashed: true },
+      ],
+    });
+
+    // 6. 机械实验数据记录本（支持 A/B 对比定格与实验报告导出）
+    this.notebook = createDataNotebook(this.elNotebookMount, {
+      title: '📋 机械实验数据记录本',
+      labTitle: '杠杆与滑轮实验室 (PHY-09)',
+      columns: [
+        { key: 'machine', label: '机械类型' },
+        { key: 'param', label: '动力臂/绳段n' },
+        { key: 'load', label: '阻力/重物', unit: 'N' },
+        { key: 'effort', label: '实测拉力 F', unit: 'N' },
+        { key: 'maEff', label: 'MA / 效率η' },
+      ],
+      onRecord: () => this.recordCurrentTrial(),
+      onClear: () => {
+        this.workbench?.setDataBadge(0);
+      },
+      summaryBuilder: (rows) => this.buildNotebookSummary(rows),
+    });
+
+    // 按要求定制记录按钮文案
+    const recordBtn = this.notebook?.element?.querySelector('.lk-nb-btn.primary');
+    if (recordBtn) {
+      recordBtn.textContent = '＋ 记录本组机械数据';
+    }
+  }
+
+  captureGhostSnapshot() {
+    if (this.lab.mode === 'lever') {
+      const ev = evaluateLever(this.lab);
+      this.ghostSnapshot = {
+        mode: 'lever',
+        fulcrumPos: this.lab.fulcrumPos,
+        tiltAngleDeg: this.currentTiltDeg,
+        leftTorque: ev.leftTorque,
+        rightTorque: ev.rightTorque,
+        ma: ev.mechanicalAdvantage,
+      };
+      this.leverChart?.pinGhost('curve', `Run A (τ阻=${fmtNum(ev.leftTorque)})`);
+    } else if (this.lab.mode === 'pulley') {
+      const ev = evaluatePulley(this.lab);
+      this.ghostSnapshot = {
+        mode: 'pulley',
+        pulleyType: this.lab.pulleyType,
+        name: ev.shortName,
+        liftHeightM: this.lab.liftHeightM,
+        pullForceN: ev.pullForceN,
+        idealPullForceN: ev.idealPullForceN,
+        efficiencyPct: ev.efficiencyPct,
+      };
+      const tag = this.lab.realPhysics ? '真实' : '理想';
+      this.pulleyChart?.pinGhost('force', `Run A (G=${fmtNum(ev.loadN)}N · ${tag})`);
+    } else {
+      const ev = evaluateLeverTool(this.toolState.toolId, this.toolState);
+      this.ghostSnapshot = {
+        mode: 'leverTool',
+        toolId: ev.toolId,
+        effortArmCm: ev.effortArmCm,
+        effortForceN: ev.effortForceN,
+        ma: ev.mechanicalAdvantage,
+      };
+      this.leverChart?.pinGhost('curve', `Run A (${ev.name} F₂=${fmtNum(ev.loadN)}N)`);
+    }
+  }
+
+  clearGhostSnapshot() {
+    this.ghostSnapshot = null;
+    this.leverChart?.clearGhost();
+    this.pulleyChart?.clearGhost();
+  }
+
+  recordCurrentTrial() {
+    sound.playClick();
+    let row = null;
+    if (this.lab.mode === 'lever') {
+      const ev = evaluateLever(this.lab);
+      const typeName = LEVER_TYPE_INFO[ev.leverType]?.name || '杠杆';
+      const rightForce = ev.rightMassN > 0
+        ? ev.rightMassN
+        : (ev.effortArm > 0 ? ev.leftTorque / ev.effortArm : 0);
+      row = {
+        machine: typeName,
+        param: `L₁=${fmtNum(ev.effortArm)}格 / L₂=${fmtNum(ev.loadArm)}格`,
+        load: fmtNum(ev.leftMassN, 1),
+        effort: fmtNum(rightForce, 2),
+        maEff: `MA ${fmtNum(ev.mechanicalAdvantage, 2)}× · 100%`,
+      };
+    } else if (this.lab.mode === 'pulley') {
+      const ev = evaluatePulley(this.lab);
+      const tag = ev.realPhysics ? `${ev.shortName}(真实)` : `${ev.shortName}(理想)`;
+      row = {
+        machine: tag,
+        param: `n=${ev.ropeSegments}股 · s=${fmtNum(ev.pullDistanceM)}m`,
+        load: fmtNum(ev.loadN, 1),
+        effort: fmtNum(ev.pullForceN, 2),
+        maEff: `MA ${fmtNum(ev.actualMA, 2)}× · η ${fmtNum(ev.efficiencyPct, 1)}%`,
+      };
+    } else {
+      const ev = evaluateLeverTool(this.toolState.toolId, this.toolState);
+      row = {
+        machine: `${ev.name}(${ev.leverClass}类)`,
+        param: `L₁=${fmtNum(ev.effortArmCm, 0)}cm / L₂=${fmtNum(ev.loadArmCm, 0)}cm`,
+        load: fmtNum(ev.loadN, 1),
+        effort: fmtNum(ev.effortForceN, 2),
+        maEff: `MA ${fmtNum(ev.mechanicalAdvantage, 2)}× · 100%`,
+      };
+    }
+
+    const nextCount = (this.notebook?.getRows()?.length || 0) + 1;
+    this.workbench?.setDataBadge(nextCount);
+    return row;
+  }
+
+  buildNotebookSummary(rows) {
+    if (!rows || rows.length === 0) {
+      return '暂未记录机械实验数据，请调节杠杆支点/钩码或滑轮组合后点击「＋ 记录本组机械数据」。';
+    }
+    const hasRealPulley = rows.some((r) => String(r.machine).includes('真实'));
+    const hasLever = rows.some((r) => String(r.param).includes('L₁'));
+    const parts = [`共采集 ${rows.length} 组简单机械实测数据。`];
+    if (hasLever) {
+      parts.push('杠杆实验验证了平衡条件 F₁·L₁ = F₂·L₂：动力臂越长越省力，但手部行程同步放大。');
+    }
+    if (hasRealPulley) {
+      parts.push('真实滑轮实验表明：计入动滑轮自重与绳轴摩擦后，拉力略高于理想值且机械效率 η < 100%，增大吊篮物重可提高机械效率！');
+    } else {
+      parts.push('滑轮实验遵循省力必费距离（理想功守恒 F·s = G·h），任何机械都不能省功。');
+    }
+    return parts.join(' ');
+  }
+
+  sampleProbe(nx, ny) {
+    const x = nx * W;
+    const y = ny * H;
+
+    if (this.lab.mode === 'lever') {
+      const ev = evaluateLever(this.lab);
+      const fx = this.getFulcrumX();
+      const rad = (this.currentTiltDeg * Math.PI) / 180;
+      const dx = x - fx;
+      const dy = y - FULCRUM_Y;
+      // 投影到旋转木杆坐标系
+      const alongPx = dx * Math.cos(rad) + dy * Math.sin(rad);
+      const notchOffset = clamp(alongPx / BEAM_STEP, -this.lab.fulcrumPos, BEAM_MAX_POS - this.lab.fulcrumPos);
+      const armNotches = Math.abs(notchOffset);
+      const armCm = armNotches * LEVER_NOTCH_CM;
+      const armM = armCm / 100;
+      const sideLabel = Math.abs(notchOffset) < 0.15 ? '支点处' : (notchOffset < 0 ? '左侧' : '右侧');
+
+      // 检查是否靠近某个已挂钩码
+      const nearestNotch = clamp(Math.round(this.lab.fulcrumPos + notchOffset), BEAM_MIN_POS, BEAM_MAX_POS);
+      const stack = this.lab.weights.filter((w) => w.pos === nearestNotch);
+      if (stack.length > 0 && Math.abs((this.lab.fulcrumPos + notchOffset) - nearestNotch) < 0.42) {
+        const mass = stack.reduce((s, item) => s + item.massN, 0);
+        const exactArm = Math.abs(nearestNotch - this.lab.fulcrumPos);
+        const torqueNm = mass * ((exactArm * LEVER_NOTCH_CM) / 100);
+        return {
+          valueText: `L=${fmtNum(exactArm, 1)}格 (${fmtNum(exactArm * LEVER_NOTCH_CM, 0)}cm)`,
+          subText: `力 ${fmtNum(mass)}N · τ=${fmtNum(torqueNm, 2)} N·m · MA ${fmtNum(ev.mechanicalAdvantage, 2)}×`,
+          accent: nearestNotch < this.lab.fulcrumPos ? '#fb923c' : '#38bdf8',
+        };
+      }
+
+      const oppositeTorque = notchOffset >= 0 ? ev.leftTorque : ev.rightTorque;
+      const reqForce = armNotches >= 0.2 && oppositeTorque > 0 ? oppositeTorque / armNotches : 0;
+      const localMA = ev.loadArm > 0 ? armNotches / ev.loadArm : 1;
+      const localTorqueNm = reqForce * armM;
+      return {
+        valueText: `L=${fmtNum(armNotches, 1)}格 (${fmtNum(armCm, 0)}cm)`,
+        subText: reqForce > 0
+          ? `${sideLabel}平衡需力 ${fmtNum(reqForce, 1)}N · τ=${fmtNum(localTorqueNm, 2)}N·m · MA ${fmtNum(localMA, 2)}×`
+          : `${sideLabel} · 当前臂长 ${fmtNum(armCm, 0)}cm`,
+        accent: '#38bdf8',
+      };
+    }
+
+    if (this.lab.mode === 'pulley') {
+      const ev = evaluatePulley(this.lab);
+      // 1. 检测是否靠近某股承重绳或自由端拉绳
+      let bestSeg = null;
+      let bestDist = 24;
+      for (const seg of this.lastRopeSegments) {
+        const d = distToSegment(x, y, seg.x1, seg.y1, seg.x2, seg.y2);
+        if (d < bestDist) {
+          bestDist = d;
+          bestSeg = seg;
+        }
+      }
+      if (bestSeg) {
+        const segTitle = bestSeg.isFreeEnd
+          ? '自由拉绳端'
+          : `第 ${bestSeg.segNum} 股承重绳`;
+        const tension = bestSeg.isFreeEnd
+          ? ev.pullForceN
+          : (ev.realPhysics ? (ev.loadN + ev.movableWeightN) / ev.ropeSegments : ev.pullForceN);
+        return {
+          valueText: `绳张力 T = ${fmtNum(tension, 2)} N`,
+          subText: `${segTitle} · MA ${fmtNum(ev.actualMA, 2)}× · η ${fmtNum(ev.efficiencyPct, 1)}%`,
+          accent: '#38bdf8',
+        };
+      }
+
+      // 2. 检测是否靠近弹簧测力计
+      if (
+        this.scaleHandleRect
+        && x >= this.scaleHandleRect.x - 14
+        && x <= this.scaleHandleRect.x + this.scaleHandleRect.w + 14
+        && y >= this.scaleHandleRect.y - 14
+        && y <= this.scaleHandleRect.y + this.scaleHandleRect.h + 14
+      ) {
+        return {
+          valueText: `测力计 F = ${fmtNum(ev.pullForceN, 2)} N`,
+          subText: `拉绳 s=${fmtNum(ev.pullDistanceM)}m · W总=${fmtNum(ev.totalWorkJ)}J · η=${fmtNum(ev.efficiencyPct, 1)}%`,
+          accent: '#4ade80',
+        };
+      }
+
+      // 3. 检测是否靠近动物吊篮
+      const liftFrac = clamp(this.lab.liftHeightM / Math.max(0.1, this.lab.targetLiftM), 0, 1);
+      const basketY = GROUND_BASKET_Y - liftFrac * (GROUND_BASKET_Y - TOP_BASKET_Y);
+      if (Math.hypot(x - 250, y - basketY) < 46) {
+        return {
+          valueText: `物重 G = ${fmtNum(ev.loadN)} N`,
+          subText: `高度 h=${ev.liftHeightM.toFixed(1)}m · W有用=${fmtNum(ev.usefulWorkJ)}J`,
+          accent: '#fb923c',
+        };
+      }
+
+      return {
+        valueText: `拉力 F=${fmtNum(ev.pullForceN, 2)}N · n=${ev.ropeSegments}股`,
+        subText: `MA ${fmtNum(ev.actualMA, 2)}× · 额外功 ${fmtNum(ev.extraWorkJ)}J · η ${fmtNum(ev.efficiencyPct, 1)}%`,
+        accent: '#fbbf24',
+      };
+    }
+
+    // 三类杠杆工坊模式
+    const ev = evaluateLeverTool(this.toolState.toolId, this.toolState);
+    const geom = this.lastToolGeom;
+    if (!geom) {
+      return {
+        valueText: `MA = ${fmtNum(ev.mechanicalAdvantage, 2)}×`,
+        subText: `动力 F₁=${fmtNum(ev.effortForceN)}N · 阻力 F₂=${fmtNum(ev.loadN)}N`,
+        accent: '#38bdf8',
+      };
+    }
+    const distPx = Math.hypot(x - geom.fulcrum.x, y - geom.fulcrum.y);
+    const distCm = distPx / Math.max(0.5, geom.pxPerCm);
+    const distM = distCm / 100;
+    const reqForceAtSpot = distCm >= 1 ? (ev.loadN * ev.loadArmCm) / distCm : ev.loadN;
+    const torqueNm = reqForceAtSpot * distM;
+    return {
+      valueText: `距支点 L = ${fmtNum(distCm, 1)} cm`,
+      subText: `此处平衡需力 ${fmtNum(reqForceAtSpot, 1)}N · τ=${fmtNum(torqueNm, 2)}N·m · MA ${fmtNum(ev.mechanicalAdvantage, 2)}×`,
+      accent: '#22d3ee',
+    };
   }
 
   bindEvents() {
@@ -228,7 +701,13 @@ class LeverPulleyLabGame {
 
     this.elSpeakBtn.addEventListener('click', () => {
       sound.playClick();
-      const text = this.sandboxActive ? SANDBOX_MODE.description : this.currentLevel().question;
+      let text = this.currentLevel().question;
+      if (this.workshopActive) {
+        const tool = LEVER_CLASS_TOOLS.find((t) => t.id === this.toolState.toolId) || LEVER_CLASS_TOOLS[0];
+        text = `${tool.name}，${tool.className}。${tool.explanation}`;
+      } else if (this.sandboxActive) {
+        text = SANDBOX_MODE.description;
+      }
       sound.speak(null, text);
     });
 
@@ -280,6 +759,22 @@ class LeverPulleyLabGame {
       this.setPulleyType(card.dataset.pulley);
     });
 
+    // 特色功能②：真实物理模式切换与参数滑块
+    this.elPhysicsIdealBtn.addEventListener('click', () => {
+      this.setRealPhysics(false);
+    });
+    this.elPhysicsRealBtn.addEventListener('click', () => {
+      this.setRealPhysics(true);
+    });
+    this.elPulleyWeightSlider.addEventListener('input', () => {
+      this.lab.movablePulleyWeightN = Number(this.elPulleyWeightSlider.value);
+      this.onPulleyParamsChanged();
+    });
+    this.elFrictionCoeffSlider.addEventListener('input', () => {
+      this.lab.frictionCoeff = Number(this.elFrictionCoeffSlider.value);
+      this.onPulleyParamsChanged();
+    });
+
     // 沙盒重物控制
     this.elLoadSlider.addEventListener('input', () => {
       this.setSandboxLoad(Number(this.elLoadSlider.value));
@@ -322,6 +817,69 @@ class LeverPulleyLabGame {
       this.setLiftHeight(0, false);
     });
 
+    // 特色功能①：三类杠杆工坊控件
+    this.elToolQuickGrid.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-tool-id]');
+      if (!btn) return;
+      sound.playClick();
+      this.loadWorkshop(btn.dataset.toolId);
+    });
+
+    this.elToolSqueezeSlider.addEventListener('input', () => {
+      this.toolState.autoTarget = null;
+      this.setToolSqueeze(Number(this.elToolSqueezeSlider.value) / 100);
+    });
+    this.elToolResetPoseBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.toolState.autoTarget = null;
+      this.setToolSqueeze(0);
+    });
+    this.elToolAnimateBtn.addEventListener('click', () => {
+      sound.playClick();
+      if (this.reducedMotion) {
+        this.setToolSqueeze(this.toolState.squeezeFrac < 0.8 ? 1 : 0);
+      } else {
+        this.toolState.autoTarget = this.toolState.squeezeFrac < 0.85 ? 1 : 0;
+      }
+    });
+
+    this.elToolLoadSlider.addEventListener('input', () => {
+      this.setToolLoad(Number(this.elToolLoadSlider.value));
+    });
+    this.elToolLoadDec.addEventListener('click', () => {
+      sound.playClick();
+      this.setToolLoad(this.toolState.loadN - 2);
+    });
+    this.elToolLoadInc.addEventListener('click', () => {
+      sound.playClick();
+      this.setToolLoad(this.toolState.loadN + 2);
+    });
+
+    this.elToolArmSlider.addEventListener('input', () => {
+      this.setToolEffortArm(Number(this.elToolArmSlider.value));
+    });
+    this.elToolArmDec.addEventListener('click', () => {
+      sound.playClick();
+      this.setToolEffortArm(this.toolState.effortArmCm - 2);
+    });
+    this.elToolArmInc.addEventListener('click', () => {
+      sound.playClick();
+      this.setToolEffortArm(this.toolState.effortArmCm + 2);
+    });
+
+    // Tab 3 三类杠杆图鉴交互
+    this.elLaunchWorkshopBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.loadWorkshop(this.toolState.toolId);
+      this.workbench?.setTab('control');
+    });
+    this.elLeverAtlasList.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-atlas-tool]');
+      if (!btn) return;
+      sound.playClick();
+      this.loadWorkshop(btn.dataset.atlasTool);
+    });
+
     // 科学规律选项
     this.elChoiceList.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-choice]');
@@ -337,7 +895,9 @@ class LeverPulleyLabGame {
     this.elCardToggleBtn.addEventListener('click', () => this.toggleSandboxCard());
     this.elResetBtn.addEventListener('click', () => {
       sound.playClick();
-      if (this.sandboxActive) {
+      if (this.workshopActive) {
+        this.loadWorkshop(this.toolState.toolId);
+      } else if (this.sandboxActive) {
         this.loadSandbox(this.sandboxSubMode);
       } else {
         this.loadLevel(this.levelIdx);
@@ -345,18 +905,18 @@ class LeverPulleyLabGame {
     });
     this.elNextBtn.addEventListener('click', () => {
       sound.playClick();
-      if (this.sandboxActive) {
+      if (this.sandboxActive || this.workshopActive) {
         this.elScienceCard.hidden = true;
         return;
       }
       if (this.levelIdx < LEVELS.length - 1) {
         this.loadLevel(this.levelIdx + 1);
       } else {
-        this.loadSandbox('lever');
+        this.loadWorkshop('crowbar');
       }
     });
 
-    // Canvas 指针交互（挂钩码、拖拽支点/钩码、拖拽弹簧测力计）
+    // Canvas 指针交互（挂钩码、拖拽支点/钩码、拖拽弹簧测力计、拖拽三类杠杆手柄）
     this.canvas.addEventListener('pointerdown', (e) => this.onCanvasPointerDown(e));
     window.addEventListener('pointermove', (e) => this.onCanvasPointerMove(e));
     window.addEventListener('pointerup', (e) => this.onCanvasPointerUp(e));
@@ -367,6 +927,9 @@ class LeverPulleyLabGame {
   }
 
   getActiveConfig() {
+    if (this.workshopActive) {
+      return LEVER_CLASS_TOOLS.find((t) => t.id === this.toolState.toolId) || LEVER_CLASS_TOOLS[0];
+    }
     if (this.sandboxActive) {
       return this.sandboxSubMode === 'lever'
         ? SANDBOX_MODE.leverDefault
@@ -375,8 +938,16 @@ class LeverPulleyLabGame {
     return this.currentLevel();
   }
 
+  syncPredictPrompt(key) {
+    const q = POE_PROMPTS[key];
+    if (q && this.predictGate) {
+      this.predictGate.setQuestion(q);
+    }
+  }
+
   loadLevel(idx) {
     this.sandboxActive = false;
+    this.workshopActive = false;
     this.levelIdx = clamp(idx, 0, LEVELS.length - 1);
     const level = this.currentLevel();
 
@@ -386,6 +957,8 @@ class LeverPulleyLabGame {
     this.autoHoistTarget = null;
     this.confetti = [];
     this.dragging = null;
+    this.clearGhostSnapshot();
+    this.timeController?.setSnapshotActive(false);
 
     if (level.mode === 'lever') {
       this.lab = {
@@ -399,6 +972,9 @@ class LeverPulleyLabGame {
         maxScaleN: 10,
         animal: 'panda',
         selectedChoice: level.initialState.selectedChoice || '',
+        realPhysics: false,
+        movablePulleyWeightN: REAL_PULLEY_DEFAULTS.movablePulleyWeightN,
+        frictionCoeff: REAL_PULLEY_DEFAULTS.frictionCoeff,
       };
       this.selectedTrayMass = level.tray && level.tray.length > 0 ? level.tray[0] : 2;
       this.selectedPeg = clamp(this.lab.fulcrumPos + 3, BEAM_MIN_POS, BEAM_MAX_POS);
@@ -417,15 +993,19 @@ class LeverPulleyLabGame {
         maxScaleN: level.maxScaleN || 10,
         animal: level.animal || 'panda',
         selectedChoice: level.initialState.selectedChoice || '',
+        realPhysics: false,
+        movablePulleyWeightN: REAL_PULLEY_DEFAULTS.movablePulleyWeightN,
+        frictionCoeff: REAL_PULLEY_DEFAULTS.frictionCoeff,
       };
       this.lastLiftM = this.lab.liftHeightM;
     }
 
+    this.syncPredictPrompt(level.id);
     this.elScienceCard.hidden = true;
     this.setFeedback(
       level.mode === 'lever'
         ? (level.tray.length > 0
-          ? '先在右侧选好钩码重量，再点击木杆刻度挂上；点击已挂钩码可取下！'
+          ? '先在右侧选好钩码重量，再点击木杆刻度挂上；点击已挂钩码可取下或拖动！'
           : '拖动金色三角形支点或滑动支点调节条，寻找平衡位置吧！')
         : '切换滑轮装置对比拉力与方向，再拖动测力计或滑块把吊篮拉上树屋！',
       '',
@@ -436,11 +1016,14 @@ class LeverPulleyLabGame {
 
   loadSandbox(subMode = 'lever') {
     this.sandboxActive = true;
+    this.workshopActive = false;
     this.sandboxSubMode = subMode === 'pulley' ? 'pulley' : 'lever';
     this.solved = false;
     this.autoHoistTarget = null;
     this.confetti = [];
     this.dragging = null;
+    this.clearGhostSnapshot();
+    this.timeController?.setSnapshotActive(false);
 
     if (this.sandboxSubMode === 'lever') {
       const def = SANDBOX_MODE.leverDefault;
@@ -455,12 +1038,16 @@ class LeverPulleyLabGame {
         maxScaleN: 36,
         animal: 'panda',
         selectedChoice: '',
+        realPhysics: false,
+        movablePulleyWeightN: REAL_PULLEY_DEFAULTS.movablePulleyWeightN,
+        frictionCoeff: REAL_PULLEY_DEFAULTS.frictionCoeff,
       };
       this.selectedTrayMass = 4;
       this.selectedPeg = 8;
       const ev = evaluateLever(this.lab);
       this.currentTiltDeg = ev.tiltAngleDeg;
       this.wasBalanced = ev.balanced;
+      this.syncPredictPrompt('sandbox-lever');
     } else {
       const def = SANDBOX_MODE.pulleyDefault;
       this.lab = {
@@ -474,18 +1061,53 @@ class LeverPulleyLabGame {
         maxScaleN: def.maxScaleN,
         animal: def.animal,
         selectedChoice: '',
+        realPhysics: false,
+        movablePulleyWeightN: REAL_PULLEY_DEFAULTS.movablePulleyWeightN,
+        frictionCoeff: REAL_PULLEY_DEFAULTS.frictionCoeff,
       };
       this.lastLiftM = 0;
+      this.syncPredictPrompt('sandbox-pulley');
     }
 
     this.elScienceCard.hidden = true;
     this.setFeedback(
       this.sandboxSubMode === 'lever'
-        ? '🧪 自由杠杆台：点击木杆任意左右刻度挂钩码，点钩码可取下，拖动支点观察省力/等臂/费力变化！'
-        : '🧪 自由滑轮台：自由切换 5 种滑轮组合和重物，拉动测力计验证“拉力 × 拉绳距离 = 物重 × 上升高度”！',
+        ? '🧪 自由杠杆台：点击木杆刻度挂钩码、拖动支点，切换「📊 力臂与机械效率」查看反比例双曲线！'
+        : '🧪 自由滑轮台：切换 5 种滑轮并尝试开启「⚙️ 真实物理模式」，观察动滑轮自重与摩擦如何影响机械效率 η！',
       '',
     );
 
+    this.syncAllUI();
+  }
+
+  loadWorkshop(toolId = 'crowbar') {
+    const tool = LEVER_CLASS_TOOLS.find((t) => t.id === toolId) || LEVER_CLASS_TOOLS[0];
+    this.workshopActive = true;
+    this.sandboxActive = false;
+    this.solved = false;
+    this.autoHoistTarget = null;
+    this.confetti = [];
+    this.dragging = null;
+    this.clearGhostSnapshot();
+    this.timeController?.setSnapshotActive(false);
+
+    this.lab.mode = 'leverTool';
+    this.toolState = {
+      toolId: tool.id,
+      loadN: tool.defaultLoadN,
+      effortArmCm: tool.effortArmCm,
+      loadArmCm: tool.loadArmCm,
+      squeezeFrac: 0.2,
+      autoTarget: null,
+      poeRevealed: false,
+    };
+
+    this.syncPredictPrompt(`tool-${tool.id}`);
+    this.elScienceCard.hidden = true;
+    this.setFeedback(
+      `${tool.icon} ${tool.name}（${tool.className}）：${tool.explanation}`,
+      '',
+    );
     this.syncAllUI();
   }
 
@@ -498,32 +1120,45 @@ class LeverPulleyLabGame {
 
     const cfg = this.getActiveConfig();
     const isLever = this.lab.mode === 'lever';
+    const isPulley = this.lab.mode === 'pulley';
+    const isTool = this.lab.mode === 'leverTool';
 
     // 题目栏
-    if (this.sandboxActive) {
+    this.elLevelTag.classList.remove('sandbox', 'workshop');
+    if (isTool) {
+      this.elQuestion.textContent = `${cfg.icon} ${cfg.name}（${cfg.className} · ${cfg.arrangement}）：${cfg.tagline}。调节手握动力臂与阻力，拖动发力观察测力计读数！`;
+      this.elLevelTag.textContent = `🔧 第${['一', '二', '三'][cfg.leverClass - 1]}类杠杆`;
+      this.elLevelTag.classList.add('workshop');
+    } else if (this.sandboxActive) {
       this.elQuestion.textContent = SANDBOX_MODE.description;
       this.elLevelTag.textContent = this.sandboxSubMode === 'lever' ? '🧪 自由杠杆' : '🧪 自由滑轮';
       this.elLevelTag.classList.add('sandbox');
     } else {
       this.elQuestion.textContent = `${cfg.title}：${cfg.question}`;
       this.elLevelTag.textContent = `第 ${cfg.id} / ${LEVELS.length} 关`;
-      this.elLevelTag.classList.remove('sandbox');
     }
 
     // 面板标题与快捷键提示
-    this.elPanelTitle.textContent = isLever ? '🎛️ 杠杆实验调节台' : '🎛️ 滑轮树屋控制台';
-    this.elShortcutTip.textContent = isLever
-      ? '←/→ 选刻度 · 空格挂码 · [/] 移支点 · Enter 验证'
-      : '1–5 换滑轮 · ↑/↓ 拉绳 · Enter 验证';
+    if (isTool) {
+      this.elPanelTitle.textContent = `🔧 ${cfg.name} · 三类杠杆工坊`;
+      this.elShortcutTip.textContent = '1–6 切工具 · ←/→ 调力臂 · Space 发力 · P 暂停';
+    } else if (isLever) {
+      this.elPanelTitle.textContent = '🎛️ 杠杆实验调节台';
+      this.elShortcutTip.textContent = '←/→ 选刻度 · 空格挂码 · [/] 移支点 · P 暂停';
+    } else {
+      this.elPanelTitle.textContent = '🎛️ 滑轮树屋控制台';
+      this.elShortcutTip.textContent = '1–5 换滑轮 · ↑/↓ 拉绳 · P 暂停 · Enter 验证';
+    }
 
     // 显示对应控制组
     this.elLeverControls.hidden = !isLever;
-    this.elPulleyControls.hidden = isLever;
+    this.elPulleyControls.hidden = !isPulley;
+    this.elToolControls.hidden = !isTool;
 
     // 按钮可见性
-    this.elSubmitBtn.hidden = this.sandboxActive;
-    this.elHintBtn.hidden = this.sandboxActive;
-    this.elCardToggleBtn.hidden = !(this.sandboxActive || this.solved);
+    this.elSubmitBtn.hidden = this.sandboxActive || this.workshopActive;
+    this.elHintBtn.hidden = this.sandboxActive || this.workshopActive;
+    this.elCardToggleBtn.hidden = !(this.sandboxActive || this.workshopActive || this.solved);
 
     if (isLever) {
       const canMoveFulcrum = Boolean(cfg.allowMoveFulcrum);
@@ -542,7 +1177,7 @@ class LeverPulleyLabGame {
         this.renderTrayButtons();
         this.updatePegReadout();
       }
-    } else {
+    } else if (isPulley) {
       this.elCtrlSandboxLoad.hidden = !this.sandboxActive;
       if (this.sandboxActive) {
         this.elLoadSlider.value = String(this.lab.loadN);
@@ -550,19 +1185,52 @@ class LeverPulleyLabGame {
       }
       this.elHoistSlider.max = String(this.lab.targetLiftM);
       this.elHoistSlider.value = String(this.lab.liftHeightM);
+      this.syncRealPhysicsUI();
       this.renderPulleyList();
       this.updatePulleyReadouts();
+    } else if (isTool) {
+      this.syncToolControlsUI();
     }
 
     // 科学规律选择题
-    const hasChoices = !this.sandboxActive && Array.isArray(cfg.choices) && cfg.choices.length > 0;
+    const hasChoices = !this.sandboxActive && !this.workshopActive && Array.isArray(cfg.choices) && cfg.choices.length > 0;
     this.elCtrlChoice.hidden = !hasChoices;
     if (hasChoices) {
       this.renderChoiceList();
     }
 
+    // Tab 2 曲线显隐切换
+    this.elLeverChartWrap.hidden = isPulley;
+    this.elPulleyChartWrap.hidden = !isPulley;
+
+    this.renderLeverAtlas();
+    this.updateCanvasHint();
     this.updateStatusPills();
+    this.updateOledAndEnergyPanels();
+    this.updateCharts();
     this.renderCanvas();
+    this.probe?.refresh();
+  }
+
+  updateCanvasHint() {
+    if (!this.elCanvasHint) return;
+    if (this.probe?.isEnabled()) {
+      this.elCanvasHint.textContent = '🎯 拖动十字探针至木杆/绳段/支点，实时测量力臂 L、力矩 τ 与绳张力 T！';
+      return;
+    }
+    if (this.lab.mode === 'lever') {
+      const cfg = this.getActiveConfig();
+      this.elCanvasHint.textContent = cfg.allowMoveFulcrum && (!cfg.tray || cfg.tray.length === 0)
+        ? '👆 左右拖动金色三角形支点，观察阻力臂与动力臂变化'
+        : '👆 点击木杆刻度挂钩码 · 点击/拖动已挂钩码可取下或换位';
+    } else if (this.lab.mode === 'pulley') {
+      this.elCanvasHint.textContent = this.lab.realPhysics
+        ? '⚙️ 真实物理模式：上下拖动弹簧测力计起吊，观察额外功与机械效率 η'
+        : '👆 上下拖动弹簧测力计手柄起吊，开启探针可测每段承重绳张力 T';
+    } else {
+      const ev = evaluateLeverTool(this.toolState.toolId, this.toolState);
+      this.elCanvasHint.textContent = `✋ 手部行程 ${fmtNum(ev.strokeEffortCm, 1)}cm ↔ 末端 ${fmtNum(ev.strokeLoadCm, 1)}cm · τ=${fmtNum(ev.loadTorqueNm, 2)}N·m（可拖动发力）`;
+    }
   }
 
   renderStarsHeader() {
@@ -571,7 +1239,7 @@ class LeverPulleyLabGame {
   }
 
   renderChapterStrip() {
-    const activeChap = this.sandboxActive ? -1 : this.currentLevel().chapter;
+    const activeChap = (this.sandboxActive || this.workshopActive) ? -1 : this.currentLevel().chapter;
     this.elChapterStrip.innerHTML = '';
 
     for (const ch of CHAPTERS) {
@@ -588,6 +1256,16 @@ class LeverPulleyLabGame {
       this.elChapterStrip.appendChild(btn);
     }
 
+    const wsBtn = document.createElement('button');
+    wsBtn.type = 'button';
+    wsBtn.className = `chap-btn pro-tab${this.workshopActive ? ' active' : ''}`;
+    wsBtn.textContent = '⚖️ 三类杠杆工坊';
+    wsBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.loadWorkshop(this.toolState.toolId);
+    });
+    this.elChapterStrip.appendChild(wsBtn);
+
     const sbBtn = document.createElement('button');
     sbBtn.type = 'button';
     sbBtn.className = `chap-btn sandbox-tab${this.sandboxActive ? ' active' : ''}`;
@@ -602,10 +1280,27 @@ class LeverPulleyLabGame {
   renderLevelStrip() {
     this.elLevelStrip.innerHTML = '';
 
+    if (this.workshopActive) {
+      for (const tool of LEVER_CLASS_TOOLS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `lv-pill sandbox-sub${this.toolState.toolId === tool.id ? ' active' : ''}`;
+        const classTag = ['一类·支点中', '二类·永远省力', '三类·省距离'][tool.leverClass - 1];
+        btn.innerHTML = `<span class="lv-num">${tool.icon} ${tool.name}</span><span class="lv-stars">${classTag}</span>`;
+        btn.addEventListener('click', () => {
+          sound.playClick();
+          this.loadWorkshop(tool.id);
+        });
+        this.elLevelStrip.appendChild(btn);
+      }
+      return;
+    }
+
     if (this.sandboxActive) {
       const modes = [
-        { id: 'lever', title: '⚖️ 自由杠杆台', sub: '移支点 · 挂钩码 · 算力矩' },
-        { id: 'pulley', title: '🎡 自由滑轮台', sub: '5 种滑轮 · 测拉力 · 看功守恒' },
+        { id: 'lever', title: '⚖️ 自由杠杆台', sub: '移支点 · 挂钩码 · 反比例曲线' },
+        { id: 'pulley', title: '🎡 自由滑轮台', sub: '5 种滑轮 · 真实损耗 · 效率 η' },
+        { id: 'workshop', title: '🔧 三类杠杆工坊', sub: '6 种生活实物 · 发光力臂标注' },
       ];
       for (const m of modes) {
         const btn = document.createElement('button');
@@ -614,7 +1309,11 @@ class LeverPulleyLabGame {
         btn.innerHTML = `<span class="lv-num">${m.title}</span><span class="lv-stars">${m.sub}</span>`;
         btn.addEventListener('click', () => {
           sound.playClick();
-          this.loadSandbox(m.id);
+          if (m.id === 'workshop') {
+            this.loadWorkshop(this.toolState.toolId);
+          } else {
+            this.loadSandbox(m.id);
+          }
         });
         this.elLevelStrip.appendChild(btn);
       }
@@ -664,8 +1363,8 @@ class LeverPulleyLabGame {
   updatePegReadout() {
     const delta = this.selectedPeg - this.lab.fulcrumPos;
     let sideText = '正中支点（力臂 0）';
-    if (delta < 0) sideText = `左 ${Math.abs(delta)} 格`;
-    else if (delta > 0) sideText = `右 ${delta} 格`;
+    if (delta < 0) sideText = `左 ${Math.abs(delta)} 格 (${Math.abs(delta) * LEVER_NOTCH_CM}cm)`;
+    else if (delta > 0) sideText = `右 ${delta} 格 (${delta * LEVER_NOTCH_CM}cm)`;
     this.elSelectedPegLabel.textContent = `聚焦刻度：${this.selectedPeg}（${sideText}）`;
   }
 
@@ -695,6 +1394,31 @@ class LeverPulleyLabGame {
     this.elPulleySegmentsBadge.textContent = `${activeCfg.ropeSegments} 股绳承重`;
   }
 
+  syncRealPhysicsUI() {
+    const isReal = Boolean(this.lab.realPhysics);
+    this.elPhysicsIdealBtn.classList.toggle('active', !isReal);
+    this.elPhysicsIdealBtn.setAttribute('aria-pressed', String(!isReal));
+    this.elPhysicsRealBtn.classList.toggle('active', isReal);
+    this.elPhysicsRealBtn.classList.toggle('real-on', isReal);
+    this.elPhysicsRealBtn.setAttribute('aria-pressed', String(isReal));
+    this.elRealPhysicsParams.hidden = !isReal;
+
+    const ev = evaluatePulley(this.lab);
+    this.elRealPhysicsBadge.textContent = isReal
+      ? `真实 η = ${fmtNum(ev.efficiencyPct, 1)}%`
+      : '理想 η = 100%';
+    this.elRealPhysicsBadge.className = `ctrl-val ${isReal ? 'warm-val' : 'teal-val'}`;
+
+    this.elPulleyWeightSlider.value = String(this.lab.movablePulleyWeightN);
+    this.elPulleyWeightVal.textContent = `${fmtNum(this.lab.movablePulleyWeightN, 1)} N`;
+    this.elFrictionCoeffSlider.value = String(this.lab.frictionCoeff);
+    this.elFrictionCoeffVal.textContent = this.lab.frictionCoeff.toFixed(2);
+
+    if (isReal) {
+      this.elRealPhysicsNote.textContent = `G动=${fmtNum(ev.movableWeightN, 1)}N · 轴摩擦 f=${fmtNum(ev.frictionForceN, 2)}N · 实测 F=${fmtNum(ev.pullForceN, 2)}N (比理想多 +${fmtNum(ev.pullForceN - ev.idealPullForceN, 2)}N)`;
+    }
+  }
+
   updatePulleyReadouts() {
     const ev = evaluatePulley(this.lab);
     const maxN = this.lab.maxScaleN;
@@ -706,12 +1430,97 @@ class LeverPulleyLabGame {
 
     this.elScaleStatus.className = `scale-status${overloaded ? ' overload' : ''}`;
     if (overloaded) {
-      this.elScaleStatus.innerHTML = `⚠️ 弹簧测力计超量程！当前需要 <strong>${fmtNum(ev.pullForceN)} N</strong>（量程上限 ${fmtNum(maxN)} N），请换更省力的滑轮！`;
+      const realHint = ev.realPhysics ? '（已开启真实物理损耗，可切回理想模式或增加绳股数）' : '请换更省力的滑轮！';
+      this.elScaleStatus.innerHTML = `⚠️ 测力计超量程！需要 <strong>${fmtNum(ev.pullForceN, 2)} N</strong>（上限 ${fmtNum(maxN)} N），${realHint}`;
+    } else if (ev.realPhysics) {
+      this.elScaleStatus.innerHTML = `实测拉力 <strong>${fmtNum(ev.pullForceN, 2)} N</strong>（理想 ${fmtNum(ev.idealPullForceN, 2)} N）· 效率 <strong>η = ${fmtNum(ev.efficiencyPct, 1)}%</strong>`;
     } else if (this.sandboxActive) {
-      this.elScaleStatus.innerHTML = `拉力 <strong>${fmtNum(ev.pullForceN)} N</strong> · 拉绳 <strong>${fmtNum(ev.pullDistanceM)} m</strong> · 做功 <strong>${fmtNum(ev.workJ)} J</strong>`;
+      this.elScaleStatus.innerHTML = `拉力 <strong>${fmtNum(ev.pullForceN, 2)} N</strong> · 拉绳 <strong>${fmtNum(ev.pullDistanceM)} m</strong> · 做功 <strong>${fmtNum(ev.workJ)} J</strong>`;
     } else {
       const dirStr = ev.directionChanged ? '向下拉（地面顺手）' : '向上拉（需在上方）';
-      this.elScaleStatus.innerHTML = `测力计读数：<strong>${fmtNum(ev.pullForceN)} N</strong> / ${fmtNum(maxN)} N · 方向：${dirStr}`;
+      this.elScaleStatus.innerHTML = `测力计读数：<strong>${fmtNum(ev.pullForceN, 2)} N</strong> / ${fmtNum(maxN)} N · 方向：${dirStr}`;
+    }
+  }
+
+  syncToolControlsUI() {
+    const ev = evaluateLeverTool(this.toolState.toolId, this.toolState);
+    const { tool } = ev;
+
+    this.elToolClassBadge.textContent = `第${['一', '二', '三'][tool.leverClass - 1]}类 · ${tool.arrangement}`;
+
+    this.elToolQuickGrid.innerHTML = '';
+    for (const item of LEVER_CLASS_TOOLS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.toolId = item.id;
+      btn.className = `tool-quick-btn${item.id === tool.id ? ' active' : ''}`;
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(item.id === tool.id));
+      btn.innerHTML = `<span>${item.icon} ${item.name}</span><small>${['一类', '二类', '三类'][item.leverClass - 1]}</small>`;
+      this.elToolQuickGrid.appendChild(btn);
+    }
+
+    this.elToolSqueezeSlider.value = String(Math.round(ev.squeezeFrac * 100));
+    this.elToolSqueezeVal.textContent = `${Math.round(ev.squeezeFrac * 100)}%`;
+    this.elToolAnimateBtn.textContent = `▶ ${tool.actionVerb}`;
+
+    this.elToolLoadSlider.min = String(tool.minLoadN);
+    this.elToolLoadSlider.max = String(tool.maxLoadN);
+    this.elToolLoadSlider.value = String(ev.loadN);
+    this.elToolLoadVal.textContent = `${fmtNum(ev.loadN, 0)} N`;
+
+    this.elToolArmSlider.min = String(tool.minEffortArmCm);
+    this.elToolArmSlider.max = String(tool.maxEffortArmCm);
+    this.elToolArmSlider.value = String(ev.effortArmCm);
+    this.elToolArmVal.textContent = `${fmtNum(ev.effortArmCm, 0)} cm`;
+
+    const kindName = LEVER_TYPE_INFO[ev.leverType]?.name || '杠杆';
+    this.elToolMechanicsSummary.textContent = `实测动力 F₁ = ${fmtNum(ev.effortForceN, 2)} N · 阻力臂 L₂ = ${fmtNum(ev.loadArmCm, 0)} cm · ${kindName} (MA ${fmtNum(ev.mechanicalAdvantage, 2)}× · 距离比 ${fmtNum(ev.distanceRatio, 2)}×)`;
+  }
+
+  renderLeverAtlas() {
+    if (!this.elLeverAtlasList) return;
+    this.elLeverAtlasList.innerHTML = '';
+    for (const grp of LEVER_CLASS_GROUPS) {
+      const wrap = document.createElement('div');
+      wrap.className = 'atlas-group';
+
+      const head = document.createElement('div');
+      head.className = 'atlas-group-head';
+      head.innerHTML = `
+        <span class="atlas-class-tag" style="background:${grp.color}">${grp.name} · ${grp.shortName.split('·')[1]?.trim() || ''}</span>
+        <span class="atlas-arrangement">${grp.arrangement}</span>
+      `;
+      wrap.appendChild(head);
+
+      const desc = document.createElement('p');
+      desc.className = 'atlas-group-desc';
+      desc.textContent = grp.summary;
+      wrap.appendChild(desc);
+
+      const grid = document.createElement('div');
+      grid.className = 'atlas-cards';
+      const tools = LEVER_CLASS_TOOLS.filter((t) => t.leverClass === grp.leverClass);
+      for (const t of tools) {
+        const ev = evaluateLeverTool(t.id);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.atlasTool = t.id;
+        btn.className = `atlas-tool-btn${this.workshopActive && this.toolState.toolId === t.id ? ' active' : ''}`;
+        const maLabel = ev.mechanicalAdvantage >= 1
+          ? `省力 ${fmtNum(ev.mechanicalAdvantage, 1)}×`
+          : `省距 ${fmtNum(ev.distanceRatio, 1)}×`;
+        btn.innerHTML = `
+          <div class="atlas-tool-top">
+            <span>${t.icon} ${t.name}</span>
+            <span class="atlas-tool-ma">${maLabel}</span>
+          </div>
+          <div class="atlas-tool-tag">${t.tagline}</div>
+        `;
+        grid.appendChild(btn);
+      }
+      wrap.appendChild(grid);
+      this.elLeverAtlasList.appendChild(wrap);
     }
   }
 
@@ -745,23 +1554,194 @@ class LeverPulleyLabGame {
       this.elPillSecondary.className = 'status-pill muted-pill';
 
       this.elPillTertiary.hidden = false;
-      this.elPillTertiary.textContent = `${typeInfo.badge} · 省力 ${fmtNum(ev.mechanicalAdvantage, 2)}×`;
+      this.elPillTertiary.textContent = `${typeInfo.badge} · MA ${fmtNum(ev.mechanicalAdvantage, 2)}×`;
       this.elPillTertiary.className = 'status-pill accent-pill';
-    } else {
+    } else if (this.lab.mode === 'pulley') {
       const ev = evaluatePulley(this.lab);
       const overloaded = !this.sandboxActive && ev.pullForceN > this.lab.maxScaleN + 1e-4;
 
       this.elPillPrimary.textContent = overloaded
-        ? `⚠️ 拉力 ${fmtNum(ev.pullForceN)}N 超量程`
-        : `📏 测力计拉力：${fmtNum(ev.pullForceN)} N`;
+        ? `⚠️ 拉力 ${fmtNum(ev.pullForceN, 2)}N 超量程`
+        : `📏 测力计拉力：${fmtNum(ev.pullForceN, 2)} N`;
       this.elPillPrimary.className = `status-pill${overloaded ? ' overload' : (ev.liftHeightM >= this.lab.targetLiftM ? ' balanced' : '')}`;
 
       this.elPillSecondary.textContent = `上升 ${ev.liftHeightM.toFixed(1)}m · 拉绳 ${fmtNum(ev.pullDistanceM)}m`;
       this.elPillSecondary.className = 'status-pill muted-pill';
 
       this.elPillTertiary.hidden = false;
-      this.elPillTertiary.textContent = `功 F×s = ${fmtNum(ev.workJ)} J`;
+      this.elPillTertiary.textContent = ev.realPhysics
+        ? `效率 η = ${fmtNum(ev.efficiencyPct, 1)}%`
+        : `功 F×s = ${fmtNum(ev.workJ)} J`;
       this.elPillTertiary.className = 'status-pill accent-pill';
+    } else {
+      const ev = evaluateLeverTool(this.toolState.toolId, this.toolState);
+      const info = LEVER_TYPE_INFO[ev.leverType];
+      this.elPillPrimary.textContent = `${ev.tool.icon} ${ev.name} · 动力 ${fmtNum(ev.effortForceN, 2)} N`;
+      this.elPillPrimary.className = `status-pill${ev.leverType === 'effortSaving' ? ' balanced' : ''}`;
+
+      this.elPillSecondary.textContent = `L₁=${fmtNum(ev.effortArmCm, 0)}cm · L₂=${fmtNum(ev.loadArmCm, 0)}cm`;
+      this.elPillSecondary.className = 'status-pill muted-pill';
+
+      this.elPillTertiary.hidden = false;
+      this.elPillTertiary.textContent = `${info.badge} · MA ${fmtNum(ev.mechanicalAdvantage, 2)}×`;
+      this.elPillTertiary.className = 'status-pill accent-pill';
+    }
+  }
+
+  updateOledAndEnergyPanels() {
+    let ma = 1;
+    let usefulJ = 0;
+    let extraJ = 0;
+    let totalJ = 0;
+    let effPct = 100;
+    let extraLabel = '🔥 额外功 W额外（动滑轮重+摩擦）';
+    let maNote = '等臂不省力';
+    let effNote = '理想无损耗';
+
+    if (this.lab.mode === 'lever') {
+      const ev = evaluateLever(this.lab);
+      const work = computeLeverWorkMetrics(ev);
+      ma = ev.mechanicalAdvantage;
+      usefulJ = work.usefulWorkJ;
+      extraJ = work.extraWorkJ;
+      totalJ = work.totalWorkJ;
+      effPct = work.efficiencyPct;
+      extraLabel = '🔥 额外功 W额外（理想轴承无摩擦）';
+      maNote = ma > 1.01 ? `省力 ${fmtNum(ma, 2)} 倍` : (ma < 0.99 ? `费力省距 ${fmtNum(1 / Math.max(0.01, ma), 2)}×` : '等臂 1:1');
+      effNote = ev.balanced && ev.leftTorque > 0 ? '力矩平衡 · 功守恒' : '理想无摩擦基准';
+    } else if (this.lab.mode === 'pulley') {
+      const ev = evaluatePulley(this.lab);
+      ma = ev.actualMA;
+      usefulJ = ev.usefulWorkJ;
+      extraJ = ev.extraWorkJ;
+      totalJ = ev.totalWorkJ;
+      effPct = ev.efficiencyPct;
+      extraLabel = ev.realPhysics
+        ? `🔥 额外功（动轮 ${fmtNum(ev.pulleyExtraWorkJ)}J + 摩擦 ${fmtNum(ev.frictionExtraWorkJ)}J）`
+        : '🔥 额外功 W额外（理想模式为 0）';
+      maNote = ev.realPhysics
+        ? `实际 ${fmtNum(ev.actualMA, 2)}× / 理想 ${ev.idealMA}×`
+        : `${ev.ropeSegments} 股承重绳`;
+      effNote = ev.realPhysics
+        ? (effPct >= 80 ? '较高效率（重物占比大）' : '损耗明显（可加重物提升 η）')
+        : '理想无摩擦 η = 100%';
+    } else {
+      const ev = evaluateLeverTool(this.toolState.toolId, this.toolState);
+      ma = ev.mechanicalAdvantage;
+      usefulJ = ev.usefulWorkJ;
+      extraJ = 0;
+      totalJ = ev.totalWorkJ;
+      effPct = ev.efficiencyPct;
+      extraLabel = '🔥 额外功 W额外（理想刚性工具）';
+      maNote = ev.leverClass === 2
+        ? '二类杠杆永远省力！'
+        : (ev.leverClass === 3 ? `省距离放大 ${fmtNum(ev.distanceRatio, 2)}×` : (ma > 1 ? '当前省力' : '当前费力省距'));
+      effNote = 'W有用 = F₂·s₂ = F₁·s₁';
+    }
+
+    // OLED 四宫格遥测
+    this.elTeleMa.textContent = `${fmtNum(ma, 2)}×`;
+    this.elTeleWTotal.textContent = `${fmtNum(totalJ, 1)} J`;
+    this.elTeleWUseful.textContent = `${fmtNum(usefulJ, 1)} J`;
+    this.elTeleEff.textContent = `${fmtNum(effPct, 1)}%`;
+    this.elTeleEff.className = `tele-v ${effPct >= 95 ? 'green' : (effPct >= 75 ? 'amber' : 'orange')}`;
+
+    // Tab 2 功与能量对比条
+    const maxW = Math.max(1, totalJ, usefulJ, extraJ);
+    this.elLabelExtra.textContent = extraLabel;
+    this.elValUseful.textContent = `${fmtNum(usefulJ, 1)} J`;
+    this.elValExtra.textContent = `${fmtNum(extraJ, 1)} J`;
+    this.elValTotal.textContent = `${fmtNum(totalJ, 1)} J`;
+
+    this.elBarUseful.style.width = `${clamp((usefulJ / maxW) * 100, 0, 100).toFixed(1)}%`;
+    this.elBarExtra.style.width = `${clamp((extraJ / maxW) * 100, 0, 100).toFixed(1)}%`;
+    this.elBarTotal.style.width = `${clamp((totalJ / maxW) * 100, 0, 100).toFixed(1)}%`;
+
+    this.elWorkEqBadge.textContent = totalJ > 0
+      ? `${fmtNum(usefulJ, 1)} + ${fmtNum(extraJ, 1)} = ${fmtNum(totalJ, 1)} J`
+      : 'W有用 + W额外 = W总';
+
+    // MA 与 机械效率 η 仪表条
+    this.elGaugeMaVal.textContent = `${fmtNum(ma, 2)}×`;
+    this.elGaugeMaFill.style.width = `${clamp((ma / 4) * 100, 6, 100).toFixed(1)}%`;
+    this.elGaugeMaNote.textContent = maNote;
+
+    this.elGaugeEffVal.textContent = `${fmtNum(effPct, 1)}%`;
+    this.elGaugeEffFill.style.width = `${clamp(effPct, 0, 100).toFixed(1)}%`;
+    const effColorCls = effPct >= 90 ? 'green' : 'amber';
+    this.elGaugeEffVal.className = `mini-gauge-num ${effColorCls}`;
+    this.elGaugeEffFill.className = `mini-gauge-fill ${effColorCls}`;
+    this.elGaugeEffNote.textContent = effNote;
+  }
+
+  updateCharts() {
+    if (this.lab.mode === 'pulley' && this.pulleyChart) {
+      const refHeight = Math.max(1, this.lab.liftHeightM > 0.05 ? this.lab.liftHeightM : this.lab.targetLiftM);
+      const pts = computePulleyComparisonCurve({
+        loadN: this.lab.loadN,
+        liftHeightM: refHeight,
+        realPhysics: this.lab.realPhysics,
+        movablePulleyWeightN: this.lab.movablePulleyWeightN,
+        frictionCoeff: this.lab.frictionCoeff,
+      });
+      this.pulleyChart.setSeriesData(
+        'force',
+        pts.map((p) => ({ x: p.ropeSegments, y: p.pullForceN })),
+      );
+      this.pulleyChart.setSeriesData(
+        'dist',
+        pts.map((p) => ({ x: p.ropeSegments, y: p.pullDistanceM })),
+      );
+      this.pulleyChart.setSeriesData(
+        'ideal',
+        pts.map((p) => ({ x: p.ropeSegments, y: p.idealPullForceN })),
+      );
+      return;
+    }
+
+    if (this.lab.mode === 'lever' && this.leverChart) {
+      const ev = evaluateLever(this.lab);
+      const loadN = ev.leftMassN > 0 ? ev.leftMassN : 6;
+      const loadArm = ev.loadArm > 0 ? ev.loadArm : 2;
+      const maxArm = Math.max(5, BEAM_MAX_POS - this.lab.fulcrumPos, ev.effortArm);
+      const pts = computeLeverForceCurve({
+        loadN,
+        loadArm,
+        minEffortArm: 1,
+        maxEffortArm: maxArm,
+        step: 0.5,
+      });
+      this.leverChart.setBounds([1, maxArm], null);
+      this.leverChart.setSeriesData(
+        'curve',
+        pts.map((p) => ({ x: p.effortArm, y: p.requiredForceN })),
+      );
+      const curForce = ev.effortArm > 0 ? (loadN * loadArm) / ev.effortArm : 0;
+      this.leverChart.setSeriesData('current', [
+        { x: clamp(ev.effortArm, 1, maxArm), y: curForce },
+      ]);
+      return;
+    }
+
+    if (this.lab.mode === 'leverTool' && this.leverChart) {
+      const ev = evaluateLeverTool(this.toolState.toolId, this.toolState);
+      const { tool } = ev;
+      const step = Math.max(0.5, (tool.maxEffortArmCm - tool.minEffortArmCm) / 16);
+      const pts = computeLeverForceCurve({
+        loadN: ev.loadN,
+        loadArm: ev.loadArmCm,
+        minEffortArm: tool.minEffortArmCm,
+        maxEffortArm: tool.maxEffortArmCm,
+        step,
+      });
+      this.leverChart.setBounds([tool.minEffortArmCm, tool.maxEffortArmCm], null);
+      this.leverChart.setSeriesData(
+        'curve',
+        pts.map((p) => ({ x: p.effortArm, y: p.requiredForceN })),
+      );
+      this.leverChart.setSeriesData('current', [
+        { x: ev.effortArmCm, y: ev.effortForceN },
+      ]);
     }
   }
 
@@ -807,7 +1787,6 @@ class LeverPulleyLabGame {
     const userWeights = this.lab.weights.filter((w) => !w.fixed);
     if (!this.sandboxActive && cfg.maxUserWeights && userWeights.length >= cfg.maxUserWeights) {
       if (cfg.maxUserWeights === 1) {
-        // 单砝码关卡自动替换旧钩码，操作更丝滑！
         this.lab.weights = this.lab.weights.filter((w) => w.fixed);
       } else {
         sound.playWrong();
@@ -816,7 +1795,6 @@ class LeverPulleyLabGame {
       }
     }
 
-    // 每个刻度最多叠挂 4 个钩码防止超出桌面
     const stacked = this.lab.weights.filter((w) => w.pos === peg).length;
     if (stacked >= 4) {
       sound.playWrong();
@@ -876,6 +1854,9 @@ class LeverPulleyLabGame {
     if (nowBalanced && !this.wasBalanced) {
       sound.playBalanceChime();
       this.setFeedback('✨ 叮咚！杠杆完美水平平衡啦！检查杠杆类型或点击「验证实验结果」吧！', 'ok');
+      if (this.sandboxActive) {
+        this.predictGate?.reveal();
+      }
     } else if (!nowBalanced) {
       sound.playWoodCreak(ev.netTorque);
     }
@@ -883,7 +1864,10 @@ class LeverPulleyLabGame {
     this.renderTrayButtons();
     this.updatePegReadout();
     this.updateStatusPills();
+    this.updateOledAndEnergyPanels();
+    this.updateCharts();
     this.renderCanvas();
+    this.probe?.refresh();
   }
 
   setPulleyType(typeId) {
@@ -897,21 +1881,53 @@ class LeverPulleyLabGame {
     const cfg = PULLEY_CONFIGS[typeId];
     sound.playPulleyRatchet(cfg.ropeSegments);
     this.renderPulleyList();
+    this.syncRealPhysicsUI();
     this.updatePulleyReadouts();
     this.updateStatusPills();
+    this.updateOledAndEnergyPanels();
+    this.updateCharts();
 
     const ev = evaluatePulley(this.lab);
     if (!this.sandboxActive && ev.pullForceN > this.lab.maxScaleN + 1e-4) {
       this.overloadShake = 0.45;
       sound.playOverloadBuzz();
       this.setFeedback(
-        `切换到「${cfg.name}」：需要 ${fmtNum(ev.pullForceN)}N 拉力，超过了测力计 ${fmtNum(this.lab.maxScaleN)}N 量程！`,
+        `切换到「${cfg.name}」：需要 ${fmtNum(ev.pullForceN, 2)}N 拉力，超过了测力计 ${fmtNum(this.lab.maxScaleN)}N 量程！`,
         'err',
       );
     } else {
-      this.setFeedback(`已切换为「${cfg.name}」（${cfg.ropeSegments} 股承重绳，拉力 ${fmtNum(ev.pullForceN)}N）。拉动弹簧测力计起吊吧！`, '');
+      this.setFeedback(`已切换为「${cfg.name}」（${cfg.ropeSegments} 股承重绳，拉力 ${fmtNum(ev.pullForceN, 2)}N）。拉动弹簧测力计起吊吧！`, '');
     }
     this.renderCanvas();
+    this.probe?.refresh();
+  }
+
+  setRealPhysics(enabled) {
+    const next = Boolean(enabled);
+    if (this.lab.realPhysics === next) return;
+    sound.playClick();
+    this.lab.realPhysics = next;
+    this.onPulleyParamsChanged();
+    const ev = evaluatePulley(this.lab);
+    if (next) {
+      this.setFeedback(
+        `⚙️ 已开启真实物理模式！计入动滑轮重 (${fmtNum(ev.movableWeightN, 1)}N) 与轴摩擦 (${fmtNum(ev.frictionForceN, 2)}N)，当前效率 η = ${fmtNum(ev.efficiencyPct, 1)}%（试试增大重物观察效率变化！）`,
+        'warn',
+      );
+    } else {
+      this.setFeedback('✨ 已切回理想无摩擦模式（η = 100%，F = G / n，严格满足 F·s = G·h）。', '');
+    }
+  }
+
+  onPulleyParamsChanged() {
+    this.syncRealPhysicsUI();
+    this.updateCanvasHint();
+    this.updatePulleyReadouts();
+    this.updateStatusPills();
+    this.updateOledAndEnergyPanels();
+    this.updateCharts();
+    this.renderCanvas();
+    this.probe?.refresh();
   }
 
   setSandboxLoad(loadN) {
@@ -919,9 +1935,10 @@ class LeverPulleyLabGame {
     this.lab.loadN = clamped;
     this.elLoadSlider.value = String(clamped);
     this.elLoadVal.textContent = `${clamped} N`;
-    this.updatePulleyReadouts();
-    this.updateStatusPills();
-    this.renderCanvas();
+    this.onPulleyParamsChanged();
+    if (this.sandboxActive && this.lab.realPhysics && clamped >= 24) {
+      this.predictGate?.reveal();
+    }
   }
 
   setLiftHeight(nextHeightM, playSfx = false) {
@@ -936,11 +1953,12 @@ class LeverPulleyLabGame {
         sound.speak('pulley_overload');
       }
       this.setFeedback(
-        `⚠️ 测力计爆表拉不动啦！当前需要 ${fmtNum(ev.pullForceN)}N，超过量程 ${fmtNum(this.lab.maxScaleN)}N，请先换更省力的滑轮！`,
+        `⚠️ 测力计爆表拉不动啦！当前需要 ${fmtNum(ev.pullForceN, 2)}N，超过量程 ${fmtNum(this.lab.maxScaleN)}N，${ev.realPhysics ? '可关闭真实损耗或换更多绳股的滑轮！' : '请先换更省力的滑轮！'}`,
         'err',
       );
       this.updatePulleyReadouts();
       this.updateStatusPills();
+      this.updateOledAndEnergyPanels();
       this.renderCanvas();
       return;
     }
@@ -964,7 +1982,14 @@ class LeverPulleyLabGame {
     this.lastLiftM = clamped;
     this.updatePulleyReadouts();
     this.updateStatusPills();
+    this.updateOledAndEnergyPanels();
+    this.updateCharts();
     this.renderCanvas();
+    this.probe?.refresh();
+
+    if (this.sandboxActive && clamped >= this.lab.targetLiftM - 0.05) {
+      this.predictGate?.reveal();
+    }
   }
 
   triggerAutoHoist(targetM) {
@@ -981,11 +2006,63 @@ class LeverPulleyLabGame {
     this.autoHoistTarget = clamp(targetM, 0, this.lab.targetLiftM);
   }
 
+  setToolSqueeze(frac) {
+    this.toolState.squeezeFrac = clamp(frac, 0, 1);
+    this.syncToolControlsUI();
+    this.updateCanvasHint();
+    this.updateStatusPills();
+    this.updateOledAndEnergyPanels();
+    this.renderCanvas();
+    this.probe?.refresh();
+    if (!this.toolState.poeRevealed && this.toolState.squeezeFrac >= 0.75) {
+      this.toolState.poeRevealed = true;
+      this.predictGate?.reveal();
+    }
+  }
+
+  setToolLoad(loadN) {
+    const tool = LEVER_CLASS_TOOLS.find((t) => t.id === this.toolState.toolId) || LEVER_CLASS_TOOLS[0];
+    this.toolState.loadN = clamp(Math.round(loadN), tool.minLoadN, tool.maxLoadN);
+    this.syncToolControlsUI();
+    this.updateCanvasHint();
+    this.updateStatusPills();
+    this.updateOledAndEnergyPanels();
+    this.updateCharts();
+    this.renderCanvas();
+    this.probe?.refresh();
+  }
+
+  setToolEffortArm(armCm) {
+    const tool = LEVER_CLASS_TOOLS.find((t) => t.id === this.toolState.toolId) || LEVER_CLASS_TOOLS[0];
+    this.toolState.effortArmCm = clamp(Math.round(armCm), tool.minEffortArmCm, tool.maxEffortArmCm);
+    this.syncToolControlsUI();
+    this.updateCanvasHint();
+    this.updateStatusPills();
+    this.updateOledAndEnergyPanels();
+    this.updateCharts();
+    this.renderCanvas();
+    this.probe?.refresh();
+  }
+
   // ==================== 验证、提示与原理卡 ====================
 
   verifyMission() {
-    if (this.sandboxActive) return;
+    if (this.sandboxActive || this.workshopActive) return;
     const level = this.currentLevel();
+
+    // 若用户在闯关滑轮关卡开启了真实物理导致超量程，给出清晰的科学引导
+    if (level.mode === 'pulley' && this.lab.realPhysics) {
+      const realEv = evaluatePulley(this.lab);
+      if (level.goal?.maxPullForceN !== undefined && realEv.pullForceN > level.goal.maxPullForceN + 1e-4) {
+        sound.playWrong();
+        this.setFeedback(
+          `⚙️ 你当前开启了「真实物理模式」，动滑轮自重与摩擦使实测拉力升至 ${fmtNum(realEv.pullForceN, 2)}N（高于量程 ${level.goal.maxPullForceN}N）。切换回「✨ 理想无摩擦」即可按教材理想模型通关！`,
+          'warn',
+        );
+        return;
+      }
+    }
+
     const res = evaluateMission(this.lab, level);
 
     if (!res.passed) {
@@ -1001,6 +2078,7 @@ class LeverPulleyLabGame {
     this.saveProgress(level.id, stars);
     this.renderStarsHeader();
     this.renderLevelStrip();
+    this.predictGate?.reveal();
 
     sound.playWin();
     sound.speak('win');
@@ -1010,11 +2088,11 @@ class LeverPulleyLabGame {
     this.setFeedback(`🎉 ${res.feedback} 获得 ${starText}！`, 'ok');
 
     this.elCardToggleBtn.hidden = false;
-    this.showScienceCard(level.scienceCard, this.levelIdx < LEVELS.length - 1 ? '下一关 ➔' : '进入 🧪 自由实验台');
+    this.showScienceCard(level.scienceCard, this.levelIdx < LEVELS.length - 1 ? '下一关 ➔' : '进入 ⚖️ 三类杠杆工坊');
   }
 
   showHint() {
-    if (this.sandboxActive) return;
+    if (this.sandboxActive || this.workshopActive) return;
     this.hintsUsed += 1;
     const level = this.currentLevel();
     sound.playHint();
@@ -1037,9 +2115,18 @@ class LeverPulleyLabGame {
       this.elScienceCard.hidden = true;
       return;
     }
-    if (!this.sandboxActive) {
+    if (!this.sandboxActive && !this.workshopActive) {
       const level = this.currentLevel();
-      this.showScienceCard(level.scienceCard, this.levelIdx < LEVELS.length - 1 ? '下一关 ➔' : '进入 🧪 自由实验台');
+      this.showScienceCard(level.scienceCard, this.levelIdx < LEVELS.length - 1 ? '下一关 ➔' : '进入 ⚖️ 三类杠杆工坊');
+      return;
+    }
+    if (this.workshopActive) {
+      const ev = evaluateLeverTool(this.toolState.toolId, this.toolState);
+      this.showScienceCard({
+        title: `${ev.tool.icon} ${ev.name} · ${ev.className}`,
+        body: `${ev.tool.explanation} ${ev.tool.lifeTip}`,
+        formula: `${ev.arrangement} · F₁(${fmtNum(ev.effortForceN)}N) × L₁(${ev.effortArmCm}cm) = F₂(${ev.loadN}N) × L₂(${ev.loadArmCm}cm)`,
+      }, '收起原理卡');
       return;
     }
     if (this.sandboxSubMode === 'lever') {
@@ -1048,14 +2135,19 @@ class LeverPulleyLabGame {
       this.showScienceCard({
         title: `当前装置：${info.name}（${info.rule}）`,
         body: `${info.summary} 常见工具：${info.examples}。试着移动支点，观察同一套重物如何在省力、等臂、费力之间转换！`,
-        formula: '杠杆平衡条件：动力 × 动力臂 = 阻力 × 阻力臂',
+        formula: '杠杆平衡条件：F₁ × L₁ = F₂ × L₂',
       }, '收起原理卡');
     } else {
+      const ev = evaluatePulley(this.lab);
       const cfg = PULLEY_CONFIGS[this.lab.pulleyType];
       this.showScienceCard({
-        title: `当前装置：${cfg.name}（${cfg.ropeSegments} 股承重绳）`,
-        body: `${cfg.summary} 无论使用哪种理想滑轮组合，省了多少倍的力，拉绳距离就多出多少倍！`,
-        formula: `${cfg.rule} · 功守恒：F × s = G × h`,
+        title: `当前装置：${cfg.name}（${cfg.ropeSegments} 股承重绳 · ${ev.realPhysics ? '真实物理' : '理想模型'}）`,
+        body: ev.realPhysics
+          ? `计入动滑轮自重 ${fmtNum(ev.movableWeightN)}N 与轴摩擦 ${fmtNum(ev.frictionForceN, 2)}N，机械效率 η = ${fmtNum(ev.efficiencyPct, 1)}%。增大物重可提高机械效率！`
+          : `${cfg.summary} 无论使用哪种理想滑轮组合，省了多少倍的力，拉绳距离就多出多少倍！`,
+        formula: ev.realPhysics
+          ? 'F = (G物 + G动) / n + f · η = W有用 / W总'
+          : `${cfg.rule} · 功守恒：F × s = G × h`,
       }, '收起原理卡');
     }
   }
@@ -1128,17 +2220,28 @@ class LeverPulleyLabGame {
   onCanvasPointerDown(e) {
     const { x, y } = this.getCanvasCoords(e);
 
+    if (this.lab.mode === 'leverTool') {
+      if (this.lastToolGeom) {
+        this.toolState.autoTarget = null;
+        this.dragging = {
+          type: 'toolSqueeze',
+          startY: y,
+          startFrac: this.toolState.squeezeFrac,
+        };
+        this.canvas.setPointerCapture?.(e.pointerId);
+      }
+      return;
+    }
+
     if (this.lab.mode === 'lever') {
       const cfg = this.getActiveConfig();
 
-      // 1. 优先命中可移动支点
       if (cfg.allowMoveFulcrum && this.hitTestFulcrum(x, y)) {
         this.dragging = { type: 'fulcrum' };
         this.canvas.setPointerCapture?.(e.pointerId);
         return;
       }
 
-      // 2. 命中可移动/可移除的用户钩码
       for (let i = this.hitWeights.length - 1; i >= 0; i--) {
         const hw = this.hitWeights[i];
         if (!hw.fixed && x >= hw.x && x <= hw.x + hw.w && y >= hw.y && y <= hw.y + hw.h) {
@@ -1154,7 +2257,6 @@ class LeverPulleyLabGame {
         }
       }
 
-      // 3. 命中木杆刻度挂上当前选中的钩码
       const peg = this.findNearestPeg(x, y, 36);
       if (peg !== null) {
         this.hangWeightAt(peg, this.selectedTrayMass);
@@ -1162,7 +2264,7 @@ class LeverPulleyLabGame {
       return;
     }
 
-    // 滑轮模式：点击或拖动弹簧测力计拉动起吊
+    // 滑轮模式：拖动弹簧测力计拉动起吊
     if (this.scaleHandleRect) {
       const r = this.scaleHandleRect;
       if (x >= r.x - 18 && x <= r.x + r.w + 18 && y >= r.y - 24 && y <= r.y + r.h + 24) {
@@ -1181,6 +2283,13 @@ class LeverPulleyLabGame {
     const { x, y } = this.getCanvasCoords(e);
 
     if (this.dragging) {
+      if (this.dragging.type === 'toolSqueeze') {
+        const dy = y - this.dragging.startY;
+        const toolId = this.toolState.toolId;
+        const dirSign = (toolId === 'wheelbarrow' || toolId === 'fishingRod') ? -1 : 1;
+        this.setToolSqueeze(this.dragging.startFrac + (dy * dirSign) / 110);
+        return;
+      }
       if (this.dragging.type === 'fulcrum') {
         const notch = Math.round((x - BEAM_LEFT_X) / BEAM_STEP);
         this.setFulcrum(notch);
@@ -1197,7 +2306,6 @@ class LeverPulleyLabGame {
       if (this.dragging.type === 'scale') {
         const cfg = PULLEY_CONFIGS[this.lab.pulleyType];
         const dy = y - this.dragging.startY;
-        // 向下拉（fixed/block*）时 dy > 0 使吊篮上升；向上拉（movable）时 dy < 0 使吊篮上升
         const dirSign = cfg.pullDir === 'down' ? 1 : -1;
         const nextLift = this.dragging.startLiftM + (dy * dirSign) / 68;
         this.setLiftHeight(nextLift, true);
@@ -1205,7 +2313,11 @@ class LeverPulleyLabGame {
       }
     }
 
-    // 悬停高亮反馈
+    if (this.lab.mode === 'leverTool') {
+      this.canvas.style.cursor = 'ns-resize';
+      return;
+    }
+
     if (this.lab.mode === 'lever') {
       const cfg = this.getActiveConfig();
       this.hoverFulcrum = Boolean(cfg.allowMoveFulcrum && this.hitTestFulcrum(x, y));
@@ -1261,12 +2373,39 @@ class LeverPulleyLabGame {
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
+    if (e.key === 'p' || e.key === 'P') {
+      e.preventDefault();
+      const cur = this.timeController?.getState();
+      if (cur) this.timeController.setPaused(!cur.paused);
+      return;
+    }
+
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (this.solved && !this.sandboxActive && this.levelIdx < LEVELS.length - 1) {
+      if (this.solved && !this.sandboxActive && !this.workshopActive && this.levelIdx < LEVELS.length - 1) {
         this.loadLevel(this.levelIdx + 1);
-      } else if (!this.sandboxActive) {
+      } else if (!this.sandboxActive && !this.workshopActive) {
         this.verifyMission();
+      }
+      return;
+    }
+
+    if (this.lab.mode === 'leverTool') {
+      if (e.key >= '1' && e.key <= '6') {
+        const tool = LEVER_CLASS_TOOLS[Number(e.key) - 1];
+        if (tool) {
+          e.preventDefault();
+          this.loadWorkshop(tool.id);
+        }
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        this.setToolEffortArm(this.toolState.effortArmCm - 2);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        this.setToolEffortArm(this.toolState.effortArmCm + 2);
+      } else if (e.key === ' ' || e.code === 'Space') {
+        e.preventDefault();
+        this.toolState.autoTarget = this.toolState.squeezeFrac < 0.85 ? 1 : 0;
       }
       return;
     }
@@ -1332,55 +2471,74 @@ class LeverPulleyLabGame {
     }
   }
 
-  // ==================== 动画主循环 ====================
+  // ==================== 动画主循环（接入 TimeController 倍速/暂停/单步） ====================
+
+  stepSimulation(dt) {
+    if (dt <= 0) return;
+    this.time += dt;
+
+    if (this.lab.mode === 'lever') {
+      const ev = evaluateLever(this.lab);
+      if (this.reducedMotion) {
+        this.currentTiltDeg = ev.tiltAngleDeg;
+      } else {
+        this.currentTiltDeg += (ev.tiltAngleDeg - this.currentTiltDeg) * Math.min(1, dt * 10);
+        if (Math.abs(ev.tiltAngleDeg - this.currentTiltDeg) < 0.03) {
+          this.currentTiltDeg = ev.tiltAngleDeg;
+        }
+      }
+    } else if (this.lab.mode === 'pulley') {
+      if (this.autoHoistTarget !== null) {
+        const diff = this.autoHoistTarget - this.lab.liftHeightM;
+        if (Math.abs(diff) <= 0.04) {
+          this.setLiftHeight(this.autoHoistTarget, true);
+          this.autoHoistTarget = null;
+        } else {
+          const step = Math.sign(diff) * Math.min(Math.abs(diff), dt * 1.45);
+          this.setLiftHeight(this.lab.liftHeightM + step, true);
+        }
+      }
+      if (this.overloadShake > 0) {
+        this.overloadShake = Math.max(0, this.overloadShake - dt);
+      }
+    } else if (this.lab.mode === 'leverTool') {
+      if (this.toolState.autoTarget !== null) {
+        const diff = this.toolState.autoTarget - this.toolState.squeezeFrac;
+        if (Math.abs(diff) <= 0.03) {
+          this.setToolSqueeze(this.toolState.autoTarget);
+          this.toolState.autoTarget = null;
+        } else {
+          const step = Math.sign(diff) * Math.min(Math.abs(diff), dt * 1.35);
+          this.setToolSqueeze(this.toolState.squeezeFrac + step);
+        }
+      }
+    }
+
+    if (this.confetti.length > 0) {
+      for (const p of this.confetti) {
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy += 320 * dt;
+        p.rot += p.vrot * dt;
+        p.life -= dt;
+      }
+      this.confetti = this.confetti.filter((p) => p.life > 0);
+    }
+  }
 
   startLoop() {
     const tick = (ts) => {
-      const dt = this.lastFrame ? Math.min(0.05, (ts - this.lastFrame) / 1000) : 0.016;
+      const rawDt = this.lastFrame ? Math.min(0.05, (ts - this.lastFrame) / 1000) : 0.016;
       this.lastFrame = ts;
-      this.time += dt;
+      const dt = this.timeController ? this.timeController.effectiveDt(rawDt) : rawDt;
 
-      // 杠杆平滑阻尼倾角动画
-      if (this.lab.mode === 'lever') {
-        const ev = evaluateLever(this.lab);
-        if (this.reducedMotion) {
-          this.currentTiltDeg = ev.tiltAngleDeg;
-        } else {
-          this.currentTiltDeg += (ev.tiltAngleDeg - this.currentTiltDeg) * Math.min(1, dt * 10);
-          if (Math.abs(ev.tiltAngleDeg - this.currentTiltDeg) < 0.03) {
-            this.currentTiltDeg = ev.tiltAngleDeg;
-          }
-        }
-      } else {
-        // 滑轮一键匀速起吊动画
-        if (this.autoHoistTarget !== null) {
-          const diff = this.autoHoistTarget - this.lab.liftHeightM;
-          if (Math.abs(diff) <= 0.04) {
-            this.setLiftHeight(this.autoHoistTarget, true);
-            this.autoHoistTarget = null;
-          } else {
-            const step = Math.sign(diff) * Math.min(Math.abs(diff), dt * 1.45);
-            this.setLiftHeight(this.lab.liftHeightM + step, true);
-          }
-        }
-        if (this.overloadShake > 0) {
-          this.overloadShake = Math.max(0, this.overloadShake - dt);
-        }
+      if (dt > 0) {
+        this.stepSimulation(dt);
       }
-
-      // 庆祝礼花粒子更新
-      if (this.confetti.length > 0) {
-        for (const p of this.confetti) {
-          p.x += p.vx * dt;
-          p.y += p.vy * dt;
-          p.vy += 320 * dt;
-          p.rot += p.vrot * dt;
-          p.life -= dt;
-        }
-        this.confetti = this.confetti.filter((p) => p.life > 0);
-      }
-
       this.renderCanvas();
+      if (this.probe?.isEnabled()) {
+        this.probe.refresh();
+      }
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
@@ -1394,11 +2552,26 @@ class LeverPulleyLabGame {
 
     if (this.lab.mode === 'lever') {
       this.drawLeverWorkbench(ctx);
-    } else {
+    } else if (this.lab.mode === 'pulley') {
       this.drawPulleyTreehouse(ctx);
+    } else {
+      const ev = evaluateLeverTool(this.toolState.toolId, this.toolState);
+      this.lastToolGeom = drawLeverToolStage(ctx, ev, {
+        W,
+        H,
+        showOverlay: this.showOverlay,
+        time: this.time,
+        reducedMotion: this.reducedMotion,
+        ghostSnap: this.ghostSnapshot,
+      });
     }
 
-    // 绘制通关礼花
+    // 探针激光辅助标线
+    if (this.probe?.isEnabled()) {
+      this.drawProbeSightline(ctx);
+    }
+
+    // 通关礼花
     for (const p of this.confetti) {
       ctx.save();
       ctx.translate(p.x, p.y);
@@ -1410,6 +2583,29 @@ class LeverPulleyLabGame {
     }
   }
 
+  drawProbeSightline(ctx) {
+    const pos = this.probe.getNormPos();
+    const px = pos.nx * W;
+    const py = pos.ny * H;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 3]);
+    if (this.lab.mode === 'lever') {
+      const fx = this.getFulcrumX();
+      ctx.beginPath();
+      ctx.moveTo(fx, FULCRUM_Y);
+      ctx.lineTo(px, py);
+      ctx.stroke();
+    } else if (this.lab.mode === 'leverTool' && this.lastToolGeom) {
+      ctx.beginPath();
+      ctx.moveTo(this.lastToolGeom.fulcrum.x, this.lastToolGeom.fulcrum.y);
+      ctx.lineTo(px, py);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   // ==================== 杠杆实验台绘制 ====================
 
   drawLeverWorkbench(ctx) {
@@ -1419,38 +2615,38 @@ class LeverPulleyLabGame {
     const rad = (this.currentTiltDeg * Math.PI) / 180;
     const isRealBalanced = ev.balanced && ev.leftTorque > 0 && ev.rightTorque > 0;
 
-    // 1. 阳光木工实验室背景
+    // 1. 洁净精密实验室背景
     const bg = ctx.createLinearGradient(0, 0, 0, TABLE_Y);
     if (cfg.scene === 'fishingRod') {
       bg.addColorStop(0, '#e0f2fe');
       bg.addColorStop(1, '#f0f9ff');
     } else if (cfg.scene === 'rockPry') {
-      bg.addColorStop(0, '#fef9c3');
+      bg.addColorStop(0, '#f8fafc');
       bg.addColorStop(1, '#ecfccb');
     } else {
-      bg.addColorStop(0, '#fffdf5');
-      bg.addColorStop(1, '#fef3c7');
+      bg.addColorStop(0, '#f8fbff');
+      bg.addColorStop(1, '#eef4fa');
     }
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
-    // 浅色工程网格线
-    ctx.strokeStyle = 'rgba(180, 83, 9, 0.06)';
+    // 浅色精密毫米工程网格
+    ctx.strokeStyle = 'rgba(29, 78, 216, 0.055)';
     ctx.lineWidth = 1;
-    for (let gx = 30; gx < W; gx += 50) {
+    for (let gx = 30; gx < W; gx += 25) {
       ctx.beginPath();
       ctx.moveTo(gx, 0);
       ctx.lineTo(gx, TABLE_Y);
       ctx.stroke();
     }
-    for (let gy = 36; gy < TABLE_Y; gy += 40) {
+    for (let gy = 36; gy < TABLE_Y; gy += 25) {
       ctx.beginPath();
       ctx.moveTo(0, gy);
       ctx.lineTo(W, gy);
       ctx.stroke();
     }
 
-    // 场景装饰（钓鱼河面 / 草地 / 天平背景柱）
+    // 场景装饰（钓鱼河面）
     if (cfg.scene === 'fishingRod') {
       ctx.fillStyle = '#bae6fd';
       ctx.fillRect(0, TABLE_Y - 14, 210, 20);
@@ -1464,39 +2660,47 @@ class LeverPulleyLabGame {
       }
     }
 
-    // 2. 橡木实验台面
+    // 2. 精密实验台面
     const tableGrad = ctx.createLinearGradient(0, TABLE_Y, 0, H);
-    tableGrad.addColorStop(0, '#d97706');
-    tableGrad.addColorStop(0.14, '#b45309');
-    tableGrad.addColorStop(1, '#78350f');
+    tableGrad.addColorStop(0, '#334155');
+    tableGrad.addColorStop(0.14, '#1e293b');
+    tableGrad.addColorStop(1, '#0f172a');
     ctx.fillStyle = tableGrad;
     ctx.fillRect(0, TABLE_Y, W, H - TABLE_Y);
-    ctx.fillStyle = '#fbbf24';
-    ctx.fillRect(0, TABLE_Y, W, 4);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(0, TABLE_Y, W, 3);
 
     // 支点移动滑轨（若允许移动支点）
     if (cfg.allowMoveFulcrum) {
       const [fMin, fMax] = cfg.fulcrumRange || [1, 9];
       const rx1 = BEAM_LEFT_X + fMin * BEAM_STEP;
       const rx2 = BEAM_LEFT_X + fMax * BEAM_STEP;
-      ctx.fillStyle = '#451a03';
-      roundRectPath(ctx, rx1 - 16, TABLE_Y + 12, rx2 - rx1 + 32, 12, 6);
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 1.2;
+      roundRectPath(ctx, rx1 - 16, TABLE_Y + 10, rx2 - rx1 + 32, 12, 6);
       ctx.fill();
+      ctx.stroke();
       for (let i = fMin; i <= fMax; i++) {
         const tx = BEAM_LEFT_X + i * BEAM_STEP;
-        ctx.fillStyle = i === this.lab.fulcrumPos ? '#fde047' : '#d97706';
+        ctx.fillStyle = i === this.lab.fulcrumPos ? '#fbbf24' : '#64748b';
         ctx.beginPath();
-        ctx.arc(tx, TABLE_Y + 18, i === this.lab.fulcrumPos ? 4.5 : 3, 0, Math.PI * 2);
+        ctx.arc(tx, TABLE_Y + 16, i === this.lab.fulcrumPos ? 4.5 : 3, 0, Math.PI * 2);
         ctx.fill();
       }
     }
 
-    // 3. 顶部信息角标（左力矩 / 杠杆类型 / 右力矩）
+    // 3. 顶部 OLED 信息角标（左力矩 / 杠杆类型 / 右力矩）
     this.drawLeverHUD(ctx, ev, isRealBalanced);
 
-    // 4. 实时力矩弧线与力臂标注（在木杆上方）
+    // 4. 实时力矩弧线与力臂标注
     if (this.showOverlay) {
       this.drawTorqueOverlay(ctx, ev, fx, isRealBalanced);
+    }
+
+    // 4.5 定格对照幽灵木杆虚影
+    if (this.ghostSnapshot && this.ghostSnapshot.mode === 'lever') {
+      this.drawGhostLeverBeam(ctx, this.ghostSnapshot);
     }
 
     // 5. 金色三角形支点
@@ -1505,75 +2709,98 @@ class LeverPulleyLabGame {
     // 6. 旋转的刻度木杆与钉扣
     this.drawLeverBeam(ctx, fx, rad, isRealBalanced);
 
-    // 7. 垂直悬挂的所有钩码（计算命中框用于点击/拖拽）
+    // 7. 垂直悬挂的所有钩码
     this.drawHangingWeights(ctx, fx, rad);
+  }
 
-    // 8. 底部快捷提示文字
-    ctx.fillStyle = 'rgba(255, 251, 235, 0.92)';
-    ctx.font = 'bold 12px sans-serif';
-    ctx.textAlign = 'center';
-    const footerMsg = cfg.allowMoveFulcrum && (!cfg.tray || cfg.tray.length === 0)
-      ? '👆 左右拖动金色三角形支点，观察阻力臂与动力臂变化！'
-      : '👆 点击木杆任意刻度挂上选定钩码 · 点击已挂钩码可取下或拖动换位';
-    ctx.fillText(footerMsg, W * 0.5, H - 14);
+  drawGhostLeverBeam(ctx, snap) {
+    const gfx = BEAM_LEFT_X + snap.fulcrumPos * BEAM_STEP;
+    const grad = (snap.tiltAngleDeg * Math.PI) / 180;
+    ctx.save();
+    ctx.translate(gfx, FULCRUM_Y);
+    ctx.rotate(grad);
+    const leftLocal = (BEAM_MIN_POS - snap.fulcrumPos) * BEAM_STEP - 20;
+    const rightLocal = (BEAM_MAX_POS - snap.fulcrumPos) * BEAM_STEP + 20;
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.78)';
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    roundRectPath(ctx, leftLocal, -10, rightLocal - leftLocal, 20, 9);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 28, 46, 0.88)';
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 1.4;
+    roundRectPath(ctx, 16, 298, 205, 22, 7);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fde68a';
+    ctx.font = 'bold 10.5px ui-monospace, Menlo, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(`📌 定格：支点${snap.fulcrumPos} · MA ${fmtNum(snap.ma, 2)}×`, 24, 313);
+    ctx.restore();
   }
 
   drawLeverHUD(ctx, ev, isRealBalanced) {
-    // 左侧阻力矩胶囊
-    ctx.fillStyle = 'rgba(255, 247, 237, 0.95)';
+    // 左侧阻力矩 OLED 胶囊
+    ctx.fillStyle = 'rgba(15, 28, 46, 0.94)';
     ctx.strokeStyle = '#fb923c';
-    ctx.lineWidth = 2;
-    roundRectPath(ctx, 16, 14, 186, 44, 12);
+    ctx.lineWidth = 1.8;
+    roundRectPath(ctx, 16, 14, 186, 44, 10);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#c2410c';
-    ctx.font = 'bold 11.5px sans-serif';
+    ctx.fillStyle = '#fdba74';
+    ctx.font = 'bold 11px sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('左侧（阻力侧）力矩', 28, 31);
-    ctx.font = 'bold 15px sans-serif';
-    ctx.fillText(`${fmtNum(ev.leftTorque)} N·格`, 28, 50);
+    ctx.fillText('左侧（阻力侧）力矩', 27, 30);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 14.5px ui-monospace, Menlo, monospace';
+    ctx.fillText(`${fmtNum(ev.leftTorque)} N·格`, 27, 49);
 
     // 中央杠杆类型胶囊
     const info = LEVER_TYPE_INFO[ev.leverType];
-    ctx.fillStyle = isRealBalanced ? '#dcfce7' : 'rgba(255, 255, 255, 0.95)';
-    ctx.strokeStyle = isRealBalanced ? '#22c55e' : '#94a3b8';
-    ctx.lineWidth = 2;
-    roundRectPath(ctx, 220, 14, 220, 44, 12);
+    ctx.fillStyle = isRealBalanced ? '#14532d' : 'rgba(15, 28, 46, 0.94)';
+    ctx.strokeStyle = isRealBalanced ? '#4ade80' : '#38bdf8';
+    ctx.lineWidth = 1.8;
+    roundRectPath(ctx, 218, 14, 224, 44, 10);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = isRealBalanced ? '#166534' : '#0f172a';
-    ctx.font = 'bold 13.5px sans-serif';
+    ctx.fillStyle = isRealBalanced ? '#86efac' : '#f8fafc';
+    ctx.font = 'bold 13px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(
       isRealBalanced ? `✨ 水平平衡 · ${info.name}` : `${info.badge}（${info.rule}）`,
       330,
-      33,
+      32,
     );
-    ctx.fillStyle = '#475569';
-    ctx.font = 'bold 11.5px sans-serif';
+    ctx.fillStyle = '#bae6fd';
+    ctx.font = 'bold 11px ui-monospace, Menlo, monospace';
     ctx.fillText(
-      `阻力臂 ${fmtNum(ev.loadArm)} 格 · 动力臂 ${fmtNum(ev.effortArm)} 格 · 省力 ${fmtNum(ev.mechanicalAdvantage, 2)}×`,
+      `L₂=${fmtNum(ev.loadArm)}格 · L₁=${fmtNum(ev.effortArm)}格 · MA ${fmtNum(ev.mechanicalAdvantage, 2)}×`,
       330,
-      50,
+      49,
     );
 
-    // 右侧动力矩胶囊
-    ctx.fillStyle = 'rgba(240, 249, 255, 0.95)';
+    // 右侧动力矩 OLED 胶囊
+    ctx.fillStyle = 'rgba(15, 28, 46, 0.94)';
     ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 2;
-    roundRectPath(ctx, 458, 14, 186, 44, 12);
+    ctx.lineWidth = 1.8;
+    roundRectPath(ctx, 458, 14, 186, 44, 10);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#0369a1';
-    ctx.font = 'bold 11.5px sans-serif';
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = 'bold 11px sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText('右侧（动力侧）力矩', 632, 31);
-    ctx.font = 'bold 15px sans-serif';
-    ctx.fillText(`${fmtNum(ev.rightTorque)} N·格`, 632, 50);
+    ctx.fillText('右侧（动力侧）力矩', 633, 30);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 14.5px ui-monospace, Menlo, monospace';
+    ctx.fillText(`${fmtNum(ev.rightTorque)} N·格`, 633, 49);
   }
 
   drawTorqueOverlay(ctx, ev, fx, isRealBalanced) {
-    // 绘制绕支点的左右力矩方向弧线
     const arcR = 46;
     if (ev.leftTorque > 0) {
       ctx.save();
@@ -1582,7 +2809,6 @@ class LeverPulleyLabGame {
       ctx.beginPath();
       ctx.arc(fx, FULCRUM_Y, arcR, Math.PI * 0.78, Math.PI * 1.24);
       ctx.stroke();
-      // 逆时针箭头（朝左下）
       const ax = fx + Math.cos(Math.PI * 0.78) * arcR;
       const ay = FULCRUM_Y + Math.sin(Math.PI * 0.78) * arcR;
       ctx.fillStyle = ctx.strokeStyle;
@@ -1602,7 +2828,6 @@ class LeverPulleyLabGame {
       ctx.beginPath();
       ctx.arc(fx, FULCRUM_Y, arcR, -Math.PI * 0.24, Math.PI * 0.22);
       ctx.stroke();
-      // 顺时针箭头（朝右下）
       const ax = fx + Math.cos(Math.PI * 0.22) * arcR;
       const ay = FULCRUM_Y + Math.sin(Math.PI * 0.22) * arcR;
       ctx.fillStyle = ctx.strokeStyle;
@@ -1615,20 +2840,19 @@ class LeverPulleyLabGame {
       ctx.restore();
     }
 
-    // 绘制左右有效力臂标尺（在木杆上方 y = 96）
-    const dimY = 96;
+    const dimY = 100;
     const leftWeights = this.lab.weights.filter((w) => w.pos < this.lab.fulcrumPos);
     const rightWeights = this.lab.weights.filter((w) => w.pos > this.lab.fulcrumPos);
 
     if (leftWeights.length > 0) {
       const avgLeftPos = this.lab.fulcrumPos - ev.loadArm;
       const lx = BEAM_LEFT_X + avgLeftPos * BEAM_STEP;
-      this.drawArmBracket(ctx, lx, fx, dimY, '#ea580c', `阻力臂 ${fmtNum(ev.loadArm)} 格`);
+      this.drawArmBracket(ctx, lx, fx, dimY, '#ea580c', `阻力臂 L₂=${fmtNum(ev.loadArm)}格`);
     }
     if (rightWeights.length > 0) {
       const avgRightPos = this.lab.fulcrumPos + ev.effortArm;
       const rx = BEAM_LEFT_X + avgRightPos * BEAM_STEP;
-      this.drawArmBracket(ctx, fx, rx, dimY, '#0284c7', `动力臂 ${fmtNum(ev.effortArm)} 格`);
+      this.drawArmBracket(ctx, fx, rx, dimY, '#0284c7', `动力臂 L₁=${fmtNum(ev.effortArm)}格`);
     }
   }
 
@@ -1647,8 +2871,8 @@ class LeverPulleyLabGame {
     ctx.setLineDash([]);
 
     const mid = (x1 + x2) * 0.5;
-    ctx.fillStyle = 'rgba(255,255,255,0.92)';
-    const textW = Math.max(78, label.length * 10 + 10);
+    ctx.fillStyle = 'rgba(255,255,255,0.94)';
+    const textW = Math.max(86, label.length * 9.5 + 14);
     roundRectPath(ctx, mid - textW / 2, y - 22, textW, 18, 9);
     ctx.fill();
     ctx.strokeStyle = color;
@@ -1664,13 +2888,11 @@ class LeverPulleyLabGame {
 
   drawFulcrum(ctx, fx, movable) {
     ctx.save();
-    // 底座阴影
-    ctx.fillStyle = 'rgba(69, 26, 3, 0.22)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
     ctx.beginPath();
     ctx.ellipse(fx, TABLE_Y + 2, 34, 7, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 金色三角支点主体
     const triGrad = ctx.createLinearGradient(fx - 26, FULCRUM_Y + 8, fx + 26, TABLE_Y);
     triGrad.addColorStop(0, this.hoverFulcrum ? '#fde047' : '#fbbf24');
     triGrad.addColorStop(1, '#b45309');
@@ -1685,15 +2907,14 @@ class LeverPulleyLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 支点底座文字与拖动提示
     ctx.fillStyle = '#fffbeb';
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('支点', fx, TABLE_Y - 26);
+    ctx.fillText('支点 O', fx, TABLE_Y - 26);
 
     if (movable) {
       ctx.fillStyle = '#fef08a';
-      ctx.font = 'bold 12px sans-serif';
+      ctx.font = 'bold 11.5px sans-serif';
       ctx.fillText('◀ 拖动 ▶', fx, TABLE_Y - 10);
     }
     ctx.restore();
@@ -1708,12 +2929,10 @@ class LeverPulleyLabGame {
     const rightLocal = (BEAM_MAX_POS - this.lab.fulcrumPos) * BEAM_STEP + 22;
     const barW = rightLocal - leftLocal;
 
-    // 木杆投影
     ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
     roundRectPath(ctx, leftLocal, -5, barW, 24, 10);
     ctx.fill();
 
-    // 橡木杠杆主体
     const wood = ctx.createLinearGradient(0, -11, 0, 11);
     wood.addColorStop(0, '#fcd34d');
     wood.addColorStop(0.48, '#d97706');
@@ -1725,7 +2944,6 @@ class LeverPulleyLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 刻度钉与数字标号 (0..10)
     const cfg = this.getActiveConfig();
     const showPegFocus = this.sandboxActive || (Array.isArray(cfg.tray) && cfg.tray.length > 0);
     for (let i = BEAM_MIN_POS; i <= BEAM_MAX_POS; i++) {
@@ -1733,9 +2951,8 @@ class LeverPulleyLabGame {
       const isFulcrum = i === this.lab.fulcrumPos;
       const isSelected = showPegFocus && (i === this.selectedPeg || i === this.hoverPeg);
 
-      // 悬停/聚焦刻度光圈
       if (isSelected && !isFulcrum) {
-        ctx.strokeStyle = '#0284c7';
+        ctx.strokeStyle = '#1d4ed8';
         ctx.lineWidth = 2;
         ctx.setLineDash([3, 2]);
         ctx.beginPath();
@@ -1744,7 +2961,6 @@ class LeverPulleyLabGame {
         ctx.setLineDash([]);
       }
 
-      // 下方挂钩小环
       if (!isFulcrum) {
         ctx.strokeStyle = '#475569';
         ctx.lineWidth = 2;
@@ -1753,8 +2969,7 @@ class LeverPulleyLabGame {
         ctx.stroke();
       }
 
-      // 刻度圆点与序号
-      ctx.fillStyle = isFulcrum ? '#22c55e' : (isSelected ? '#0284c7' : '#fffbeb');
+      ctx.fillStyle = isFulcrum ? '#16a34a' : (isSelected ? '#1d4ed8' : '#fffbeb');
       ctx.beginPath();
       ctx.arc(lx, 0, isFulcrum ? 8.5 : 7.5, 0, Math.PI * 2);
       ctx.fill();
@@ -1767,16 +2982,15 @@ class LeverPulleyLabGame {
       ctx.textAlign = 'center';
       ctx.fillText(String(i), lx, 3.5);
 
-      // 显示距支点格数小标（仅当开启标注且非支点）
       if (this.showOverlay && !isFulcrum) {
         const dist = Math.abs(i - this.lab.fulcrumPos);
-        ctx.fillStyle = 'rgba(71, 85, 105, 0.72)';
-        ctx.font = 'bold 9.5px sans-serif';
+        ctx.fillStyle = 'rgba(44, 65, 92, 0.78)';
+        ctx.font = 'bold 9.5px ui-monospace, Menlo, sans-serif';
         ctx.fillText(`${dist}`, lx, -15);
       }
     }
 
-    // 水平气泡仪（位于支点正上方）
+    // 水平气泡仪
     ctx.fillStyle = isRealBalanced ? '#dcfce7' : '#f1f5f9';
     ctx.strokeStyle = isRealBalanced ? '#16a34a' : '#64748b';
     ctx.lineWidth = 1.8;
@@ -1789,7 +3003,6 @@ class LeverPulleyLabGame {
     ctx.arc(bubbleOffset, -21, 4.2, 0, Math.PI * 2);
     ctx.fill();
 
-    // 中心铜轴销
     ctx.fillStyle = '#fef08a';
     ctx.beginPath();
     ctx.arc(0, 0, 4, 0, Math.PI * 2);
@@ -1798,9 +3011,8 @@ class LeverPulleyLabGame {
     ctx.restore();
   }
 
-  drawHangingWeights(ctx, fx, rad) {
+  drawHangingWeights(ctx) {
     this.hitWeights = [];
-    // 按刻度分组垂直叠挂
     const byPos = new Map();
     for (const w of this.lab.weights) {
       if (!byPos.has(w.pos)) byPos.set(w.pos, []);
@@ -1816,7 +3028,6 @@ class LeverPulleyLabGame {
         const boxW = isSpecial ? 52 : clamp(32 + w.massN * 1.6, 34, 48);
         const boxH = isSpecial ? 42 : clamp(28 + w.massN * 1.1, 30, 40);
 
-        // 吊绳与金属挂钩
         ctx.strokeStyle = '#475569';
         ctx.lineWidth = 2.2;
         ctx.beginPath();
@@ -1841,7 +3052,6 @@ class LeverPulleyLabGame {
           this.drawStandardWeight(ctx, leftX, topY, boxW, boxH, w);
         }
 
-        // 记录命中框
         this.hitWeights.push({
           id: w.id,
           fixed: Boolean(w.fixed),
@@ -1851,7 +3061,6 @@ class LeverPulleyLabGame {
           h: boxH,
         });
 
-        // 悬停可取下标记
         if (!w.fixed && this.hoverWeightId === w.id) {
           ctx.fillStyle = '#dc2626';
           ctx.beginPath();
@@ -1866,18 +3075,17 @@ class LeverPulleyLabGame {
         curY = topY + boxH + 4;
       }
 
-      // 在该组最下方显示单个力矩乘式（若开启标注）
       if (this.showOverlay && pos !== this.lab.fulcrumPos) {
         const arm = Math.abs(pos - this.lab.fulcrumPos);
         const totalMass = group.reduce((s, item) => s + item.massN, 0);
         const t = totalMass * arm;
         const badgeY = Math.min(TABLE_Y - 12, curY + 12);
         const text = `${fmtNum(totalMass)}×${arm}=${fmtNum(t)}`;
-        ctx.fillStyle = 'rgba(255,255,255,0.9)';
+        ctx.fillStyle = 'rgba(255,255,255,0.92)';
         roundRectPath(ctx, anchor.x - 32, badgeY - 11, 64, 16, 8);
         ctx.fill();
         ctx.fillStyle = pos < this.lab.fulcrumPos ? '#c2410c' : '#0369a1';
-        ctx.font = 'bold 10.5px sans-serif';
+        ctx.font = 'bold 10.5px ui-monospace, Menlo, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(text, anchor.x, badgeY + 1);
       }
@@ -1892,21 +3100,20 @@ class LeverPulleyLabGame {
       g.addColorStop(1, '#c2410c');
     } else {
       g.addColorStop(0, '#38bdf8');
-      g.addColorStop(1, '#0369a1');
+      g.addColorStop(1, '#1d4ed8');
     }
     ctx.fillStyle = g;
-    ctx.strokeStyle = isLoad ? '#7c2d12' : '#0c4a6e';
+    ctx.strokeStyle = isLoad ? '#7c2d12' : '#1e3a8a';
     ctx.lineWidth = 2;
     roundRectPath(ctx, x, y, w, h, 8);
     ctx.fill();
     ctx.stroke();
 
-    // 顶部金属环装饰
     ctx.fillStyle = 'rgba(255,255,255,0.3)';
     ctx.fillRect(x + 5, y + 4, w - 10, 4);
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 13px sans-serif';
+    ctx.font = 'bold 13px ui-monospace, Menlo, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(`${fmtNum(item.massN)}N`, x + w / 2, y + h / 2 + 5);
   }
@@ -1962,14 +3169,12 @@ class LeverPulleyLabGame {
   }
 
   drawBasketWeight(ctx, cx, y, w, h, item) {
-    // 红苹果
     ctx.fillStyle = '#ef4444';
     ctx.beginPath();
     ctx.arc(cx - 10, y + 9, 8, 0, Math.PI * 2);
     ctx.arc(cx + 9, y + 9, 8, 0, Math.PI * 2);
     ctx.arc(cx, y + 6, 8, 0, Math.PI * 2);
     ctx.fill();
-    // 编织果篮
     ctx.fillStyle = '#d97706';
     ctx.strokeStyle = '#78350f';
     ctx.lineWidth = 2;
@@ -2010,7 +3215,6 @@ class LeverPulleyLabGame {
   }
 
   drawFishWeight(ctx, cx, y, w, h, item) {
-    // 蓝色卡通小鱼
     ctx.fillStyle = '#0ea5e9';
     ctx.strokeStyle = '#0369a1';
     ctx.lineWidth = 2;
@@ -2018,7 +3222,6 @@ class LeverPulleyLabGame {
     ctx.ellipse(cx - 3, y + h / 2, 20, 13, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    // 鱼尾
     ctx.beginPath();
     ctx.moveTo(cx + 15, y + h / 2);
     ctx.lineTo(cx + 26, y + h / 2 - 10);
@@ -2026,7 +3229,6 @@ class LeverPulleyLabGame {
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    // 眼睛
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.arc(cx - 13, y + h / 2 - 3, 3.5, 0, Math.PI * 2);
@@ -2056,17 +3258,15 @@ class LeverPulleyLabGame {
     const sky = ctx.createLinearGradient(0, 0, 0, 344);
     sky.addColorStop(0, '#bae6fd');
     sky.addColorStop(0.6, '#e0f2fe');
-    sky.addColorStop(1, '#fef9c3');
+    sky.addColorStop(1, '#f8fafc');
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, W, H);
 
-    // 飘动白云
     const cloudDrift = this.reducedMotion ? 0 : (this.time * 8) % 80;
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillStyle = 'rgba(255,255,255,0.86)';
     this.drawCloud(ctx, 210 + cloudDrift * 0.4, 34, 0.85);
-    this.drawCloud(ctx, 455 - cloudDrift * 0.3, 44, 0.72);
+    this.drawCloud(ctx, 430 - cloudDrift * 0.3, 44, 0.72);
 
-    // 远山与草地
     ctx.fillStyle = '#86efac';
     ctx.beginPath();
     ctx.ellipse(360, 355, 290, 48, 0, Math.PI, Math.PI * 2);
@@ -2078,10 +3278,10 @@ class LeverPulleyLabGame {
     ctx.fillStyle = grass;
     ctx.fillRect(0, 342, W, H - 342);
 
-    // 2. 左侧大树干与温馨树屋
+    // 2. 树屋
     this.drawTreehouse(ctx, reachedTop, liftFrac);
 
-    // 3. 顶部木质起吊横梁（按滑轮类型精确收尾，避免遮挡向上拉的测力计）
+    // 3. 顶部起吊横梁
     const beamWidth = ev.pulleyType === 'movable' ? 186 : 248;
     ctx.fillStyle = '#92400e';
     ctx.strokeStyle = '#451a03';
@@ -2089,7 +3289,6 @@ class LeverPulleyLabGame {
     roundRectPath(ctx, 88, PULLEY_BEAM_Y - 12, beamWidth, 16, 6);
     ctx.fill();
     ctx.stroke();
-    // 梁下斜撑
     ctx.strokeStyle = '#78350f';
     ctx.lineWidth = 6;
     ctx.beginPath();
@@ -2097,16 +3296,44 @@ class LeverPulleyLabGame {
     ctx.lineTo(156, PULLEY_BEAM_Y + 4);
     ctx.stroke();
 
-    // 4. 高度标尺（位于树屋右侧边缘 x = 186）
+    // 4. 高度标尺
     this.drawHeightRuler(ctx, liftFrac, basketY);
 
-    // 5. 绘制对应类型的滑轮、绳索动画与弹簧测力计
+    // 4.5 定格对照幽灵吊篮高度线
+    if (this.ghostSnapshot && this.ghostSnapshot.mode === 'pulley') {
+      const gFrac = clamp(this.ghostSnapshot.liftHeightM / Math.max(0.1, this.lab.targetLiftM), 0, 1);
+      const gy = GROUND_BASKET_Y - gFrac * (GROUND_BASKET_Y - TOP_BASKET_Y);
+      ctx.save();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(186, gy + 22);
+      ctx.lineTo(310, gy + 22);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(15, 28, 46, 0.88)';
+      roundRectPath(ctx, 198, 12, 232, 22, 7);
+      ctx.fill();
+      ctx.fillStyle = '#fde68a';
+      ctx.font = 'bold 10.5px ui-monospace, Menlo, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(
+        `📌 定格(${this.ghostSnapshot.name}) F=${fmtNum(this.ghostSnapshot.pullForceN, 2)}N · η=${fmtNum(this.ghostSnapshot.efficiencyPct, 1)}%`,
+        205,
+        27,
+      );
+      ctx.restore();
+    }
+
+    // 5. 滑轮组、绳段缓存（供探针采样）与精密手拉弹簧测力计
+    this.lastRopeSegments = [];
     this.drawPulleyRigAndScale(ctx, ev, basketTop, liftFrac, overloaded);
 
     // 6. 动物吊篮
     this.drawAnimalBasket(ctx, 250, basketY, ev.loadN, reachedTop);
 
-    // 7. 右侧实时力学仪表板（拉力 / 拉绳距离 / 功守恒）
+    // 7. 右侧 OLED 实时力学与效率仪表板
     this.drawPulleyTelemetry(ctx, ev, overloaded);
   }
 
@@ -2122,14 +3349,12 @@ class LeverPulleyLabGame {
     ctx.restore();
   }
 
-  drawTreehouse(ctx, reachedTop, liftFrac) {
-    // 树干
+  drawTreehouse(ctx, reachedTop) {
     ctx.fillStyle = '#78350f';
     ctx.fillRect(28, 86, 74, 266);
     ctx.fillStyle = '#92400e';
     ctx.fillRect(42, 86, 22, 266);
 
-    // 树冠绿叶
     ctx.fillStyle = '#16a34a';
     ctx.beginPath();
     ctx.arc(46, 76, 48, 0, Math.PI * 2);
@@ -2137,7 +3362,6 @@ class LeverPulleyLabGame {
     ctx.arc(20, 122, 34, 0, Math.PI * 2);
     ctx.fill();
 
-    // 树屋平台（与 TOP_BASKET_Y 对齐）
     const platY = TOP_BASKET_Y + 26;
     ctx.fillStyle = '#b45309';
     ctx.strokeStyle = '#451a03';
@@ -2146,7 +3370,6 @@ class LeverPulleyLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 树屋木屋主体
     ctx.fillStyle = '#fef3c7';
     ctx.strokeStyle = '#92400e';
     ctx.lineWidth = 2.5;
@@ -2154,7 +3377,6 @@ class LeverPulleyLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 红色三角屋顶
     ctx.fillStyle = '#ea580c';
     ctx.beginPath();
     ctx.moveTo(18, platY - 74);
@@ -2164,7 +3386,6 @@ class LeverPulleyLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 圆窗与小旗子
     ctx.fillStyle = reachedTop ? '#fde047' : '#bae6fd';
     ctx.strokeStyle = '#78350f';
     ctx.lineWidth = 2;
@@ -2173,7 +3394,6 @@ class LeverPulleyLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 树屋牌匾
     ctx.fillStyle = reachedTop ? '#16a34a' : '#b45309';
     roundRectPath(ctx, 34, platY + 20, 118, 22, 11);
     ctx.fill();
@@ -2199,7 +3419,6 @@ class LeverPulleyLabGame {
     ctx.lineTo(rx, y1);
     ctx.stroke();
 
-    // 上升进度高亮线
     ctx.strokeStyle = '#16a34a';
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -2218,15 +3437,16 @@ class LeverPulleyLabGame {
       ctx.stroke();
 
       ctx.fillStyle = '#334155';
-      ctx.font = 'bold 10.5px sans-serif';
+      ctx.font = 'bold 10.5px ui-monospace, Menlo, sans-serif';
       ctx.textAlign = 'right';
       ctx.fillText(`${i}m`, rx - 8, ty + 4);
     }
   }
 
-  drawRopeSegment(ctx, x1, y1, x2, y2, dirSign = 1, badgeNum = null) {
+  drawRopeSegment(ctx, x1, y1, x2, y2, dirSign = 1, badgeNum = null, isFreeEnd = false) {
+    this.lastRopeSegments.push({ x1, y1, x2, y2, segNum: badgeNum, isFreeEnd });
+
     ctx.save();
-    // 麻绳底色
     ctx.strokeStyle = '#92400e';
     ctx.lineWidth = 4.5;
     ctx.lineCap = 'round';
@@ -2235,7 +3455,6 @@ class LeverPulleyLabGame {
     ctx.lineTo(x2, y2);
     ctx.stroke();
 
-    // 随起吊移动的亮色麻绳纹理虚线
     ctx.strokeStyle = '#fde68a';
     ctx.lineWidth = 2.2;
     ctx.setLineDash([6, 6]);
@@ -2246,11 +3465,10 @@ class LeverPulleyLabGame {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // 承重绳股数圆标 ① ② ③ ④
     if (badgeNum && this.showOverlay) {
       const mx = (x1 + x2) * 0.5;
       const my = (y1 + y2) * 0.5;
-      ctx.fillStyle = '#0284c7';
+      ctx.fillStyle = '#1d4ed8';
       ctx.beginPath();
       ctx.arc(mx, my, 8.5, 0, Math.PI * 2);
       ctx.fill();
@@ -2264,7 +3482,6 @@ class LeverPulleyLabGame {
 
   drawPulleyWheel(ctx, cx, cy, r, spinDir = 1, isFixed = true) {
     ctx.save();
-    // 支架挂片
     ctx.strokeStyle = '#475569';
     ctx.lineWidth = 4;
     if (isFixed) {
@@ -2274,7 +3491,6 @@ class LeverPulleyLabGame {
       ctx.stroke();
     }
 
-    // 金属滑轮外槽
     ctx.fillStyle = isFixed ? '#cbd5e1' : '#fcd34d';
     ctx.strokeStyle = isFixed ? '#334155' : '#92400e';
     ctx.lineWidth = 2.5;
@@ -2283,7 +3499,6 @@ class LeverPulleyLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 旋转轮辐
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(this.wheelAngle * spinDir);
@@ -2298,7 +3513,15 @@ class LeverPulleyLabGame {
     }
     ctx.restore();
 
-    // 中心轴销
+    // 真实物理模式：轴心摩擦微热环
+    if (this.lab.realPhysics && this.lab.frictionCoeff > 0.005) {
+      const glow = 0.25 + (this.reducedMotion ? 0.15 : Math.abs(Math.sin(this.time * 4)) * 0.25);
+      ctx.fillStyle = `rgba(234, 88, 12, ${glow.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.fillStyle = '#1e293b';
     ctx.beginPath();
     ctx.arc(cx, cy, 4, 0, Math.PI * 2);
@@ -2314,31 +3537,31 @@ class LeverPulleyLabGame {
 
     let freeStartX = 294;
     let freeStartY = 88;
-    let scaleX = 418 + shakeX;
-    let scaleY = 172 + liftFrac * 96; // 向下拉动时测力计位置随拉绳下移
+    let scaleX = 414 + shakeX;
+    let scaleY = 148 + liftFrac * 78;
+    let movableLabelY = basketTop - 26;
 
     if (type === 'fixed') {
       const wx = 272;
       const wy = 88;
       const r = 22;
-      this.drawRopeSegment(ctx, 250, basketTop, 250, wy, 1, 1);
+      this.drawRopeSegment(ctx, 250, basketTop, 250, wy, 1, 1, false);
       freeStartX = wx + r;
       freeStartY = wy;
-      this.drawRopeSegment(ctx, freeStartX, freeStartY, scaleX, scaleY - 5, 1, null);
+      this.drawRopeSegment(ctx, freeStartX, freeStartY, scaleX, scaleY - 5, 1, null, true);
       this.drawPulleyWheel(ctx, wx, wy, r, 1, true);
     } else if (type === 'movable') {
       const my = basketTop - 26;
+      movableLabelY = my;
       const r = 20;
       scaleX = 342 + shakeX;
-      scaleY = 152 - liftFrac * 102; // 向上拉动时测力计随绳上移，位于横梁右侧开阔天空
-      // 左端固定在横梁上
+      scaleY = 152 - liftFrac * 92;
       ctx.fillStyle = '#334155';
       ctx.beginPath();
       ctx.arc(230, PULLEY_BEAM_Y + 4, 4.5, 0, Math.PI * 2);
       ctx.fill();
-      this.drawRopeSegment(ctx, 230, PULLEY_BEAM_Y + 4, 230, my, -1, 1);
-      this.drawRopeSegment(ctx, 270, my, scaleX, scaleY + 82, 1, 2);
-      // 动滑轮连杆到吊篮
+      this.drawRopeSegment(ctx, 230, PULLEY_BEAM_Y + 4, 230, my, -1, 1, false);
+      this.drawRopeSegment(ctx, 270, my, scaleX, scaleY + 94, 1, 2, true);
       ctx.strokeStyle = '#92400e';
       ctx.lineWidth = 4;
       ctx.beginPath();
@@ -2349,17 +3572,17 @@ class LeverPulleyLabGame {
     } else if (type === 'block2') {
       const fy = 86;
       const my = basketTop - 26;
+      movableLabelY = my;
       const r = 18;
-      // 绳头固定在横梁左侧
       ctx.fillStyle = '#334155';
       ctx.beginPath();
       ctx.arc(232, PULLEY_BEAM_Y + 4, 4.5, 0, Math.PI * 2);
       ctx.fill();
-      this.drawRopeSegment(ctx, 232, PULLEY_BEAM_Y + 4, 232, my, -1, 1);
-      this.drawRopeSegment(ctx, 268, my, 268, fy, 1, 2);
+      this.drawRopeSegment(ctx, 232, PULLEY_BEAM_Y + 4, 232, my, -1, 1, false);
+      this.drawRopeSegment(ctx, 268, my, 268, fy, 1, 2, false);
       freeStartX = 286 + r;
       freeStartY = fy;
-      this.drawRopeSegment(ctx, freeStartX, freeStartY, scaleX, scaleY - 5, 1, null);
+      this.drawRopeSegment(ctx, freeStartX, freeStartY, scaleX, scaleY - 5, 1, null, true);
       ctx.strokeStyle = '#92400e';
       ctx.lineWidth = 4;
       ctx.beginPath();
@@ -2371,8 +3594,8 @@ class LeverPulleyLabGame {
     } else if (type === 'block3') {
       const fy = 86;
       const my = basketTop - 28;
+      movableLabelY = my;
       const r = 15;
-      // 动滑轮顶部横担（用于绳头锚定与连接吊篮）
       ctx.strokeStyle = '#92400e';
       ctx.lineWidth = 4;
       ctx.beginPath();
@@ -2381,22 +3604,20 @@ class LeverPulleyLabGame {
       ctx.moveTo(250, my);
       ctx.lineTo(250, basketTop);
       ctx.stroke();
-      // 3 股承重绳：① 动轮横担→定1左；② 定1右→动轮左；③ 动轮右→定2左；自由端→定2右向下
-      this.drawRopeSegment(ctx, 224, my - 16, 224, fy, 1, 1);
-      this.drawRopeSegment(ctx, 250, fy, 245, my, -1, 2);
-      this.drawRopeSegment(ctx, 275, my, 275, fy, 1, 3);
+      this.drawRopeSegment(ctx, 224, my - 16, 224, fy, 1, 1, false);
+      this.drawRopeSegment(ctx, 250, fy, 245, my, -1, 2, false);
+      this.drawRopeSegment(ctx, 275, my, 275, fy, 1, 3, false);
       freeStartX = 305;
       freeStartY = fy;
-      this.drawRopeSegment(ctx, freeStartX, freeStartY, scaleX, scaleY - 5, 1, null);
+      this.drawRopeSegment(ctx, freeStartX, freeStartY, scaleX, scaleY - 5, 1, null, true);
       this.drawPulleyWheel(ctx, 239, fy, r, 1, true);
       this.drawPulleyWheel(ctx, 290, fy, r, 1, true);
       this.drawPulleyWheel(ctx, 260, my, r, -1, false);
     } else {
-      // block4: 2 定 + 2 动，4 股承重绳
       const fy = 86;
       const my = basketTop - 26;
+      movableLabelY = my;
       const r = 14;
-      // 底部双动滑轮连接横杆
       ctx.strokeStyle = '#92400e';
       ctx.lineWidth = 4;
       ctx.beginPath();
@@ -2405,108 +3626,55 @@ class LeverPulleyLabGame {
       ctx.moveTo(250, my);
       ctx.lineTo(250, basketTop);
       ctx.stroke();
-      // 绳头固定在横梁左侧 x=214
       ctx.fillStyle = '#334155';
       ctx.beginPath();
       ctx.arc(214, PULLEY_BEAM_Y + 4, 4.5, 0, Math.PI * 2);
       ctx.fill();
-      this.drawRopeSegment(ctx, 214, PULLEY_BEAM_Y + 4, 214, my, -1, 1);
-      this.drawRopeSegment(ctx, 242, my, 234, fy, 1, 2);
-      this.drawRopeSegment(ctx, 262, fy, 258, my, -1, 3);
-      this.drawRopeSegment(ctx, 286, my, 282, fy, 1, 4);
+      this.drawRopeSegment(ctx, 214, PULLEY_BEAM_Y + 4, 214, my, -1, 1, false);
+      this.drawRopeSegment(ctx, 242, my, 234, fy, 1, 2, false);
+      this.drawRopeSegment(ctx, 262, fy, 258, my, -1, 3, false);
+      this.drawRopeSegment(ctx, 286, my, 282, fy, 1, 4, false);
       freeStartX = 310;
       freeStartY = fy;
-      this.drawRopeSegment(ctx, freeStartX, freeStartY, scaleX, scaleY - 5, 1, null);
+      this.drawRopeSegment(ctx, freeStartX, freeStartY, scaleX, scaleY - 5, 1, null, true);
       this.drawPulleyWheel(ctx, 248, fy, r, 1, true);
       this.drawPulleyWheel(ctx, 296, fy, r, 1, true);
       this.drawPulleyWheel(ctx, 228, my, r, -1, false);
       this.drawPulleyWheel(ctx, 272, my, r, -1, false);
     }
 
-    // 绘制可拖拽的弹簧测力计
-    this.drawSpringScale(ctx, scaleX, scaleY, ev, overloaded);
-  }
-
-  drawSpringScale(ctx, cx, topY, ev, overloaded) {
-    const bodyW = 54;
-    const bodyH = 82;
-    const x = cx - bodyW / 2;
-    const y = topY;
-    const maxN = Math.max(1, this.lab.maxScaleN);
-    const ratio = clamp(ev.pullForceN / maxN, 0, 1.15);
-
-    ctx.save();
-    // 顶部挂环与底部挂钩
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(cx, y - 5, 5, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // 测力计外壳
-    ctx.fillStyle = overloaded ? '#fef2f2' : '#ffffff';
-    ctx.strokeStyle = overloaded ? '#dc2626' : '#0284c7';
-    ctx.lineWidth = 2.5;
-    roundRectPath(ctx, x, y, bodyW, bodyH, 10);
-    ctx.fill();
-    ctx.stroke();
-
-    // 刻度线（右侧）
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.2;
-    for (let i = 0; i <= 5; i++) {
-      const ty = y + 10 + i * 8.5;
-      ctx.beginPath();
-      ctx.moveTo(x + bodyW - 12, ty);
-      ctx.lineTo(x + bodyW - 5, ty);
-      ctx.stroke();
+    // 真实物理模式：标注动滑轮自重 G动
+    if (ev.realPhysics && ev.movableWeightN > 0 && this.showOverlay) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(180, 83, 9, 0.92)';
+      roundRectPath(ctx, 292, movableLabelY - 10, 74, 18, 9);
+      ctx.fill();
+      ctx.fillStyle = '#fef3c7';
+      ctx.font = 'bold 10px ui-monospace, Menlo, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`G动=${fmtNum(ev.movableWeightN, 1)}N`, 329, movableLabelY + 2.5);
+      ctx.restore();
     }
 
-    // 弹簧线圈（根据拉力伸缩）
-    const springLen = 12 + Math.min(1, ratio) * 32;
-    ctx.strokeStyle = overloaded ? '#dc2626' : '#475569';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    const coils = 6;
-    for (let i = 0; i <= coils; i++) {
-      const py = y + 8 + (i / coils) * springLen;
-      const px = cx - 4 + (i === 0 || i === coils ? 0 : (i % 2 === 0 ? -6 : 6));
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.stroke();
-
-    // 红色指针
-    const ptrY = y + 10 + Math.min(1, ratio) * 42;
-    ctx.fillStyle = overloaded ? '#dc2626' : '#ef4444';
-    ctx.fillRect(x + 6, ptrY - 2, bodyW - 18, 4);
-
-    // 底部内嵌数字读数窗
-    ctx.fillStyle = overloaded ? '#dc2626' : '#0369a1';
-    roundRectPath(ctx, x + 4, y + bodyH - 22, bodyW - 8, 18, 6);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 11.5px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(`${fmtNum(ev.pullForceN)} N`, cx, y + bodyH - 9);
-
-    // 方向提示与可拖动提示（避开绳索连接端）
-    ctx.fillStyle = overloaded ? '#b91c1c' : '#1e293b';
-    ctx.font = 'bold 11px sans-serif';
-    const dirLabel = overloaded
-      ? '⚠️ 超量程！'
-      : (ev.pullDir === 'down' ? '⬇ 向下拉动' : '⬆ 向上拉动');
-    const labelY = ev.pullDir === 'down' ? y + bodyH + 15 : y - 14;
-    ctx.fillText(dirLabel, cx, labelY);
-
-    // 记录测力计交互区域
-    this.scaleHandleRect = { x: x - 6, y: y - 14, w: bodyW + 12, h: bodyH + 30 };
-    ctx.restore();
+    // 绘制升级版精密手拉弹簧测力计（含理想参考虚线、3D 线圈与手拉柄）
+    this.scaleHandleRect = drawPrecisionSpringDynamometer(ctx, {
+      cx: scaleX,
+      topY: scaleY,
+      forceN: ev.pullForceN,
+      maxN: this.lab.maxScaleN,
+      idealForceN: ev.realPhysics ? ev.idealPullForceN : null,
+      pullDir: ev.pullDir,
+      overloaded,
+      compact: false,
+      showHand: true,
+      pulling: this.dragging?.type === 'scale' || this.autoHoistTarget !== null,
+      time: this.time,
+      reducedMotion: this.reducedMotion,
+    });
   }
 
   drawAnimalBasket(ctx, cx, cy, loadN, reachedTop) {
     ctx.save();
-    // 吊篮提绳
     ctx.strokeStyle = '#92400e';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
@@ -2516,12 +3684,10 @@ class LeverPulleyLabGame {
     ctx.lineTo(cx + 26, cy + 4);
     ctx.stroke();
 
-    // 动物角色
     const bounce = reachedTop && !this.reducedMotion ? Math.sin(this.time * 7) * 3 : 0;
     const ay = cy - 4 + bounce;
 
     if (this.lab.animal === 'squirrel') {
-      // 小松鼠与松果
       ctx.fillStyle = '#b45309';
       ctx.beginPath();
       ctx.arc(cx - 12, ay + 2, 10, 0, Math.PI * 2);
@@ -2537,7 +3703,6 @@ class LeverPulleyLabGame {
       ctx.arc(cx + 5, ay - 8, 2.3, 0, Math.PI * 2);
       ctx.fill();
     } else if (this.lab.animal === 'elephant') {
-      // 蓝灰小象宝宝
       const earFlap = !this.reducedMotion ? Math.sin(this.time * 5) * 2.5 : 0;
       ctx.fillStyle = '#60a5fa';
       ctx.beginPath();
@@ -2548,7 +3713,6 @@ class LeverPulleyLabGame {
       ctx.beginPath();
       ctx.arc(cx, ay - 6, 18, 0, Math.PI * 2);
       ctx.fill();
-      // 小象长鼻子
       ctx.strokeStyle = '#60a5fa';
       ctx.lineWidth = 6;
       ctx.lineCap = 'round';
@@ -2562,25 +3726,21 @@ class LeverPulleyLabGame {
       ctx.arc(cx + 6, ay - 9, 2.5, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      // 熊猫 / 胖熊猫（附绿竹子）
       const scale = this.lab.animal === 'bigPanda' ? 1.16 : 1;
       ctx.save();
       ctx.translate(cx, ay - 5);
       ctx.scale(scale, scale);
-      // 竹子
       ctx.strokeStyle = '#16a34a';
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.moveTo(15, 10);
       ctx.lineTo(22, -16);
       ctx.stroke();
-      // 黑耳朵
       ctx.fillStyle = '#0f172a';
       ctx.beginPath();
       ctx.arc(-12, -13, 6.5, 0, Math.PI * 2);
       ctx.arc(12, -13, 6.5, 0, Math.PI * 2);
       ctx.fill();
-      // 白脸
       ctx.fillStyle = '#ffffff';
       ctx.strokeStyle = '#334155';
       ctx.lineWidth = 1.6;
@@ -2588,7 +3748,6 @@ class LeverPulleyLabGame {
       ctx.arc(0, 0, 15, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      // 黑眼圈与亮眼
       ctx.fillStyle = '#0f172a';
       ctx.beginPath();
       ctx.ellipse(-6, -2, 4.2, 5.2, -0.25, 0, Math.PI * 2);
@@ -2599,7 +3758,6 @@ class LeverPulleyLabGame {
       ctx.arc(-6, -3, 1.4, 0, Math.PI * 2);
       ctx.arc(6, -3, 1.4, 0, Math.PI * 2);
       ctx.fill();
-      // 鼻嘴
       ctx.fillStyle = '#0f172a';
       ctx.beginPath();
       ctx.ellipse(0, 3, 2.8, 2, 0, 0, Math.PI * 2);
@@ -2607,7 +3765,6 @@ class LeverPulleyLabGame {
       ctx.restore();
     }
 
-    // 编织木篮
     ctx.fillStyle = '#d97706';
     ctx.strokeStyle = '#78350f';
     ctx.lineWidth = 2.2;
@@ -2621,76 +3778,94 @@ class LeverPulleyLabGame {
     ctx.stroke();
 
     ctx.fillStyle = '#fef3c7';
-    ctx.font = 'bold 13px sans-serif';
+    ctx.font = 'bold 13px ui-monospace, Menlo, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(`重 ${fmtNum(loadN)} N`, cx, cy + 23);
     ctx.restore();
   }
 
   drawPulleyTelemetry(ctx, ev, overloaded) {
-    const x = 492;
-    const y = 18;
-    const w = 156;
-    const h = 308;
+    const x = 486;
+    const y = 14;
+    const w = 162;
+    const h = 324;
 
     ctx.save();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
-    ctx.strokeStyle = overloaded ? '#fca5a5' : '#93c5fd';
+    // 高对比度 OLED 深色仪器面板
+    ctx.fillStyle = 'rgba(15, 28, 46, 0.94)';
+    ctx.strokeStyle = overloaded ? '#ef4444' : (ev.realPhysics ? '#f59e0b' : '#38bdf8');
     ctx.lineWidth = 2;
-    roundRectPath(ctx, x, y, w, h, 14);
+    roundRectPath(ctx, x, y, w, h, 12);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 13.5px sans-serif';
+    ctx.fillStyle = '#e2edf8';
+    ctx.font = 'bold 12.5px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`📊 ${ev.name}仪表`, x + w / 2, y + 24);
+    ctx.fillText(`📊 ${ev.shortName} · ${ev.realPhysics ? '真实' : '理想'}`, x + w / 2, y + 22);
 
     const rows = [
-      { label: '物重 G', value: `${fmtNum(ev.loadN)} N`, color: '#b45309' },
-      { label: '承重绳股数 n', value: `${ev.ropeSegments} 股`, color: '#0369a1' },
+      { label: '物重 G / 绳股 n', value: `${fmtNum(ev.loadN)}N · ${ev.ropeSegments}股`, color: '#fbbf24' },
       {
-        label: '弹簧拉力 F',
-        value: `${fmtNum(ev.pullForceN)} N`,
-        color: overloaded ? '#dc2626' : '#15803d',
+        label: ev.realPhysics ? '实测拉力 F (理想)' : '弹簧拉力 F',
+        value: ev.realPhysics ? `${fmtNum(ev.pullForceN, 2)}N (${fmtNum(ev.idealPullForceN, 1)})` : `${fmtNum(ev.pullForceN, 2)} N`,
+        color: overloaded ? '#f87171' : '#4ade80',
       },
-      { label: '上升高度 h', value: `${ev.liftHeightM.toFixed(1)} m`, color: '#15803d' },
-      { label: '拉绳距离 s', value: `${fmtNum(ev.pullDistanceM)} m`, color: '#7c3aed' },
+      { label: '上升 h / 拉绳 s', value: `${ev.liftHeightM.toFixed(1)}m / ${fmtNum(ev.pullDistanceM)}m`, color: '#38bdf8' },
+      { label: '省力倍数 MA', value: `${fmtNum(ev.actualMA, 2)}×`, color: '#22d3ee' },
+      {
+        label: '机械效率 η',
+        value: `${fmtNum(ev.efficiencyPct, 1)}%`,
+        color: ev.efficiencyPct >= 95 ? '#4ade80' : '#fbbf24',
+      },
     ];
 
-    let ry = y + 46;
+    let ry = y + 36;
     for (const row of rows) {
-      ctx.fillStyle = '#f8fafc';
-      roundRectPath(ctx, x + 10, ry, w - 20, 34, 8);
+      ctx.fillStyle = 'rgba(7, 13, 24, 0.85)';
+      ctx.strokeStyle = 'rgba(148, 184, 232, 0.22)';
+      ctx.lineWidth = 1;
+      roundRectPath(ctx, x + 9, ry, w - 18, 38, 7);
       ctx.fill();
+      ctx.stroke();
 
-      ctx.fillStyle = '#64748b';
-      ctx.font = 'bold 10.5px sans-serif';
+      ctx.fillStyle = '#8ea7c7';
+      ctx.font = 'bold 10px sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(row.label, x + 18, ry + 14);
+      ctx.fillText(row.label, x + 16, ry + 13);
 
       ctx.fillStyle = row.color;
-      ctx.font = 'bold 14px sans-serif';
+      ctx.font = 'bold 12.5px ui-monospace, Menlo, monospace';
       ctx.textAlign = 'right';
-      ctx.fillText(row.value, x + w - 18, ry + 27);
-      ry += 40;
+      ctx.fillText(row.value, x + w - 15, ry + 31);
+      ry += 43;
     }
 
-    // 底部机械功守恒对比条
-    ctx.fillStyle = '#eff6ff';
-    ctx.strokeStyle = '#93c5fd';
-    ctx.lineWidth = 1.5;
-    roundRectPath(ctx, x + 10, ry + 4, w - 20, 48, 9);
+    // 底部功对比 OLED 模块
+    ctx.fillStyle = 'rgba(29, 78, 216, 0.22)';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.3;
+    roundRectPath(ctx, x + 9, ry + 4, w - 18, 62, 8);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#1e3a8a';
-    ctx.font = 'bold 11px sans-serif';
+    ctx.fillStyle = '#bae6fd';
+    ctx.font = 'bold 10.5px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('能量（功）守恒验证', x + w / 2, ry + 20);
-    ctx.fillStyle = '#0369a1';
-    ctx.font = 'bold 11.5px sans-serif';
-    ctx.fillText(`F×s = ${fmtNum(ev.pullWorkJ)}J · G×h = ${fmtNum(ev.workJ)}J`, x + w / 2, ry + 40);
+    ctx.fillText(ev.realPhysics ? '有用功 vs 额外功 vs 总功' : '能量（功）守恒验证', x + w / 2, ry + 19);
+
+    ctx.fillStyle = '#4ade80';
+    ctx.font = 'bold 11px ui-monospace, Menlo, monospace';
+    ctx.fillText(`W有用 = ${fmtNum(ev.usefulWorkJ, 1)} J`, x + w / 2, ry + 36);
+
+    ctx.fillStyle = ev.realPhysics ? '#fbbf24' : '#38bdf8';
+    ctx.fillText(
+      ev.realPhysics
+        ? `W额外=${fmtNum(ev.extraWorkJ, 1)}J · W总=${fmtNum(ev.totalWorkJ, 1)}J`
+        : `W总 = F×s = ${fmtNum(ev.totalWorkJ, 1)} J`,
+      x + w / 2,
+      ry + 54,
+    );
 
     ctx.restore();
   }

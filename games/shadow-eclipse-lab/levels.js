@@ -11,12 +11,14 @@ export const SANDBOX_MODE = {
   isSandbox: true,
   title: '自由实验台',
   scene: 'sandbox',
-  controls: ['sandboxBench', 'sunHour', 'poleHeight', 'lampDist', 'screenDist', 'puppetSelect', 'moonOrbit', 'moonDist', 'alignmentOffset'],
-  question: '自由天文实验台已开启！任意切换日晷太阳、手影光学剧场、月相轨道站和日月食天文台，开启延时演示或亲手拖动天体自由探究光影宇宙吧！',
+  controls: ['sandboxBench', 'sunHour', 'poleHeight', 'seasonDome', 'lampDist', 'screenDist', 'puppetSelect', 'moonOrbit', 'moonDist', 'alignmentOffset', 'coneZoom'],
+  question: '自由天文实验台已开启！任意切换日晷太阳、手影光学剧场、月相轨道站、日月食天文台、23.5° 四季太阳穹顶与本影光线锥剖面仪，自由探究宇宙光影吧！',
   initialState: {
     scene: 'solar',
     hour: 9.5,
     poleHeightM: 1.2,
+    seasonId: 'summer',
+    latitudeDeg: 40,
     lampDistCm: 24,
     objectHeightCm: 10,
     handToScreenCm: 30,
@@ -25,7 +27,9 @@ export const SANDBOX_MODE = {
     orbitAngleDeg: 90,
     moonAngleDeg: 0,
     moonDistScale: 0.95,
+    moonDistKm: 365000,
     alignmentOffsetDeg: 0,
+    coneTarget: 'solar',
     visitedHours: [9.5],
     visitedEclipses: [],
     selectedChoice: '',
@@ -37,6 +41,20 @@ export const SANDBOX_MODE = {
       state: { scene: 'solar', hour: 8.0, poleHeightM: 1.2 },
       autoPlay: true,
       tip: '看着太阳从东方升起、正午登顶再到西方落下，地面日晷的影子长短与方向都在规律转动！',
+    },
+    {
+      id: 'season_dome',
+      label: '🌐 四季太阳穹顶',
+      state: { scene: 'dome', hour: 12.0, seasonId: 'summer', latitudeDeg: 40, poleHeightM: 1.0 },
+      autoPlay: false,
+      tip: '切换夏至/春秋分/冬至与北纬40°/赤道0°/南纬35°，在 3D 天球穹顶里直观对比太阳弧线与南北半球日影反转！',
+    },
+    {
+      id: 'umbra_cone',
+      label: '🌘 本影锥剖面仪',
+      state: { scene: 'cone', moonDistKm: 405000, moonAngleDeg: 0, alignmentOffsetDeg: 0, coneTarget: 'solar' },
+      autoPlay: false,
+      tip: '拖动地月距离滑块（近地点 36万km → 远地点 40.5万km），看清本影尖端如何由触地变为悬空触发日环食！',
     },
     {
       id: 'rabbit_theater',
@@ -55,14 +73,14 @@ export const SANDBOX_MODE = {
     {
       id: 'annular_ring',
       label: '💍 日环食金指环',
-      state: { scene: 'eclipse', moonAngleDeg: 0, moonDistScale: 1.12, alignmentOffsetDeg: 0 },
+      state: { scene: 'eclipse', moonAngleDeg: 0, moonDistScale: 1.12, moonDistKm: 405000, alignmentOffsetDeg: 0 },
       autoPlay: false,
       tip: '日—月—地精准成一线，而月球离地球较远，太阳边缘露出一圈闪耀的金色火环！',
     },
     {
       id: 'blood_moon',
       label: '🩸 红月亮月全食',
-      state: { scene: 'eclipse', moonAngleDeg: 180, moonDistScale: 1.0, alignmentOffsetDeg: 0 },
+      state: { scene: 'eclipse', moonAngleDeg: 180, moonDistScale: 1.0, moonDistKm: 384400, alignmentOffsetDeg: 0 },
       autoPlay: false,
       tip: '月球完全躲进地球背后的本影锥，地球大气层折射的红光把满月染成神秘古铜色！',
     },
@@ -478,5 +496,216 @@ export const LEVELS = [
       body: '日食发生在新月（朔），排布顺序是「日—月—地」，月球挡住太阳光并把影子投在地球上；月食发生在满月（望），排布顺序是「日—地—月」，地球挡住太阳光使月球进入地球本影。因为月球轨道平面有约 5° 倾角，所以并不是每个月都会发生日月食！',
       formula: '日食：日—月—地（新月） ｜ 月食：日—地—月（满月）',
     },
+  },
+];
+
+// 无剧透 POE（先猜想 → 再实测 → 解释）探究题库，覆盖全部 12 关与自由/进阶实验台
+export const POE_PROMPTS = {
+  1: {
+    prompt: '从清晨到傍晚，太阳在天空先升高再落下，日晷木杆的影子长度会怎样变化？',
+    options: [
+      { id: 'morning_short', label: '清晨最短、正午最长' },
+      { id: 'noon_short', label: '早晚最长、正午最短' },
+      { id: 'constant', label: '一整天影子长短不变' },
+    ],
+    correctId: 'noon_short',
+    explain: '正午太阳高度角升到最高，阳光最接近垂直照射，影长随 U 形曲线降到全天最低点。',
+  },
+  2: {
+    prompt: '当太阳挂在东方天空时，直立木杆的影子会指向哪一边？',
+    options: [
+      { id: 'same', label: '太阳在东，影子也在东边' },
+      { id: 'opposite', label: '太阳在东，影子落在相反的西边' },
+      { id: 'fixed_north', label: '影子始终指向正北不动' },
+    ],
+    correctId: 'opposite',
+    explain: '光沿直线传播，物体背光侧才成影，所以影子方向永远与太阳方位相差一个平角。',
+  },
+  3: {
+    prompt: '先观察地面神秘虚线印记的朝向，猜一猜这道影子是哪个时段留下的？',
+    options: [
+      { id: 'morning', label: '上午（太阳偏东，影朝西）' },
+      { id: 'noon', label: '正午（影最短指正北）' },
+      { id: 'afternoon', label: '下午（太阳偏西，影朝东）' },
+    ],
+    correctId: 'afternoon',
+    explain: '神秘影子朝向东北方向，说明太阳已经移动到相反的西南天空，正是下午时段。',
+  },
+  4: {
+    prompt: '想让幕布上的小兔手影变大，手电筒应该怎么移动？',
+    options: [
+      { id: 'closer', label: '把手电筒移近小兔手影' },
+      { id: 'farther', label: '把手电筒移远小兔手影' },
+      { id: 'same', label: '距离变化不影响手影大小' },
+    ],
+    correctId: 'closer',
+    explain: '点光源越靠近遮挡物，边缘光线的发散张角越大，投影到远处幕布上放得越大。',
+  },
+  5: {
+    prompt: '农历上半月的上弦月，从北半球夜空看去是哪半边明亮？',
+    options: [
+      { id: 'right', label: '右半边明亮的半圆' },
+      { id: 'left', label: '左半边明亮的半圆' },
+      { id: 'full', label: '整轮圆面全部发亮' },
+    ],
+    correctId: 'right',
+    explain: '上弦月位于日地连线垂直位置，北半球观测亮面朝西（右侧），口诀“上上上西西”。',
+  },
+  6: {
+    prompt: '中秋夜晚看到滚圆的满月时，月球位于地球的哪一侧？',
+    options: [
+      { id: 'between', label: '太阳和地球正中间' },
+      { id: 'opposite', label: '地球背对太阳的外侧' },
+      { id: 'vertical', label: '与日地连线垂直的位置' },
+    ],
+    correctId: 'opposite',
+    explain: '月球转到地球背对太阳的一侧时，被阳光照亮的整个半球正好完整朝向地球。',
+  },
+  7: {
+    prompt: '满月过后进入下半月，下弦月被照亮的是哪半边？',
+    options: [
+      { id: 'right', label: '依然是右半边明亮' },
+      { id: 'left', label: '换成了左半边明亮' },
+      { id: 'dark', label: '整颗月亮完全变暗' },
+    ],
+    correctId: 'left',
+    explain: '下半月月球转到满月之后的垂直位置，亮面换到东侧（左侧），口诀“下下下东东”。',
+  },
+  8: {
+    prompt: '月亮每个月从细弯月变圆再变瘦，背后的真正科学原因是什么？',
+    options: [
+      { id: 'earth_shadow', label: '地球的影子天天挡住月球' },
+      { id: 'orbit_angle', label: '月球公转导致我们看到亮面的视角不同' },
+      { id: 'space_cloud', label: '太空云层挡住了部分月光' },
+    ],
+    correctId: 'orbit_angle',
+    explain: '月球始终一半受光，公转改变了地球人的观察角度，才形成周期性圆缺变化。',
+  },
+  9: {
+    prompt: '白天发生震撼的日全食时，太阳、地球、月球三者怎样排列？',
+    options: [
+      { id: 's_m_e', label: '日—月—地（月球挡在中间）' },
+      { id: 's_e_m', label: '日—地—月（地球挡在中间）' },
+      { id: 'm_s_e', label: '月—日—地（太阳在中间）' },
+    ],
+    correctId: 's_m_e',
+    explain: '月球运动到太阳和地球正中间且本影落到地表，才会挡住太阳形成日全食。',
+  },
+  10: {
+    prompt: '同样是三球排成一线，为什么有时看到的是露出金色光环的日环食？',
+    options: [
+      { id: 'moon_far', label: '月球离地球较远，视直径比太阳略小' },
+      { id: 'moon_shrink', label: '月球体积当天真的变小了' },
+      { id: 'sun_grow', label: '太阳突然膨胀了很多倍' },
+    ],
+    correctId: 'moon_far',
+    explain: '椭圆轨道让月地距离有近有远，远地点时月球本影尖端够不到地球，于是四周露出金环。',
+  },
+  11: {
+    prompt: '月全食出现神秘「红月亮」时，是谁挡住了直射向月球的阳光？',
+    options: [
+      { id: 'earth_umbra', label: '地球挡在中间，大气折射红光照亮月面' },
+      { id: 'moon_lava', label: '月球表面火山爆发发出红光' },
+      { id: 'mars_pass', label: '红色的火星飞到月球前面' },
+    ],
+    correctId: 'earth_umbra',
+    explain: '地球本影遮住直射阳光，地球大气层像棱镜把穿透力最强的红光折射进本影染红月亮。',
+  },
+  12: {
+    prompt: '终极总结：日食和月食分别发生在哪种月相？',
+    options: [
+      { id: 'new_full', label: '日食在新月（朔），月食在满月（望）' },
+      { id: 'both_full', label: '日食和月食都发生在满月' },
+      { id: 'quarter', label: '都发生在上弦月或下弦月' },
+    ],
+    correctId: 'new_full',
+    explain: '只有新月时月球位于日地之间可发生日食，只有满月时地球位于日月之间可发生月食。',
+  },
+  sandbox_solar: {
+    prompt: '猜一猜：把日晷立杆增高一倍，同一时刻的地面影子长度会怎样变化？',
+    options: [
+      { id: 'double', label: '影子长度也正好变为原来的两倍' },
+      { id: 'same', label: '影子长度保持不变' },
+      { id: 'half', label: '影子反而缩短一半' },
+    ],
+    correctId: 'double',
+    explain: '由 L = H / tan(α) 可知，同一太阳高度角下影长与杆高严格成正比！',
+  },
+  sandbox_dome: {
+    prompt: '猜一猜：从北半球中纬切换到南半球观测站，正午日晷影子的朝向会怎样变化？',
+    options: [
+      { id: 'flip_south', label: '从指向正北翻转为指向正南！' },
+      { id: 'still_north', label: '全球正午影子都固定指向正北' },
+      { id: 'east_west', label: '正午影子会改为指向正东' },
+    ],
+    correctId: 'flip_south',
+    explain: '南半球正午太阳位于正北天空，光线由北向南斜射，所以正午日影始终指向正南！',
+  },
+  sandbox_cone: {
+    prompt: '猜一猜：把月球从近地点推向远地点，月球黑色本影锥的尖端会发生什么？',
+    options: [
+      { id: 'shortfall', label: '本影尖端悬空够不到地球，日全食变为日环食' },
+      { id: 'wider', label: '本影在地球上覆盖范围变得更宽' },
+      { id: 'no_change', label: '地月距离对日食种类没有影响' },
+    ],
+    correctId: 'shortfall',
+    explain: '月球本影长度约 37.3 万 km，远地点时地月表面距离超过本影长度，地球落入伪本影区看到日环食！',
+  },
+  sandbox_lamp: {
+    prompt: '猜一猜：固定手电筒与小兔的距离不变，把白色幕布往后拉远，手影会变大还是变小？',
+    options: [
+      { id: 'bigger', label: '发散光线走得更远，手影会继续变大' },
+      { id: 'smaller', label: '幕布越远手影会变得越小' },
+      { id: 'unchanged', label: '幕布位置不影响影子大小' },
+    ],
+    correctId: 'bigger',
+    explain: '由相似三角形影高 = 物高 × (光源到幕布 ÷ 光源到物体) 可知，幕布越远影高严格越大！',
+  },
+  sandbox_lunar: {
+    prompt: '猜一猜：如果站在太空俯视月球，月球表面被太阳照亮的面积占总面积的多少？',
+    options: [
+      { id: 'always_half', label: '永远正好一半亮、一半暗' },
+      { id: 'changes', label: '新月时全暗，满月时整个球面都亮' },
+      { id: 'quarter', label: '最多只会被照亮四分之一' },
+    ],
+    correctId: 'always_half',
+    explain: '太阳始终照亮月球面向太阳的 50% 半球，地球上看到的盈亏只是公转视角不同！',
+  },
+  sandbox_eclipse: {
+    prompt: '猜一猜：如果观测者站在月球投下的「半影区」而不是「本影区」，抬头会看到什么？',
+    options: [
+      { id: 'partial', label: '日偏食（太阳被遮住一部分）' },
+      { id: 'total', label: '依然能看到完整日全食和日冕' },
+      { id: 'lunar', label: '会看到红月亮月全食' },
+    ],
+    correctId: 'partial',
+    explain: '半影区只挡住了太阳圆面的一部分光线，所以处于半影区的观测者看到的是日偏食！',
+  },
+};
+
+export const ASTRONOMY_REFERENCE_CARDS = [
+  {
+    icon: '☀️',
+    title: '日晷影长与正午太阳高度角',
+    formula: 'L = H ÷ tan(α) ｜ α正午 = 90° − |φ − δ|',
+    desc: '同一时刻杆高 H 越高影越长；正午太阳高度角 α 最大，影长 L 沿 U 形曲线降到全天最短。',
+  },
+  {
+    icon: '🌐',
+    title: '23.5° 地轴倾斜与四季赤纬',
+    formula: '夏至 δ=+23.5° ｜ 春秋分 δ=0° ｜ 冬至 δ=−23.5°',
+    desc: '地球自转轴相对公转轨道面倾斜 23.5°，让太阳直射点在南北回归线之间往返，带来四季影长与昼夜长短巨变！',
+  },
+  {
+    icon: '🌘',
+    title: '本影锥长度与日全食 / 日环食临界',
+    formula: 'L本影 ≈ 37.3 万km ｜ 近地点 36万km(全食) ↔ 远地点 40.5万km(环食)',
+    desc: '月球本影锥长约 37.3 万 km：近地点时尖端扎入地表（本影半径可达 ~90 km，见日全食）；远地点时尖端悬空，地表落入伪本影区见金色日环食！',
+  },
+  {
+    icon: '🩸',
+    title: '地球大本影与红月亮月全食',
+    formula: '地球本影长 ≈ 138.4 万km ｜ 月轨处本影半径 ≈ 4600 km',
+    desc: '地球直径是月球的近 4 倍，地球本影在月球轨道处宽达 9200 km，能把月球整颗吞没；大气层折射红光造就神秘红月亮。',
   },
 ];

@@ -1,77 +1,296 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-lab-theme="dark">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>齿轮连动坊 - 益智机械小游戏</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>齿轮连动坊 - 精密机械与齿比传动实验台</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/portal/lab-kit/lab-kit.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
+  <header class="top-bar">
     <a href="/" target="_top" class="back-link" title="返回游戏大厅">‹ 返回大厅</a>
-    <div class="header-center">
-      <div class="game-title">⚙️ 齿轮连动坊</div>
-      <div class="level-title" id="level-title">加载中...</div>
-    </div>
-    <div class="header-actions">
-      <button class="btn-icon" id="btn-levels" title="选择关卡">📋 关卡</button>
-      <button class="btn-icon" id="btn-reset" title="重置本关">🔄 重置</button>
-      <button class="btn-icon" id="btn-mute" title="声音开关">🔊 声音</button>
+    <h1 class="game-title">⚙️ 齿轮连动坊</h1>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge">⭐ 0 / 36</span>
+      <button id="btn-levels" class="pill-btn" type="button" title="查看全部12个机械蓝图">📋 蓝图库</button>
+      <button id="btn-reset" class="pill-btn" type="button" title="重置当前装置">🔄 重置</button>
+      <button id="btn-mute" class="pill-btn" type="button" title="声音开关" aria-label="声音开关">🔊 声音</button>
     </div>
   </header>
 
-  <main>
-    <!-- Status Bar -->
-    <section class="status-bar">
-      <div class="level-desc" id="level-desc">关卡任务加载中...</div>
-      <div class="status-indicator">
-        <div class="status-dot" id="status-dot"></div>
-        <span id="status-text">动力未接通</span>
+  <main class="container">
+    <!-- 3 大机械篇章 + 自由传动实验台 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="机械篇章与自由实验台导航"></nav>
+    <!-- 当前篇章 4 关直选 / 沙盒工程预设 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡与实验预设直选"></nav>
+
+    <section class="workspace">
+      <!-- 左侧暗室精密机械实验台 -->
+      <div class="stage-card">
+        <div class="question-bar">
+          <div class="question-main">
+            <div id="level-title" class="level-heading">第 1 关：初识齿轮传动</div>
+            <div id="level-desc" class="question-text">放置一个中齿轮，将动力电机的旋转传递给右侧的目标齿轮。</div>
+          </div>
+          <div class="question-meta">
+            <span id="level-tag" class="level-tag">第 1 / 12 关</span>
+          </div>
+        </div>
+
+        <div class="canvas-frame">
+          <canvas
+            id="gear-canvas"
+            width="600"
+            height="400"
+            tabindex="0"
+            role="application"
+            aria-label="齿轮传动交互实验画布：点击放置或取下齿轮，沙盒模式支持拖动对齐、复合双齿与皮带传动"
+          ></canvas>
+        </div>
+
+        <div class="stage-tools">
+          <div class="stage-actions">
+            <button id="btn-toggle-overlay" class="pill-btn active" type="button" aria-pressed="true">↻ 转向/齿数：开</button>
+            <span id="ghost-badge" class="status-pill state-warn" hidden>📌 齿比对照已定格</span>
+          </div>
+          <div class="status-pills">
+            <span id="status-pill" class="status-pill">
+              <span class="status-dot" id="status-dot"></span>
+              <span id="status-text">动力未接通</span>
+            </span>
+          </div>
+        </div>
+
+        <!-- LabKit 时间倍速 / 单步 / 定格齿比对照 / 激光测速探针 -->
+        <div id="lk-timebar-mount" class="lk-mount-slot"></div>
+
+        <!-- LabKit 非阻塞 POE 先猜一猜猜想条 -->
+        <div id="lk-predict-mount" class="lk-mount-slot"></div>
       </div>
-    </section>
 
-    <!-- Canvas Pegboard -->
-    <section class="canvas-wrap">
-      <canvas id="gear-canvas" width="600" height="400"></canvas>
-    </section>
+      <!-- 右侧三标签精密齿轮工作台 -->
+      <aside class="control-card">
+        <div class="controls-header">
+          <h2 class="panel-title">🧰 精密机械工作台</h2>
+          <span class="shortcut-tip">1-4 选齿 · 方向键选轴 · Enter 装拆</span>
+        </div>
 
-    <!-- Gear Inventory Tray -->
-    <section class="tray-card">
-      <div class="tray-title">
-        <span>齿轮工具箱（点击选中齿轮，再点击棋盘轴心安装；点击已安装齿轮可取下）</span>
-      </div>
-      <div class="gears-tray" id="gears-tray"></div>
-    </section>
+        <!-- LabKit 3 标签停靠栏 -->
+        <div id="lk-rail-tabs-mount"></div>
 
-    <!-- Tip Card -->
-    <div class="tip-card">
-      <span>💡 科学小贴士:</span>
-      <span id="tip-text">两个咬合的齿轮转向相反；大齿轮带小齿轮可以加速转动！</span>
-    </div>
+        <!-- 标签页 1：🎛️ 机械操控 -->
+        <div id="pane-control" class="lk-rail-pane">
+          <!-- OLED 实时机械遥测仪表盘 -->
+          <section class="sandbox-telemetry" aria-label="实时齿轮传动遥测数据">
+            <div class="tele-grid">
+              <div class="tele-item">
+                <span class="tele-k">⚡ 输入转速</span>
+                <span id="tele-in-rpm" class="tele-v cyan">60.0 RPM</span>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">🎯 输出转速</span>
+                <span id="tele-out-rpm" class="tele-v green">—</span>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">⚖️ 总传动比 (i)</span>
+                <span id="tele-ratio" class="tele-v blue">—</span>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">💪 输出扭矩</span>
+                <span id="tele-torque" class="tele-v amber">—</span>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">🔄 转向状态</span>
+                <span id="tele-dir" class="tele-v teal">未接通</span>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">🧩 传动级数</span>
+                <span id="tele-stages" class="tele-v purple">1 级</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- 定格齿比对比条（启用 📌 定格齿比对照 后显示） -->
+          <div id="snapshot-compare-box" class="snapshot-compare" hidden>
+            <div class="snap-head">
+              <span>📌 齿比对照（定格方案 A vs 当前方案 B）</span>
+              <button id="btn-clear-snap" class="mini-inline-btn" type="button">清除对照</button>
+            </div>
+            <div id="snapshot-compare-body" class="snap-body"></div>
+          </div>
+
+          <!-- 蓝图关卡操控区（12 个经典机械蓝图） -->
+          <div id="blueprint-controls" class="controls-stack">
+            <div class="control-group">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">⚙️ 齿轮零件库（点击选中后点棋盘轴心安装）</span>
+                <span id="selected-gear-badge" class="ctrl-val">18齿 (M)</span>
+              </div>
+              <div class="gears-tray" id="gears-tray" role="group" aria-label="本关可用齿轮"></div>
+              <div class="mini-telemetry-line">点击空轴安装齿轮，点击已安装的齿轮可取下；也可在画布用方向键 + Enter 操作。</div>
+            </div>
+
+            <div class="control-group">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🎯 目标机械验收清单</span>
+                <span id="gears-budget-val" class="ctrl-val">已用 0 / 标杆 1</span>
+              </div>
+              <div id="target-goals" class="target-goals"></div>
+            </div>
+
+            <div class="quick-actions-row">
+              <button id="btn-quick-record" class="secondary-action-btn" type="button">📊 记录当前数据</button>
+              <button id="btn-goto-sandbox" class="secondary-action-btn accent" type="button">🛠️ 进入自由实验台</button>
+            </div>
+          </div>
+
+          <!-- 自由传动实验台操控区（Sandbox Mode） -->
+          <div id="sandbox-controls" class="controls-stack" hidden>
+            <div class="control-group">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🛠️ 实验台操作模式</span>
+                <span id="sb-mode-badge" class="ctrl-val">放置/移动</span>
+              </div>
+              <div class="seg-group three" id="sb-tool-group" role="group" aria-label="沙盒工具切换">
+                <button class="seg-btn active" type="button" data-sb-tool="place">⚙️ 放置齿轮</button>
+                <button class="seg-btn" type="button" data-sb-tool="compound">🔩 复合双齿</button>
+                <button class="seg-btn" type="button" data-sb-tool="belt">🔗 皮带传动</button>
+              </div>
+              <div id="sb-tool-hint" class="mini-telemetry-line">
+                点击画布放置齿轮（靠近已有齿轮会自动磁吸咬合）；拖动齿轮可重新定位；点击已有非马达齿轮可移除。
+              </div>
+            </div>
+
+            <div class="control-group">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label" id="sb-gear-picker-label">⚙️ 选用齿轮齿数 (Z)</span>
+                <span id="sb-gear-size-val" class="ctrl-val">Z=16 · R=40</span>
+              </div>
+              <div id="sb-gear-picker" class="sb-gear-grid" role="group" aria-label="沙盒齿轮齿数选择"></div>
+            </div>
+
+            <div class="control-group">
+              <div class="ctrl-label-row">
+                <label for="motor-rpm-slider" class="ctrl-label">⚡ 马达输入转速与转向</label>
+                <span id="motor-rpm-val" class="ctrl-val">60 RPM · ↻</span>
+              </div>
+              <div class="slider-row">
+                <input
+                  id="motor-rpm-slider"
+                  class="lab-slider"
+                  type="range"
+                  min="10"
+                  max="120"
+                  step="5"
+                  value="60"
+                  aria-label="马达输入转速 RPM"
+                >
+              </div>
+              <div class="rpm-presets-row">
+                <button class="tiny-btn rpm-preset" type="button" data-rpm="15">15</button>
+                <button class="tiny-btn rpm-preset" type="button" data-rpm="30">30</button>
+                <button class="tiny-btn rpm-preset" type="button" data-rpm="60">60</button>
+                <button class="tiny-btn rpm-preset" type="button" data-rpm="90">90</button>
+                <button class="tiny-btn rpm-preset" type="button" data-rpm="120">120</button>
+                <button id="btn-motor-dir" class="tiny-btn dir-btn" type="button">↻ 切换转向</button>
+              </div>
+              <div class="ctrl-label-row sub-row">
+                <span class="ctrl-label">🔧 切换马达齿轮齿数</span>
+                <div id="sb-motor-teeth" class="inline-chip-row" role="group" aria-label="马达齿轮齿数"></div>
+              </div>
+            </div>
+
+            <div class="quick-actions-row">
+              <button id="btn-sb-clear-belts" class="secondary-action-btn" type="button">✂️ 清除皮带</button>
+              <button id="btn-sb-clear-all" class="secondary-action-btn" type="button">🧹 清空底板</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 标签页 2：📊 转速齿比与记录 -->
+        <div id="pane-data" class="lk-rail-pane">
+          <div class="control-group chart-controls-bar">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">📈 图表指标视图</span>
+              <div class="inline-chip-row" id="chart-metric-group" role="group" aria-label="柱状图指标选择">
+                <button class="tiny-btn active" type="button" data-chart-metric="both">RPM + 扭矩</button>
+                <button class="tiny-btn" type="button" data-chart-metric="rpm">仅 RPM</button>
+                <button class="tiny-btn" type="button" data-chart-metric="torque">扭矩倍数(×)</button>
+              </div>
+            </div>
+            <div id="lk-chart-mount"></div>
+            <div id="stage-breakdown" class="stage-breakdown"></div>
+          </div>
+
+          <!-- LabKit 实验数据记录本 -->
+          <div id="lk-notebook-mount"></div>
+        </div>
+
+        <!-- 标签页 3：📖 传动原理与沙盒 -->
+        <div id="pane-guide" class="lk-rail-pane">
+          <section class="science-card">
+            <h3 class="science-title">💡 当前装置科学提示</h3>
+            <p id="tip-text" class="science-body">两个咬合的齿轮转向相反；大齿轮带小齿轮可以加速转动！</p>
+            <div class="science-formula">
+              <div>传动比：i = Z从 / Z主 = ω主 / ω从</div>
+              <div>转速关系：ω从 = ± ω主 × (Z主 / Z从)</div>
+              <div>扭矩放大：τ从 = τ主 × (Z从 / Z主) = τ主 × i</div>
+              <div>复合传动：i总 = (Z2 / Z1) × (Z4 / Z3)</div>
+            </div>
+          </section>
+
+          <section class="control-group">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">🛠️ 自由传动实验台 · 经典工程预设</span>
+              <span class="ctrl-val">一键载入</span>
+            </div>
+            <div id="guide-presets-list" class="guide-presets-list"></div>
+          </section>
+
+          <section class="control-group">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">📐 核心机械规律速查</span>
+            </div>
+            <ul class="mech-rules-list">
+              <li><strong>外啮合反向：</strong>相邻咬合齿轮转向一定相反；中间介轮只翻转方向，不改变单排总传动比。</li>
+              <li><strong>皮带同向传动：</strong>开式皮带连接不接触的两轴时，主从轮<strong>保持同向</strong>，且同样遵守齿比公式。</li>
+              <li><strong>同轴复合双齿：</strong>同一根轴上的两个齿轮转速完全相同，可把两级减速/增速<strong>相乘</strong>，轻松造出 6:1 大力起重箱或 1:6 高速箱！</li>
+              <li><strong>奇数环死锁：</strong>3 个或奇数个外啮合齿轮首尾相连成封闭环时，转向矛盾会导致卡死。</li>
+            </ul>
+          </section>
+        </div>
+      </aside>
+    </section>
   </main>
 
-  <!-- Win Modal -->
-  <div class="modal-overlay" id="win-modal">
+  <!-- 过关庆祝弹窗（经典12关） -->
+  <div class="modal-overlay" id="win-modal" role="dialog" aria-modal="true" aria-label="机械联动成功">
     <div class="modal-card">
       <div class="modal-title">🎉 机械联动成功！</div>
       <div class="stars-row" id="win-stars">⭐⭐⭐</div>
-      <p style="color: #cbd5e1; font-size: 14px; margin-bottom: 8px;">传动效率极高，所有目标均已欢快运转！</p>
-      <p style="color: #94a3b8; font-size: 13px;">使用齿轮: <strong id="res-gears" style="color: #f59e0b;">1</strong></p>
-      
+      <p class="modal-desc">传动啮合顺畅，所有目标机构均已精准达标运转！</p>
+      <div class="modal-metrics">
+        <span>使用齿轮：<strong id="res-gears">1</strong></span>
+        <span>末端转速：<strong id="res-rpm">60 RPM</strong></span>
+        <span>总传动比：<strong id="res-ratio">1 : 1</strong></span>
+      </div>
       <div class="modal-actions">
-        <button class="btn-secondary" id="btn-replay">再试一次</button>
-        <button class="btn-primary" id="btn-next-level">下一关 ➔</button>
+        <button class="btn-secondary" id="btn-win-record" type="button">📊 记入实验本</button>
+        <button class="btn-secondary" id="btn-replay" type="button">再试一次</button>
+        <button class="btn-primary" id="btn-next-level" type="button">下一关 ➔</button>
       </div>
     </div>
   </div>
 
-  <!-- Levels Modal -->
-  <div class="modal-overlay" id="levels-modal">
-    <div class="modal-card">
-      <div class="modal-title">📖 关卡蓝图库</div>
+  <!-- 12关蓝图库弹窗 -->
+  <div class="modal-overlay" id="levels-modal" role="dialog" aria-modal="true" aria-label="12关机械蓝图库">
+    <div class="modal-card modal-wide">
+      <div class="modal-title">📖 12 关机械蓝图库</div>
       <div class="levels-grid" id="levels-grid"></div>
       <div class="modal-actions">
-        <button class="btn-secondary" id="btn-close-levels">关闭</button>
+        <button class="btn-secondary" id="btn-close-levels" type="button">关闭</button>
       </div>
     </div>
   </div>

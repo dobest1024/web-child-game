@@ -1,9 +1,11 @@
-// 彩虹光学实验室 (laser-mirror) - 深靛蓝 2D 光线追踪 Canvas 舞台与互动实验控制器
+// 彩虹光学实验室 (laser-mirror) - 暗室精密光学工作台 + LabKit Pro 套件 + 三大进阶光学实验台
 import {
   BENCH_WIDTH,
   BENCH_HEIGHT,
   COLOR_INFO,
   SPECTRUM_COLORS,
+  OPTICAL_MEDIA,
+  EYE_RETINA_MM,
   clamp,
   normalizeAngle,
   getSegmentEndpoints,
@@ -12,13 +14,51 @@ import {
   evaluateMission,
   calculateStars,
   sanitizeProgress,
+  computeCriticalAngle,
+  computeSnellRefraction,
+  generateSnellCurve,
+  computeThinLensImage,
+  generateThinLensCurve,
+  computeEyeOptics,
 } from './engine.js';
-import { CHAPTERS, LEVELS, SANDBOX_MODE } from './levels.js';
+import {
+  CHAPTERS,
+  LEVELS,
+  SANDBOX_MODE,
+  PRO_BENCHES,
+  LEVEL_PREDICTIONS,
+  BENCH_PREDICTIONS,
+} from './levels.js';
 import { sound } from './audio.js';
+import {
+  initLabWorkbench,
+  createTimeController,
+  createLiveChart,
+  createDataNotebook,
+  createPredictGate,
+  createCanvasProbe,
+} from '/portal/lab-kit/lab-kit.js';
 
 const STORAGE_KEY = 'lpi:laser-mirror';
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
+
+// 光具座坐标映射常量 (640 x 380)
+const LENS_CENTER_X = 340;
+const LENS_AXIS_Y = 205;
+const LENS_PX_PER_CM = 7.4;
+
+// 斯涅尔水槽几何常量
+const SNELL_CX = 320;
+const SNELL_CY = 190;
+const SNELL_EMITTER_R = 152;
+
+// 人眼光学实验台常量
+const EYE_GLASSES_X = 238;
+const EYE_LENS_X = 352;
+const EYE_AXIS_Y = 195;
+const EYE_RETINA_X = 520;
+const EYE_MM_TO_PX = (EYE_RETINA_X - EYE_LENS_X) / EYE_RETINA_MM; // 8.4 px/mm
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -31,9 +71,15 @@ const dom = {
   speakBtn: $('#speak-btn'),
   levelTag: $('#level-tag'),
   canvas: $('#stage-canvas'),
+  timeControllerHost: $('#time-controller-host'),
   protractorBtn: $('#protractor-btn'),
+  ghostBadge: $('#ghost-badge'),
   phenomenonBadge: $('#phenomenon-badge'),
   targetBadge: $('#target-badge'),
+  predictGateHost: $('#predict-gate-host'),
+  panelTitle: $('#panel-title'),
+  shortcutTip: $('#shortcut-tip'),
+  raytraceStack: $('#raytrace-controls-stack'),
   ctrlPieces: $('#ctrl-pieces'),
   selectedPieceTag: $('#selected-piece-tag'),
   pieceList: $('#piece-list'),
@@ -58,9 +104,59 @@ const dom = {
   sbColorStrip: $('#sb-color-strip'),
   ctrlChoice: $('#ctrl-choice'),
   choiceList: $('#choice-list'),
+  // Snell Tank DOM
+  ctrlSnell: $('#ctrl-snell'),
+  snellN1Val: $('#snell-n1-val'),
+  snellN2Val: $('#snell-n2-val'),
+  snellN1Group: $('#snell-n1-group'),
+  snellN2Group: $('#snell-n2-group'),
+  snellAngleVal: $('#snell-angle-val'),
+  snellAngleSlider: $('#snell-angle-slider'),
+  snellAngDec5: $('#snell-ang-dec5'),
+  snellAngDec1: $('#snell-ang-dec1'),
+  snellAngInc1: $('#snell-ang-inc1'),
+  snellAngInc5: $('#snell-ang-inc5'),
+  snellTeleTheta2: $('#snell-tele-theta2'),
+  snellTeleCrit: $('#snell-tele-crit'),
+  snellTeleEnergy: $('#snell-tele-energy'),
+  snellTeleStatus: $('#snell-tele-status'),
+  // Thin Lens DOM
+  ctrlThinLens: $('#ctrl-thinlens'),
+  lensUVal: $('#lens-u-val'),
+  lensUSlider: $('#lens-u-slider'),
+  lensUDec: $('#lens-u-dec'),
+  lensUInc: $('#lens-u-inc'),
+  lensFVal: $('#lens-f-val'),
+  lensFSlider: $('#lens-f-slider'),
+  lensScreenVal: $('#lens-screen-val'),
+  lensScreenSlider: $('#lens-screen-slider'),
+  lensAutofocusBtn: $('#lens-autofocus-btn'),
+  lensTeleV: $('#lens-tele-v'),
+  lensTeleM: $('#lens-tele-m'),
+  lensTeleType: $('#lens-tele-type'),
+  lensTeleApp: $('#lens-tele-app'),
+  lensFormulaLine: $('#lens-formula-line'),
+  // Eye Optics DOM
+  ctrlEye: $('#ctrl-eye'),
+  eyeTypeVal: $('#eye-type-val'),
+  eyeTypeGroup: $('#eye-type-group'),
+  eyeLensVal: $('#eye-lens-val'),
+  eyeLensGroup: $('#eye-lens-group'),
+  eyeDiopterVal: $('#eye-diopter-val'),
+  eyeDiopterSlider: $('#eye-diopter-slider'),
+  eyeDDec: $('#eye-d-dec'),
+  eyeDInc: $('#eye-d-inc'),
+  eyeAutomatchBtn: $('#eye-automatch-btn'),
+  eyeObjGroup: $('#eye-obj-group'),
+  eyeTeleErr: $('#eye-tele-err'),
+  eyeTeleClarity: $('#eye-tele-clarity'),
+  eyeTelePower: $('#eye-tele-power'),
+  eyeTeleF: $('#eye-tele-f'),
+  // Common actions & tabs
   submitBtn: $('#submit-btn'),
   helperRow: $('.helper-row'),
   hintBtn: $('#hint-btn'),
+  quickRecordBtn: $('#quick-record-btn'),
   resetBtn: $('#reset-btn'),
   feedbackBox: $('#feedback-box'),
   scienceCard: $('#science-card'),
@@ -68,6 +164,14 @@ const dom = {
   scienceBody: $('#science-body'),
   scienceFormula: $('#science-formula'),
   nextBtn: $('#next-btn'),
+  chartModeGroup: $('#chart-mode-group'),
+  chartLawReadout: $('#chart-law-readout'),
+  liveChartHost: $('#live-chart-host'),
+  dataNotebookHost: $('#data-notebook-host'),
+  proBenchCards: $('#pro-bench-cards'),
+  guideTitle: $('#guide-title'),
+  guideBody: $('#guide-body'),
+  guideFormula: $('#guide-formula'),
 };
 
 const ctx = dom.canvas.getContext('2d');
@@ -77,6 +181,8 @@ const reducedMotionQuery = typeof window !== 'undefined' && window.matchMedia
 
 const state = {
   isSandbox: false,
+  benchMode: 'raytrace', // 'raytrace' | 'snell' | 'thinlens' | 'eye'
+  chartMode: 'snell', // 'snell' | 'lens'
   currentChapter: 1,
   currentLevelIndex: 0,
   progress: {},
@@ -87,7 +193,7 @@ const state = {
   solvedCurrent: false,
   sandboxPresetIndex: 0,
   sandboxSeq: 1,
-  // 当前实验台可变状态
+  // 经典光线追踪状态
   sources: [],
   walls: [],
   sensors: [],
@@ -97,8 +203,38 @@ const state = {
   lastTrace: null,
   prevSatisfiedMap: {},
   prevDispersionCount: 0,
+  // 进阶光学台 ①：斯涅尔折射水槽与全反射
+  snell: {
+    upperMedium: 'air',
+    lowerMedium: 'water',
+    incidentDeg: 40,
+    laserColor: 'cyan',
+    result: null,
+    tirCuePlayed: false,
+  },
+  // 进阶光学台 ②：凸透镜成像光具座
+  thinlens: {
+    u: 24,
+    f: 10,
+    objectHeight: 4,
+    screenPos: 17,
+    showPrincipalRays: true,
+    result: null,
+    focusCuePlayed: false,
+  },
+  // 进阶光学台 ③：人眼屈光与近视远视矫正
+  eye: {
+    eyeType: 'myopia',
+    lensType: 'none',
+    lensDiopter: 4.0,
+    objectMode: 'far',
+    result: null,
+    focusCuePlayed: false,
+  },
+  // 定格光线对照快照
+  ghostSnapshot: null,
   // 指针交互状态
-  dragMode: null, // 'move' | 'rotate'
+  dragMode: null, // 'move' | 'rotate' | 'snell-emitter' | 'lens-candle' | 'lens-screen' | 'eye-diopter'
   dragOffsetX: 0,
   dragOffsetY: 0,
   lastTickSoundAt: 0,
@@ -106,6 +242,116 @@ const state = {
   sparkles: [],
 };
 
+// =========================================================================
+// LabKit Pro 工作台套件初始化
+// =========================================================================
+const workbench = initLabWorkbench({
+  theme: 'dark',
+  labCode: 'PHY-02',
+  discipline: '几何光学与色彩',
+  tabs: {
+    controlEl: '#tab-pane-control',
+    dataEl: '#tab-pane-data',
+    guideEl: '#tab-pane-guide',
+    labels: {
+      control: '🎛️ 光学操控',
+      data: '📊 折射曲线与记录',
+      guide: '📖 光学原理与新实验',
+    },
+    defaultTab: 'control',
+    onTabChange(tabId) {
+      if (tabId === 'data') {
+        refreshLiveChart();
+      }
+    },
+  },
+});
+
+const timeController = createTimeController(dom.timeControllerHost, {
+  speeds: [0.25, 0.5, 1, 2],
+  defaultSpeed: 1,
+  stepDt: 1 / 16,
+  allowSnapshot: true,
+  snapshotLabel: '定格光线对照',
+  allowProbeToggle: true,
+  probeLabel: '量角器/测光探针',
+  onStep(dt) {
+    state.animTime += dt * Math.max(0.5, timeController.getState().speed);
+    opticalProbe.refresh();
+  },
+  onSnapshot(active) {
+    sound.playClick();
+    toggleGhostSnapshot(active);
+  },
+  onProbeToggle(active) {
+    sound.playClick();
+    opticalProbe.setEnabled(active);
+    if (active) {
+      setFeedback('📐 透明量角器/测光探针已开启！拖动探针到反射点、折射界面、焦点或光束上读取精准角度、折射率 n 与光强！', 'ok');
+    }
+  },
+});
+
+const predictGate = createPredictGate(dom.predictGateHost, {
+  prompt: '动手前先预测一下会发生什么现象？',
+  options: [],
+  onLock() {
+    sound.playClick();
+  },
+});
+
+const liveChart = createLiveChart(dom.liveChartHost, {
+  title: '斯涅尔折射规律曲线 θ₂(θ₁)',
+  xLabel: '入射角 θ₁',
+  yLabel: '折射角 θ₂',
+  xUnit: '°',
+  yUnit: '°',
+  xRange: [0, 90],
+  yRange: [0, 90],
+  theme: 'dark',
+  height: 192,
+  series: [
+    { id: 'curve', label: '折射角 θ₂', color: '#38bdf8' },
+    { id: 'crit', label: '临界角/参考线', color: '#fbbf24', dashed: true },
+    { id: 'live', label: '当前测点', color: '#34d399' },
+  ],
+});
+
+const dataNotebook = createDataNotebook(dom.dataNotebookHost, {
+  title: '光学实验数据记录本',
+  labTitle: '彩虹光学实验室 (PHY-02)',
+  columns: [
+    { key: 'mode', label: '实验模式' },
+    { key: 'inputVal', label: '入射角/物距' },
+    { key: 'outputVal', label: '折射角/像距' },
+    { key: 'mediumVal', label: '介质/焦距' },
+    { key: 'phenomenon', label: '现象/成像性质' },
+  ],
+  onRecord() {
+    const sample = captureOpticalDataRow();
+    sound.playClick();
+    queueMicrotask(() => {
+      workbench.setDataBadge(dataNotebook.getRows().length);
+    });
+    return sample;
+  },
+  onClear() {
+    workbench.setDataBadge(0);
+  },
+  summaryBuilder: buildOpticalReportSummary,
+});
+
+const opticalProbe = createCanvasProbe(dom.canvas, {
+  label: '量角器/测光探针',
+  style: 'protractor',
+  enabled: false,
+  defaultPos: { nx: 0.5, ny: 0.5 },
+  onSample: sampleOpticalProbe,
+});
+
+// =========================================================================
+// 通用工具与进度存取
+// =========================================================================
 function deepClone(obj) {
   return JSON.parse(JSON.stringify(obj));
 }
@@ -128,7 +374,10 @@ function saveProgress() {
 }
 
 function getCurrentLevel() {
-  return state.isSandbox ? SANDBOX_MODE : LEVELS[state.currentLevelIndex];
+  if (state.isSandbox) {
+    return SANDBOX_MODE.presets[state.sandboxPresetIndex] || SANDBOX_MODE;
+  }
+  return LEVELS[state.currentLevelIndex];
 }
 
 function getSelectedElement() {
@@ -158,6 +407,385 @@ function setFeedback(text, kind = '') {
   dom.feedbackBox.className = 'feedback-box' + (kind ? ` ${kind}` : '');
 }
 
+// =========================================================================
+// 定格光线对照（Ghost Ray Snapshot）
+// =========================================================================
+function clearGhostSnapshot() {
+  state.ghostSnapshot = null;
+  dom.ghostBadge.hidden = true;
+  timeController.setSnapshotActive(false);
+}
+
+function toggleGhostSnapshot(active) {
+  if (!active) {
+    clearGhostSnapshot();
+    liveChart.clearGhost();
+    return;
+  }
+
+  if (state.benchMode === 'raytrace' && state.lastTrace) {
+    const sel = getSelectedElement();
+    const note = sel
+      ? `${sel.label || sel.id} ${sel.rotatable ? `${Math.round(sel.angleDeg)}°` : `(${Math.round(sel.x)},${Math.round(sel.y)})`}`
+      : '对照光路';
+    state.ghostSnapshot = {
+      mode: 'raytrace',
+      label: note,
+      segments: deepClone(state.lastTrace.segments),
+    };
+  } else if (state.benchMode === 'snell' && state.snell.result) {
+    const r = state.snell.result;
+    const m1 = OPTICAL_MEDIA[state.snell.upperMedium];
+    const m2 = OPTICAL_MEDIA[state.snell.lowerMedium];
+    state.ghostSnapshot = {
+      mode: 'snell',
+      label: `${m1.name}→${m2.name} θ₁=${r.incidentDeg.toFixed(1)}°`,
+      result: deepClone(r),
+    };
+    liveChart.pinGhost('curve', `${m1.name}→${m2.name}(参考)`);
+  } else if (state.benchMode === 'thinlens' && state.thinlens.result) {
+    const r = state.thinlens.result;
+    state.ghostSnapshot = {
+      mode: 'thinlens',
+      label: `u=${r.u.toFixed(1)}cm f=${r.f.toFixed(1)}cm`,
+      u: state.thinlens.u,
+      f: state.thinlens.f,
+      objectHeight: state.thinlens.objectHeight,
+      result: deepClone(r),
+    };
+    if (state.chartMode === 'lens') {
+      liveChart.pinGhost('curve', `f=${r.f.toFixed(1)}cm(参考)`);
+    }
+  } else if (state.benchMode === 'eye' && state.eye.result) {
+    const r = state.eye.result;
+    state.ghostSnapshot = {
+      mode: 'eye',
+      label: `${r.eyeName} ${r.lensType === 'none' ? '无镜' : `${r.glassesDiopter > 0 ? '+' : ''}${r.glassesDiopter}D`}`,
+      result: deepClone(r),
+    };
+  }
+
+  if (state.ghostSnapshot) {
+    dom.ghostBadge.hidden = false;
+    dom.ghostBadge.textContent = `📌 对照已定格：${state.ghostSnapshot.label}`;
+    setFeedback(`📌 已定格当前光线作为金色虚线对照（${state.ghostSnapshot.label}）！现在改变角度、介质或位置即可直观对比前后光路差异。`, 'ok');
+  }
+}
+
+// =========================================================================
+// 光学数据采集、报告总结与实时曲线同步
+// =========================================================================
+function captureOpticalDataRow() {
+  if (state.benchMode === 'snell') {
+    const r = state.snell.result || computeSnellRefraction(
+      OPTICAL_MEDIA[state.snell.upperMedium].n,
+      OPTICAL_MEDIA[state.snell.lowerMedium].n,
+      state.snell.incidentDeg,
+    );
+    const m1 = OPTICAL_MEDIA[state.snell.upperMedium];
+    const m2 = OPTICAL_MEDIA[state.snell.lowerMedium];
+    return {
+      mode: '斯涅尔水槽',
+      inputVal: `θ₁=${r.incidentDeg.toFixed(1)}°`,
+      outputVal: r.isTotalInternalReflection ? '全反射(无折射)' : `θ₂=${r.refractedDeg.toFixed(1)}°`,
+      mediumVal: `${m1.name}(${m1.n.toFixed(2)})→${m2.name}(${m2.n.toFixed(2)})`,
+      phenomenon: r.isTotalInternalReflection
+        ? `全反射 (θc=${r.criticalAngleDeg.toFixed(1)}°)`
+        : `${r.phenomenon} R=${Math.round(r.reflectance * 100)}%`,
+    };
+  }
+
+  if (state.benchMode === 'thinlens') {
+    const r = state.thinlens.result || computeThinLensImage(state.thinlens.u, state.thinlens.f, state.thinlens.objectHeight);
+    return {
+      mode: '凸透镜光具座',
+      inputVal: `u=${r.u.toFixed(1)} cm`,
+      outputVal: r.isAtFocus ? '∞ (平行光)' : `v=${r.v.toFixed(1)} cm`,
+      mediumVal: `f=${r.f.toFixed(1)} cm`,
+      phenomenon: r.isAtFocus ? r.description : `${r.description} (|m|=${r.absMagnification.toFixed(2)}×)`,
+    };
+  }
+
+  if (state.benchMode === 'eye') {
+    const r = state.eye.result || computeEyeOptics(state.eye);
+    const lensLabel = r.lensType === 'none'
+      ? '无眼镜'
+      : `${r.lensType === 'concave' ? '凹透镜' : '凸透镜'} ${r.glassesDiopter > 0 ? '+' : ''}${r.glassesDiopter.toFixed(1)}D`;
+    return {
+      mode: '人眼矫正',
+      inputVal: `${r.eyeName}/${r.objectMode === 'far' ? '远处' : '近处'}`,
+      outputVal: `Δx=${r.focusErrorMm >= 0 ? '+' : ''}${r.focusErrorMm.toFixed(2)} mm`,
+      mediumVal: lensLabel,
+      phenomenon: `${r.focused ? '清晰聚焦' : '模糊'} (${r.clarityPct}%)`,
+    };
+  }
+
+  // 经典光线追踪关卡 / 自由实验台
+  const trace = state.lastTrace;
+  const refl = trace?.interactions?.find((ev) => ev.type === 'reflection');
+  const lensEv = trace?.interactions?.find((ev) => ev.type === 'refraction');
+  const dispEv = trace?.interactions?.find((ev) => ev.type === 'dispersion');
+  const lv = getCurrentLevel();
+  const modeLabel = state.isSandbox ? '自由光路' : `第${lv.id}关`;
+
+  if (refl) {
+    return {
+      mode: modeLabel,
+      inputVal: `∠i=${refl.incidenceDeg.toFixed(1)}°`,
+      outputVal: `∠r=${refl.reflectionDeg.toFixed(1)}°`,
+      mediumVal: '空气 n=1.00 / 平面镜',
+      phenomenon: '光的反射 (∠i = ∠r)',
+    };
+  }
+  if (dispEv) {
+    return {
+      mode: modeLabel,
+      inputVal: '太阳白光',
+      outputVal: `${dispEv.bandCount} 色光谱`,
+      mediumVal: '三棱镜玻璃 n=1.26~1.44',
+      phenomenon: dispEv.bandCount >= 7 ? '折射与七彩色散' : '光的折射',
+    };
+  }
+  if (lensEv) {
+    const lensEl = [...state.fixedElements, ...state.elements].find((e) => e.id === lensEv.elementId);
+    const fCm = lensEl ? ((lensEl.focalLength || 140) / 10).toFixed(1) : '15.0';
+    return {
+      mode: modeLabel,
+      inputVal: '平行光束',
+      outputVal: lensEv.subtype === 'convexLens' ? '实焦点 F' : "虚焦点 F'",
+      mediumVal: `${lensEv.subtype === 'convexLens' ? '凸透镜' : '凹透镜'} f=${fCm}cm`,
+      phenomenon: lensEv.subtype === 'convexLens' ? '折射会聚' : '折射发散',
+    };
+  }
+
+  const firstSensor = state.sensors[0];
+  const st = firstSensor && trace ? trace.sensorStates[firstSensor.id] : null;
+  return {
+    mode: modeLabel,
+    inputVal: `${state.sources.length} 路光源`,
+    outputVal: st ? st.mixedColor.name : '直线传播',
+    mediumVal: '空气 n=1.00',
+    phenomenon: st?.satisfied ? '目标达成' : dom.phenomenonBadge.textContent,
+  };
+}
+
+function buildOpticalReportSummary(rows) {
+  if (!rows || rows.length === 0) {
+    return '暂未记录光学实验数据，请在实验台上调节参数后点击「＋ 记录光学数据」。';
+  }
+  const hasTir = rows.some((r) => String(r.phenomenon || '').includes('全反射'));
+  const hasLens = rows.some((r) => String(r.mode || '').includes('凸透镜'));
+  const hasEye = rows.some((r) => String(r.mode || '').includes('人眼'));
+  const hasRefl = rows.some((r) => String(r.phenomenon || '').includes('反射'));
+
+  const findings = [`本次共采集 ${rows.length} 组光学实验数据。`];
+  if (hasRefl) findings.push('平面镜反射满足 ∠i = ∠r。');
+  if (hasTir) findings.push('已观测到光密→光疏介质中超过临界角 θc 的全反射现象（光纤传输基础）。');
+  if (hasLens) findings.push('已测量凸透镜物距 u 与像距 v 的对应关系，验证薄透镜成像规律 1/u + 1/v = 1/f。');
+  if (hasEye) findings.push('已探究近视眼配凹透镜、远视眼配凸透镜将焦点重新校正至视网膜的原理。');
+  return findings.join(' ');
+}
+
+function refreshLiveChart() {
+  dom.chartModeGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.chartMode === state.chartMode);
+  });
+
+  if (state.chartMode === 'lens') {
+    const f = state.thinlens.f;
+    const u = state.thinlens.u;
+    const res = state.thinlens.result || computeThinLensImage(u, f, state.thinlens.objectHeight);
+    liveChart.setBounds([0, 42], [0, 52]);
+    const curvePts = generateThinLensCurve(f, 40);
+    liveChart.setSeriesData('curve', curvePts);
+    liveChart.setSeriesData('crit', [{ x: f, y: 0 }, { x: f, y: 52 }]);
+    if (res.isReal && Number.isFinite(res.v) && res.v <= 52) {
+      liveChart.setSeriesData('live', [{ x: u, y: 0 }, { x: u, y: Number(res.v.toFixed(2)) }]);
+    } else {
+      liveChart.setSeriesData('live', [{ x: u, y: 0 }]);
+    }
+    dom.chartLawReadout.textContent = res.isAtFocus
+      ? `薄透镜成像：u = f = ${f.toFixed(1)} cm → 平行光出射，无实像（渐近线）`
+      : `薄透镜公式 1/u + 1/v = 1/f ｜ 当前 u=${u.toFixed(1)} cm → v=${res.v.toFixed(1)} cm (${res.description})`;
+    return;
+  }
+
+  // 默认：斯涅尔折射规律曲线 θ₁ (°) vs θ₂ (°)
+  const m1 = OPTICAL_MEDIA[state.snell.upperMedium];
+  const m2 = OPTICAL_MEDIA[state.snell.lowerMedium];
+  const res = state.snell.result || computeSnellRefraction(m1.n, m2.n, state.snell.incidentDeg);
+  liveChart.setBounds([0, 90], [0, 90]);
+
+  const snellPts = generateSnellCurve(m1.n, m2.n, 2);
+  liveChart.setSeriesData('curve', snellPts);
+
+  if (res.criticalAngleDeg !== null) {
+    const crit = Number(res.criticalAngleDeg.toFixed(2));
+    liveChart.setSeriesData('crit', [{ x: crit, y: 0 }, { x: crit, y: 90 }]);
+  } else {
+    liveChart.setSeriesData('crit', [{ x: 0, y: 0 }, { x: 88, y: 88 }]);
+  }
+
+  if (res.isTotalInternalReflection) {
+    liveChart.setSeriesData('live', [{ x: res.incidentDeg, y: 0 }, { x: res.incidentDeg, y: 90 }]);
+  } else {
+    liveChart.setSeriesData('live', [{ x: res.incidentDeg, y: 0 }, { x: res.incidentDeg, y: Number(res.refractedDeg.toFixed(2)) }]);
+  }
+
+  const critText = res.criticalAngleDeg !== null
+    ? `临界角 θc = ${res.criticalAngleDeg.toFixed(1)}°${res.isTotalInternalReflection ? ' ⚡已发生全反射！' : ''}`
+    : '光疏→光密：折射角 < 入射角（无全反射）';
+  dom.chartLawReadout.textContent = `${m1.name}(n₁=${m1.n.toFixed(2)}) → ${m2.name}(n₂=${m2.n.toFixed(2)}) ｜ ${critText}`;
+}
+
+// =========================================================================
+// 透明量角器 / 测光探针实时采样 (CanvasProbe)
+// =========================================================================
+function sampleOpticalProbe(nx, ny) {
+  const px = nx * BENCH_WIDTH;
+  const py = ny * BENCH_HEIGHT;
+
+  if (state.benchMode === 'snell') {
+    const r = state.snell.result || computeSnellRefraction(
+      OPTICAL_MEDIA[state.snell.upperMedium].n,
+      OPTICAL_MEDIA[state.snell.lowerMedium].n,
+      state.snell.incidentDeg,
+    );
+    const m1 = OPTICAL_MEDIA[state.snell.upperMedium];
+    const m2 = OPTICAL_MEDIA[state.snell.lowerMedium];
+    const dInterface = Math.hypot(px - SNELL_CX, py - SNELL_CY);
+    const inUpper = py <= SNELL_CY;
+    const med = inUpper ? m1 : m2;
+    const angleFromNormal = Math.abs(Math.atan2(px - SNELL_CX, Math.abs(py - SNELL_CY) + 1e-6) * RAD2DEG);
+
+    if (dInterface <= 32) {
+      return {
+        valueText: r.isTotalInternalReflection
+          ? `θ₁=${r.incidentDeg.toFixed(1)}° · 全反射!`
+          : `θ₁=${r.incidentDeg.toFixed(1)}° → θ₂=${r.refractedDeg.toFixed(1)}°`,
+        subText: `n₁=${m1.n.toFixed(2)} / n₂=${m2.n.toFixed(2)} · 反射率 ${Math.round(r.reflectance * 100)}%`,
+        accent: r.isTotalInternalReflection ? '#fbbf24' : '#34d399',
+      };
+    }
+
+    // 检查是否落在入射/反射/折射光线上
+    const rayIntensity = inUpper
+      ? (px <= SNELL_CX ? '入射光强 100%' : `反射光强 ${Math.round(r.reflectance * 100)}%`)
+      : (r.isTotalInternalReflection ? '透射光强 0% (全反射)' : `折射光强 ${Math.round(r.transmittance * 100)}%`);
+    return {
+      valueText: `法线夹角 ${angleFromNormal.toFixed(1)}°`,
+      subText: `${med.name} n=${med.n.toFixed(2)} · ${rayIntensity}`,
+      accent: med.accent,
+    };
+  }
+
+  if (state.benchMode === 'thinlens') {
+    const r = state.thinlens.result || computeThinLensImage(state.thinlens.u, state.thinlens.f, state.thinlens.objectHeight);
+    const xCm = (px - LENS_CENTER_X) / LENS_PX_PER_CM;
+    const yCm = (LENS_AXIS_Y - py) / LENS_PX_PER_CM;
+    const nearLeftF = Math.abs(xCm + r.f) < 1.3 && Math.abs(yCm) < 1.5;
+    const nearRightF = Math.abs(xCm - r.f) < 1.3 && Math.abs(yCm) < 1.5;
+    const nearLens = Math.abs(xCm) < 1.4 && Math.abs(yCm) < 7;
+
+    if (nearLeftF || nearRightF) {
+      return {
+        valueText: `焦点 F (${xCm >= 0 ? '+' : ''}${xCm.toFixed(1)} cm)`,
+        subText: `焦距 f=${r.f.toFixed(1)} cm · 光轴偏差 ${yCm.toFixed(1)} cm`,
+        accent: '#fbbf24',
+      };
+    }
+    if (nearLens) {
+      return {
+        valueText: `凸透镜光心 (f=${r.f.toFixed(1)} cm)`,
+        subText: `光学玻璃 n=1.52 · 距光轴 ${Math.abs(yCm).toFixed(1)} cm`,
+        accent: '#38bdf8',
+      };
+    }
+    const side = xCm < 0 ? `物侧 ${Math.abs(xCm).toFixed(1)} cm` : `像侧 +${xCm.toFixed(1)} cm`;
+    return {
+      valueText: side,
+      subText: `距主光轴 ${yCm >= 0 ? '+' : ''}${yCm.toFixed(1)} cm · 空气 n=1.00`,
+      accent: '#34d399',
+    };
+  }
+
+  if (state.benchMode === 'eye') {
+    const r = state.eye.result || computeEyeOptics(state.eye);
+    const mmFromLens = (px - EYE_LENS_X) / EYE_MM_TO_PX;
+    const distToRetinaMm = mmFromLens - EYE_RETINA_MM;
+    let mediumText = '空气 n=1.00';
+    if (Math.abs(px - EYE_GLASSES_X) < 16 && r.lensType !== 'none') {
+      mediumText = `镜片玻璃 n=1.52 (${r.glassesDiopter > 0 ? '+' : ''}${r.glassesDiopter}D)`;
+    } else if (Math.abs(px - EYE_LENS_X) < 18) {
+      mediumText = '晶状体 n=1.40';
+    } else if (px > EYE_LENS_X + 18 && px < EYE_RETINA_X) {
+      mediumText = '玻璃体 n=1.34';
+    } else if (Math.abs(px - EYE_RETINA_X) <= 14) {
+      mediumText = `视网膜 · 清晰度 ${r.clarityPct}%`;
+    }
+    return {
+      valueText: `距视网膜 ${distToRetinaMm >= 0 ? '+' : ''}${distToRetinaMm.toFixed(1)} mm`,
+      subText: `${mediumText} · f=${r.focalLengthMm.toFixed(1)} mm`,
+      accent: r.focused ? '#34d399' : '#fbbf24',
+    };
+  }
+
+  // 经典光线追踪模式：优先吸附检测反射点、焦点、透镜或最近光束
+  const trace = state.lastTrace;
+  if (trace) {
+    // 1. 吸附平面镜反射点
+    for (const ev of trace.interactions) {
+      if (ev.type === 'reflection' && Math.hypot(px - ev.x, py - ev.y) <= 28) {
+        return {
+          valueText: `反射 ∠i=${ev.incidenceDeg.toFixed(1)}° ∠r=${ev.reflectionDeg.toFixed(1)}°`,
+          subText: '平面镜 · 空气 n=1.00 · 光强 100%',
+          accent: '#fbbf24',
+        };
+      }
+      if (ev.type === 'refraction' && ev.focalPoint && Math.hypot(px - ev.focalPoint.x, py - ev.focalPoint.y) <= 24) {
+        const lensEl = [...state.fixedElements, ...state.elements].find((e) => e.id === ev.elementId);
+        const fCm = ((lensEl?.focalLength || 140) / 10).toFixed(1);
+        return {
+          valueText: ev.subtype === 'convexLens' ? `实焦点 F (f=${fCm}cm)` : `虚焦点 F' (f=${fCm}cm)`,
+          subText: '光线经透镜折射会聚/发散基准点',
+          accent: '#38bdf8',
+        };
+      }
+    }
+
+    // 2. 检测是否在某条光束段附近
+    let bestSeg = null;
+    let bestDist = Infinity;
+    for (const seg of trace.segments) {
+      const d = distPointToSegment(px, py, seg.x1, seg.y1, seg.x2, seg.y2);
+      if (d < bestDist) {
+        bestDist = d;
+        bestSeg = seg;
+      }
+    }
+    if (bestSeg && bestDist <= 18) {
+      const beamAngle = normalizeAngle(Math.atan2(bestSeg.y2 - bestSeg.y1, bestSeg.x2 - bestSeg.x1) * RAD2DEG);
+      const colorName = COLOR_INFO[bestSeg.colorKey]?.name || '色光';
+      const medText = bestSeg.isInternal ? '三棱镜玻璃 n≈1.35' : '空气 n=1.00';
+      return {
+        valueText: `光束角 ${beamAngle.toFixed(1)}° · ${colorName}`,
+        subText: `${medText} · 相对光强 100%`,
+        accent: bestSeg.hex || '#38bdf8',
+      };
+    }
+  }
+
+  const axisOffsetCm = ((BENCH_HEIGHT / 2 - py) / 10).toFixed(1);
+  return {
+    valueText: `坐标 (${(px / 10).toFixed(1)}, ${(py / 10).toFixed(1)}) cm`,
+    subText: `距中轴 ${axisOffsetCm} cm · 空气 n=1.00 · 光强 0%`,
+    accent: '#94a3b8',
+  };
+}
+
+// =========================================================================
+// 顶部导航条与模式切换
+// =========================================================================
 function renderChapterStrip() {
   dom.chapterStrip.innerHTML = '';
   for (const chap of CHAPTERS) {
@@ -174,15 +802,30 @@ function renderChapterStrip() {
     dom.chapterStrip.appendChild(btn);
   }
 
+  const isProActive = state.isSandbox && state.benchMode !== 'raytrace';
+  const isClassicSandbox = state.isSandbox && state.benchMode === 'raytrace';
+
   const sbBtn = document.createElement('button');
   sbBtn.type = 'button';
-  sbBtn.className = 'chap-btn sandbox-tab' + (state.isSandbox ? ' active' : '');
+  sbBtn.className = 'chap-btn sandbox-tab' + (isClassicSandbox ? ' active' : '');
   sbBtn.textContent = '🧪 自由实验台';
   sbBtn.addEventListener('click', () => {
     sound.playClick();
-    loadSandbox(state.sandboxPresetIndex, true);
+    const idx = state.sandboxPresetIndex < 4 ? state.sandboxPresetIndex : 0;
+    loadSandbox(idx, true);
   });
   dom.chapterStrip.appendChild(sbBtn);
+
+  const proBtn = document.createElement('button');
+  proBtn.type = 'button';
+  proBtn.className = 'chap-btn pro-tab' + (isProActive ? ' active' : '');
+  proBtn.textContent = '🔬 进阶光学实验台';
+  proBtn.addEventListener('click', () => {
+    sound.playClick();
+    const firstProIdx = PRO_BENCHES[0]?.presetIndex ?? 4;
+    loadSandbox(isProActive ? state.sandboxPresetIndex : firstProIdx, false);
+  });
+  dom.chapterStrip.appendChild(proBtn);
 }
 
 function renderLevelStrip() {
@@ -191,11 +834,9 @@ function renderLevelStrip() {
     SANDBOX_MODE.presets.forEach((preset, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'sandbox-preset-btn';
-      if (idx === state.sandboxPresetIndex) {
-        btn.style.borderColor = '#fde047';
-        btn.style.background = 'rgba(245, 158, 11, 0.34)';
-      }
+      btn.className = 'sandbox-preset-btn'
+        + (preset.isProBench ? ' pro-pill' : '')
+        + (idx === state.sandboxPresetIndex ? ' active' : '');
       btn.textContent = preset.label;
       btn.addEventListener('click', () => {
         sound.playClick();
@@ -225,6 +866,64 @@ function renderLevelStrip() {
   }
 }
 
+function syncGuidePanel() {
+  const activePreset = state.isSandbox ? SANDBOX_MODE.presets[state.sandboxPresetIndex] : null;
+  dom.proBenchCards.querySelectorAll('.pro-bench-card').forEach((card) => {
+    const isAct = Boolean(activePreset && card.dataset.launchBench === activePreset.id);
+    card.classList.toggle('active', isAct);
+  });
+
+  if (activePreset && activePreset.scienceCard) {
+    dom.guideTitle.textContent = activePreset.scienceCard.title;
+    dom.guideBody.textContent = activePreset.scienceCard.body;
+    dom.guideFormula.textContent = activePreset.scienceCard.formula;
+    return;
+  }
+
+  if (!state.isSandbox) {
+    const lv = LEVELS[state.currentLevelIndex];
+    if (lv?.scienceCard) {
+      dom.guideTitle.textContent = lv.scienceCard.title;
+      dom.guideBody.textContent = lv.scienceCard.body;
+      dom.guideFormula.textContent = lv.scienceCard.formula;
+      return;
+    }
+  }
+
+  dom.guideTitle.textContent = '几何光学与色彩四大核心规律';
+  dom.guideBody.textContent = '平面镜改变光路属于“光的反射”（入射角等于反射角）；透明透镜、水、玻璃、钻石与三棱镜改变光路属于“光的折射”；白光经三棱镜发生色散；红绿蓝三原色遵循加色混合规律。';
+  dom.guideFormula.textContent = '反射：∠i = ∠r ｜ 折射：n₁·sinθ₁ = n₂·sinθ₂ ｜ 成像：1/u + 1/v = 1/f';
+}
+
+function syncPanelVisibility() {
+  const mode = state.benchMode;
+  dom.raytraceStack.hidden = mode !== 'raytrace';
+  dom.ctrlSnell.hidden = mode !== 'snell';
+  dom.ctrlThinLens.hidden = mode !== 'thinlens';
+  dom.ctrlEye.hidden = mode !== 'eye';
+
+  dom.submitBtn.hidden = state.isSandbox;
+  dom.hintBtn.hidden = state.isSandbox;
+  dom.helperRow.classList.toggle('single', state.isSandbox);
+
+  if (mode === 'snell') {
+    dom.panelTitle.textContent = '🌊 斯涅尔折射与全反射操控台';
+    dom.shortcutTip.textContent = '画布拖动激光器 · ←/→ 调入射角';
+  } else if (mode === 'thinlens') {
+    dom.panelTitle.textContent = '🕯️ 凸透镜成像光具座操控台';
+    dom.shortcutTip.textContent = '画布拖动蜡烛/光屏 · ←/→ 调物距 u';
+  } else if (mode === 'eye') {
+    dom.panelTitle.textContent = '👁️ 近视与远视矫正操控台';
+    dom.shortcutTip.textContent = '点击镜架槽换镜片 · ←/→ 调度数 D';
+  } else {
+    dom.panelTitle.textContent = '🎛️ 光学操控台';
+    dom.shortcutTip.textContent = '←/→ 旋转 · WASD 移动 · Tab 切换 · Enter 验证';
+  }
+}
+
+// =========================================================================
+// 经典光线追踪控件渲染与计算
+// =========================================================================
 function renderPieceList() {
   dom.pieceList.innerHTML = '';
   if (state.elements.length === 0) {
@@ -296,12 +995,10 @@ function renderChoices(level) {
 }
 
 function renderSandboxControls() {
-  dom.ctrlSandbox.hidden = !state.isSandbox;
-  dom.submitBtn.hidden = state.isSandbox;
-  dom.hintBtn.hidden = state.isSandbox;
-  dom.helperRow.classList.toggle('single', state.isSandbox);
+  const showRaySandbox = state.isSandbox && state.benchMode === 'raytrace';
+  dom.ctrlSandbox.hidden = !showRaySandbox;
+  if (!showRaySandbox) return;
 
-  if (!state.isSandbox) return;
   const primary = state.sources[0];
   if (primary) {
     const isParallel = (primary.beamCount || 1) > 1;
@@ -313,7 +1010,6 @@ function renderSandboxControls() {
 }
 
 function updateLiveTelemetry(trace) {
-  // 1. 阶段光学现象徽章（严格区分反射、折射、色散、滤色）
   const { reflectionCount, refractionCount, dispersionCount, filterCount } = trace.stats;
   const tags = [];
   if (reflectionCount > 0) tags.push(`🪞 反射 ${reflectionCount}`);
@@ -322,7 +1018,6 @@ function updateLiveTelemetry(trace) {
   if (filterCount > 0) tags.push(`🎨 滤色 ${filterCount}`);
   dom.phenomenonBadge.textContent = tags.length > 0 ? tags.join(' · ') : '📏 光沿直线传播';
 
-  // 2. 目标达成计数徽章
   const sensors = state.sensors;
   let metCount = 0;
   for (const s of sensors) {
@@ -331,7 +1026,6 @@ function updateLiveTelemetry(trace) {
   dom.targetBadge.textContent = `🎯 目标 ${metCount} / ${sensors.length}`;
   dom.targetBadge.classList.toggle('ok', sensors.length > 0 && metCount === sensors.length);
 
-  // 3. 右侧实时目标 & RGB 混光监测卡片
   dom.targetCards.innerHTML = '';
   let formulaBanner = '等待光束命中';
 
@@ -396,6 +1090,19 @@ function updateLiveTelemetry(trace) {
 }
 
 function recomputeAndSync(triggerCues = true) {
+  if (state.benchMode === 'snell') {
+    recomputeSnell(triggerCues);
+    return;
+  }
+  if (state.benchMode === 'thinlens') {
+    recomputeThinLens(triggerCues);
+    return;
+  }
+  if (state.benchMode === 'eye') {
+    recomputeEyeOptics(triggerCues);
+    return;
+  }
+
   const allElements = [...state.fixedElements, ...state.elements];
   const trace = traceOptics({
     sources: state.sources,
@@ -406,8 +1113,11 @@ function recomputeAndSync(triggerCues = true) {
   state.lastTrace = trace;
   updateLiveTelemetry(trace);
 
+  if (state.isSandbox && trace.interactions.some((ev) => ev.type === 'filter' && ev.blocked)) {
+    predictGate.reveal('none');
+  }
+
   if (triggerCues) {
-    // 检测传感器新点亮音效与庆祝粒子
     for (const s of state.sensors) {
       const wasOk = Boolean(state.prevSatisfiedMap[s.id]);
       const nowOk = Boolean(trace.sensorStates[s.id]?.satisfied);
@@ -417,7 +1127,6 @@ function recomputeAndSync(triggerCues = true) {
       }
       state.prevSatisfiedMap[s.id] = nowOk;
     }
-    // 检测三棱镜首次出现七彩色散音效
     if (trace.stats.dispersionCount > 0 && state.prevDispersionCount === 0) {
       sound.playPrismShimmer();
     }
@@ -429,8 +1138,163 @@ function recomputeAndSync(triggerCues = true) {
     }
     state.prevDispersionCount = trace.stats.dispersionCount;
   }
+
+  opticalProbe.refresh();
 }
 
+// =========================================================================
+// 三大进阶光学实验台实时解算与控件同步
+// =========================================================================
+function recomputeSnell(triggerCues = true) {
+  const m1 = OPTICAL_MEDIA[state.snell.upperMedium] || OPTICAL_MEDIA.air;
+  const m2 = OPTICAL_MEDIA[state.snell.lowerMedium] || OPTICAL_MEDIA.water;
+  const res = computeSnellRefraction(m1.n, m2.n, state.snell.incidentDeg);
+  state.snell.result = res;
+
+  dom.snellN1Val.textContent = `${m1.name} n=${m1.n.toFixed(2)}`;
+  dom.snellN2Val.textContent = `${m2.name} n=${m2.n.toFixed(2)}`;
+  dom.snellN1Group.querySelectorAll('.seg-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.snellN1 === m1.key);
+  });
+  dom.snellN2Group.querySelectorAll('.seg-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.snellN2 === m2.key);
+  });
+
+  dom.snellAngleVal.textContent = `${res.incidentDeg.toFixed(1)}°`;
+  dom.snellAngleSlider.value = String(res.incidentDeg);
+
+  dom.snellTeleTheta2.textContent = res.isTotalInternalReflection
+    ? '无折射 (全反射)'
+    : `${res.refractedDeg.toFixed(1)}°`;
+  dom.snellTeleCrit.textContent = res.criticalAngleDeg !== null
+    ? `${res.criticalAngleDeg.toFixed(1)}°`
+    : '无 (光疏→光密)';
+  dom.snellTeleEnergy.textContent = `R ${Math.round(res.reflectance * 100)}% / T ${Math.round(res.transmittance * 100)}%`;
+  dom.snellTeleStatus.textContent = res.phenomenon;
+
+  dom.phenomenonBadge.textContent = res.isTotalInternalReflection
+    ? `⚡ 全反射！(θ₁ ≥ θc ${res.criticalAngleDeg.toFixed(1)}°)`
+    : `🌊 ${res.phenomenon} (θ₂=${res.refractedDeg.toFixed(1)}°)`;
+  dom.targetBadge.textContent = `n₁=${m1.n.toFixed(2)} → n₂=${m2.n.toFixed(2)}`;
+  dom.targetBadge.classList.toggle('ok', res.isTotalInternalReflection);
+
+  if (res.isTotalInternalReflection) {
+    predictGate.reveal('tir');
+    if (triggerCues && !state.snell.tirCuePlayed) {
+      state.snell.tirCuePlayed = true;
+      sound.playBeamLock();
+      spawnSparkles(SNELL_CX, SNELL_CY, '#fbbf24', 18);
+      setFeedback(`⚡ 全反射奇观触发！光从${m1.name}(n=${m1.n.toFixed(2)})射向${m2.name}(n=${m2.n.toFixed(2)})，入射角 ${res.incidentDeg.toFixed(1)}° ≥ 临界角 ${res.criticalAngleDeg.toFixed(1)}°，光线 100% 反射！`, 'ok');
+    }
+  } else {
+    state.snell.tirCuePlayed = false;
+  }
+
+  refreshLiveChart();
+  opticalProbe.refresh();
+}
+
+function recomputeThinLens(triggerCues = true) {
+  const res = computeThinLensImage(state.thinlens.u, state.thinlens.f, state.thinlens.objectHeight);
+  state.thinlens.result = res;
+
+  dom.lensUVal.textContent = `${res.u.toFixed(1)} cm`;
+  dom.lensUSlider.value = String(res.u);
+  dom.lensFVal.textContent = `${res.f.toFixed(1)} cm`;
+  dom.lensFSlider.value = String(res.f);
+  dom.lensScreenVal.textContent = `${state.thinlens.screenPos.toFixed(1)} cm`;
+  dom.lensScreenSlider.value = String(state.thinlens.screenPos);
+
+  dom.lensTeleV.textContent = res.isAtFocus ? '∞ (平行光)' : `${res.v.toFixed(1)} cm`;
+  dom.lensTeleM.textContent = res.isAtFocus ? '∞' : `${res.absMagnification.toFixed(2)}×`;
+  dom.lensTeleType.textContent = res.description;
+  dom.lensTeleApp.textContent = res.application;
+
+  dom.lensFormulaLine.textContent = res.isAtFocus
+    ? `u = f = ${res.f.toFixed(1)} cm → 1/u = 1/f，出射光线互相平行不成像`
+    : `1/${res.u.toFixed(1)} + 1/(${res.v.toFixed(1)}) = ${(res.formulaCheck.sum).toFixed(4)} = 1/${res.f.toFixed(1)} (${res.formulaCheck.invF.toFixed(4)})`;
+
+  const screenMatch = res.isReal && Math.abs(state.thinlens.screenPos - res.v) <= 1.25;
+  dom.phenomenonBadge.textContent = `🕯️ ${res.regime} · ${res.description}`;
+  dom.targetBadge.textContent = res.isReal
+    ? (screenMatch ? '✅ 光屏清晰成实像' : `📺 光屏偏差 ${(state.thinlens.screenPos - res.v).toFixed(1)}cm`)
+    : (res.isAtFocus ? '🔦 平行光出射' : '🔍 放大镜正立虚像');
+  dom.targetBadge.classList.toggle('ok', screenMatch || res.regime === 'u<f');
+
+  if (res.regime === 'u<f') {
+    predictGate.reveal('virtual');
+  }
+  if (triggerCues && screenMatch && !state.thinlens.focusCuePlayed) {
+    state.thinlens.focusCuePlayed = true;
+    sound.playBeamLock();
+    const sx = clamp(LENS_CENTER_X + state.thinlens.screenPos * LENS_PX_PER_CM, LENS_CENTER_X + 20, BENCH_WIDTH - 24);
+    spawnSparkles(sx, LENS_AXIS_Y, '#34d399', 14);
+  } else if (!screenMatch) {
+    state.thinlens.focusCuePlayed = false;
+  }
+
+  refreshLiveChart();
+  opticalProbe.refresh();
+}
+
+function recomputeEyeOptics(triggerCues = true) {
+  const res = computeEyeOptics({
+    eyeType: state.eye.eyeType,
+    lensType: state.eye.lensType,
+    lensDiopter: state.eye.lensDiopter,
+    objectMode: state.eye.objectMode,
+  });
+  state.eye.result = res;
+
+  dom.eyeTypeVal.textContent = res.eyeName;
+  dom.eyeTypeGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.eyeType === res.eyeType);
+  });
+
+  const lensNames = { none: '未戴眼镜', concave: '凹透镜 (发散)', convex: '凸透镜 (会聚)' };
+  dom.eyeLensVal.textContent = lensNames[res.lensType] || '未戴眼镜';
+  dom.eyeLensGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.eyeLens === res.lensType);
+  });
+
+  dom.eyeObjGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.eyeObj === res.objectMode);
+  });
+
+  dom.eyeDiopterVal.textContent = res.lensType === 'none'
+    ? '0.0 D'
+    : `${res.glassesDiopter > 0 ? '+' : ''}${res.glassesDiopter.toFixed(1)} D`;
+  dom.eyeDiopterSlider.value = String(state.eye.lensDiopter);
+  dom.eyeDiopterSlider.disabled = res.lensType === 'none';
+
+  dom.eyeTeleErr.textContent = `${res.focusErrorMm >= 0 ? '+' : ''}${res.focusErrorMm.toFixed(2)} mm`;
+  dom.eyeTeleClarity.textContent = `${res.clarityPct}%`;
+  dom.eyeTelePower.textContent = `${res.totalPowerD.toFixed(1)} D`;
+  dom.eyeTeleF.textContent = `${res.focalLengthMm.toFixed(2)} mm`;
+
+  dom.phenomenonBadge.textContent = `👁️ ${res.eyeName} · ${res.focusLabel}`;
+  dom.targetBadge.textContent = res.focused ? '✅ 清晰成像于视网膜' : `🔎 清晰度 ${res.clarityPct}%`;
+  dom.targetBadge.classList.toggle('ok', res.focused);
+
+  if (res.focused && res.eyeType === 'myopia' && res.lensType === 'concave') {
+    predictGate.reveal('concave');
+  }
+
+  if (triggerCues && res.focused && res.eyeType !== 'normal' && !state.eye.focusCuePlayed) {
+    state.eye.focusCuePlayed = true;
+    sound.playBeamLock();
+    spawnSparkles(EYE_RETINA_X, EYE_AXIS_Y, '#34d399', 18);
+    setFeedback(`✅ 矫正成功！${res.statusText}`, 'ok');
+  } else if (!res.focused) {
+    state.eye.focusCuePlayed = false;
+  }
+
+  opticalProbe.refresh();
+}
+
+// =========================================================================
+// 粒子特效与元件操控
+// =========================================================================
 function spawnSparkles(x, y, hex = '#fde047', count = 14) {
   if (reducedMotionQuery && reducedMotionQuery.matches) return;
   for (let i = 0; i < count; i++) {
@@ -493,18 +1357,24 @@ function playMoveAudio(el) {
   const now = Date.now();
   if (now - state.lastTickSoundAt < 90) return;
   state.lastTickSoundAt = now;
-  if (el.type === 'mirror') sound.playMirrorClick();
+  if (el?.type === 'mirror') sound.playMirrorClick();
   else sound.playLensChime();
 }
 
+// =========================================================================
+// 关卡与实验台加载
+// =========================================================================
 function loadLevel(index, speakIntro = false) {
   state.isSandbox = false;
+  state.benchMode = 'raytrace';
+  state.chartMode = 'snell';
   state.currentLevelIndex = clamp(index, 0, LEVELS.length - 1);
   const level = LEVELS[state.currentLevelIndex];
   state.currentChapter = level.chapter;
   state.wrongAttempts = 0;
   state.hintsUsed = 0;
   state.solvedCurrent = false;
+  clearGhostSnapshot();
 
   state.sources = deepClone(level.sources || []);
   state.walls = deepClone(level.walls || []);
@@ -519,18 +1389,23 @@ function loadLevel(index, speakIntro = false) {
   dom.levelTag.classList.remove('sandbox');
   dom.scienceCard.hidden = true;
 
-  // 第一、二篇章默认打开法线/焦点辅助尺，第三篇章混光默认简洁视野（随时可切换）
   state.showProtractor = level.chapter !== 3;
   dom.protractorBtn.classList.toggle('active', state.showProtractor);
   dom.protractorBtn.setAttribute('aria-pressed', String(state.showProtractor));
 
+  const poe = LEVEL_PREDICTIONS[level.id];
+  if (poe) predictGate.setQuestion(poe);
+
   renderChapterStrip();
   renderLevelStrip();
+  syncPanelVisibility();
   renderPieceList();
   syncTransformControls();
   renderChoices(level);
   renderSandboxControls();
+  syncGuidePanel();
   recomputeAndSync(false);
+  refreshLiveChart();
 
   setFeedback('拖动光学元件位置或转动旋转手柄，点击下方“验证实验结果”检验你的光路！');
 
@@ -543,17 +1418,56 @@ function loadSandbox(presetIndex = 0, speakIntro = false) {
   state.isSandbox = true;
   state.sandboxPresetIndex = clamp(presetIndex, 0, SANDBOX_MODE.presets.length - 1);
   const preset = SANDBOX_MODE.presets[state.sandboxPresetIndex];
+  state.benchMode = preset.benchMode || 'raytrace';
   state.wrongAttempts = 0;
   state.hintsUsed = 0;
   state.solvedCurrent = false;
+  clearGhostSnapshot();
 
-  state.sources = deepClone(preset.state.sources || []);
-  state.walls = deepClone(preset.state.walls || []);
-  state.sensors = deepClone(preset.state.sensors || []);
-  state.fixedElements = [];
-  state.elements = deepClone(preset.state.elements || []);
-  state.selectedChoice = '';
-  state.selectedId = state.elements[0]?.id || null;
+  if (state.benchMode === 'snell') {
+    const cfg = preset.benchConfig || {};
+    state.snell = {
+      upperMedium: cfg.upperMedium || 'air',
+      lowerMedium: cfg.lowerMedium || 'water',
+      incidentDeg: cfg.incidentDeg ?? 40,
+      laserColor: cfg.laserColor || 'cyan',
+      result: null,
+      tirCuePlayed: false,
+    };
+    state.chartMode = 'snell';
+  } else if (state.benchMode === 'thinlens') {
+    const cfg = preset.benchConfig || {};
+    state.thinlens = {
+      u: cfg.u ?? 24,
+      f: cfg.f ?? 10,
+      objectHeight: cfg.objectHeight ?? 4,
+      screenPos: cfg.screenPos ?? 17,
+      showPrincipalRays: cfg.showPrincipalRays !== false,
+      result: null,
+      focusCuePlayed: false,
+    };
+    state.chartMode = 'lens';
+  } else if (state.benchMode === 'eye') {
+    const cfg = preset.benchConfig || {};
+    state.eye = {
+      eyeType: cfg.eyeType || 'myopia',
+      lensType: cfg.lensType || 'none',
+      lensDiopter: cfg.lensDiopter ?? 4.0,
+      objectMode: cfg.objectMode || 'far',
+      result: null,
+      focusCuePlayed: false,
+    };
+    state.chartMode = 'snell';
+  } else {
+    state.sources = deepClone(preset.state.sources || []);
+    state.walls = deepClone(preset.state.walls || []);
+    state.sensors = deepClone(preset.state.sensors || []);
+    state.fixedElements = [];
+    state.elements = deepClone(preset.state.elements || []);
+    state.selectedChoice = '';
+    state.selectedId = state.elements[0]?.id || null;
+    state.chartMode = 'snell';
+  }
 
   if (typeof preset.showProtractor === 'boolean') {
     state.showProtractor = preset.showProtractor;
@@ -561,18 +1475,26 @@ function loadSandbox(presetIndex = 0, speakIntro = false) {
     dom.protractorBtn.setAttribute('aria-pressed', String(state.showProtractor));
   }
 
-  dom.questionText.textContent = SANDBOX_MODE.question;
-  dom.levelTag.textContent = '🧪 自由实验台';
+  dom.questionText.textContent = preset.question || SANDBOX_MODE.question;
+  dom.levelTag.textContent = preset.isProBench ? `🔬 ${preset.label}` : '🧪 自由实验台';
   dom.levelTag.classList.add('sandbox');
   dom.scienceCard.hidden = true;
 
+  const poe = BENCH_PREDICTIONS[state.benchMode] || BENCH_PREDICTIONS.raytrace;
+  predictGate.setQuestion(poe);
+
   renderChapterStrip();
   renderLevelStrip();
-  renderPieceList();
-  syncTransformControls();
-  renderChoices(SANDBOX_MODE);
+  syncPanelVisibility();
+  if (state.benchMode === 'raytrace') {
+    renderPieceList();
+    syncTransformControls();
+    renderChoices(SANDBOX_MODE);
+  }
   renderSandboxControls();
+  syncGuidePanel();
   recomputeAndSync(false);
+  refreshLiveChart();
 
   setFeedback(preset.tip || '自由添加、移动或旋转光学元件，尽情做光学实验吧！', 'ok');
   if (speakIntro) {
@@ -581,7 +1503,7 @@ function loadSandbox(presetIndex = 0, speakIntro = false) {
 }
 
 function addSandboxElement(kind) {
-  if (!state.isSandbox) return;
+  if (!state.isSandbox || state.benchMode !== 'raytrace') return;
   if (state.elements.length >= 10) {
     setFeedback('实验台最多同时摆放 10 个光学元件，先删掉一个再添加吧！', 'warn');
     return;
@@ -613,7 +1535,7 @@ function addSandboxElement(kind) {
 }
 
 function deleteSelectedSandboxElement() {
-  if (!state.isSandbox || !state.selectedId) return;
+  if (!state.isSandbox || state.benchMode !== 'raytrace' || !state.selectedId) return;
   const idx = state.elements.findIndex((el) => el.id === state.selectedId);
   if (idx < 0) return;
   state.elements.splice(idx, 1);
@@ -650,6 +1572,9 @@ function handleValidate() {
   updateTotalStars();
   renderLevelStrip();
 
+  const poe = LEVEL_PREDICTIONS[level.id];
+  if (poe) predictGate.reveal(poe.correctId, poe.explain);
+
   sound.playWin();
   for (const s of state.sensors) {
     spawnSparkles(s.x, s.y, '#fde047', 22);
@@ -662,7 +1587,6 @@ function handleValidate() {
   dom.nextBtn.textContent = state.currentLevelIndex < LEVELS.length - 1 ? '下一关 ➔' : '🎉 去自由光学实验台 ➔';
   dom.scienceCard.hidden = false;
 
-  // 播报对应主题的科学语音
   if (level.chapter === 1) sound.speak('reflection');
   else if (level.id === 5) sound.speak('convex_focus');
   else if (level.id === 6) sound.speak('concave_diverge');
@@ -672,7 +1596,7 @@ function handleValidate() {
 }
 
 // =========================================================================
-// Canvas 坐标与指针命中逻辑（支持桌面鼠标 & 移动端触摸）
+// Canvas 坐标与指针互动（覆盖全部 4 种实验台模式）
 // =========================================================================
 function getCanvasCoords(ev) {
   const rect = dom.canvas.getBoundingClientRect();
@@ -690,7 +1614,6 @@ function getRotateHandlePos(el) {
     return { x: el.x + Math.cos(rad) * dist, y: el.y + Math.sin(rad) * dist };
   }
   if (el.type === 'convexLens' || el.type === 'concaveLens' || el.type === 'filter') {
-    // 透镜与滤色片的旋转手柄放在上端，避免与底部中文标签重叠
     const rad = (normalizeAngle(el.angleDeg ?? 90) + 180) * DEG2RAD;
     const dist = ((el.length ?? el.height ?? 76) / 2) + 16;
     return { x: el.x + Math.cos(rad) * dist, y: el.y + Math.sin(rad) * dist };
@@ -701,7 +1624,6 @@ function getRotateHandlePos(el) {
 }
 
 function findHitElement(pt) {
-  // 优先检测当前选中元件的旋转手柄
   const sel = getSelectedElement();
   if (sel && sel.rotatable) {
     const handle = getRotateHandlePos(sel);
@@ -710,7 +1632,6 @@ function findHitElement(pt) {
     }
   }
 
-  // 从后往前检测元件本体
   let best = null;
   let bestDist = Infinity;
   for (let i = state.elements.length - 1; i >= 0; i--) {
@@ -744,8 +1665,69 @@ function distPointToSegment(px, py, ax, ay, bx, by) {
   return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
 }
 
+function updateSnellAngleFromPoint(pt) {
+  const dx = SNELL_CX - pt.x;
+  const dy = SNELL_CY - pt.y;
+  if (dy < 8) return;
+  const angleDeg = clamp(Math.atan2(Math.max(0, dx), dy) * RAD2DEG, 0, 85);
+  state.snell.incidentDeg = Math.round(angleDeg * 2) / 2;
+  playMoveAudio({ type: 'lens' });
+  recomputeSnell(true);
+}
+
 dom.canvas.addEventListener('pointerdown', (ev) => {
   const pt = getCanvasCoords(ev);
+
+  if (state.benchMode === 'snell') {
+    if (pt.y <= SNELL_CY + 14) {
+      ev.preventDefault();
+      dom.canvas.focus({ preventScroll: true });
+      dom.canvas.setPointerCapture(ev.pointerId);
+      dom.canvas.classList.add('dragging');
+      state.dragMode = 'snell-emitter';
+      updateSnellAngleFromPoint(pt);
+    }
+    return;
+  }
+
+  if (state.benchMode === 'thinlens') {
+    const candleX = LENS_CENTER_X - state.thinlens.u * LENS_PX_PER_CM;
+    const screenX = LENS_CENTER_X + state.thinlens.screenPos * LENS_PX_PER_CM;
+    if (Math.abs(pt.x - candleX) <= 34 && pt.y >= 70 && pt.y <= 345) {
+      ev.preventDefault();
+      dom.canvas.focus({ preventScroll: true });
+      dom.canvas.setPointerCapture(ev.pointerId);
+      dom.canvas.classList.add('dragging');
+      state.dragMode = 'lens-candle';
+      playMoveAudio({ type: 'lens' });
+      return;
+    }
+    if (Math.abs(pt.x - screenX) <= 28 && pt.y >= 70 && pt.y <= 345) {
+      ev.preventDefault();
+      dom.canvas.focus({ preventScroll: true });
+      dom.canvas.setPointerCapture(ev.pointerId);
+      dom.canvas.classList.add('dragging');
+      state.dragMode = 'lens-screen';
+      playMoveAudio({ type: 'mirror' });
+      return;
+    }
+    return;
+  }
+
+  if (state.benchMode === 'eye') {
+    // 点击镜架槽循环切换眼镜镜片类型
+    if (Math.abs(pt.x - EYE_GLASSES_X) <= 34 && Math.abs(pt.y - EYE_AXIS_Y) <= 78) {
+      ev.preventDefault();
+      const order = ['none', 'concave', 'convex'];
+      const nextIdx = (order.indexOf(state.eye.lensType) + 1) % order.length;
+      state.eye.lensType = order[nextIdx];
+      sound.playLensChime();
+      recomputeEyeOptics(true);
+    }
+    return;
+  }
+
+  // 经典光线追踪拖动/旋转
   const hit = findHitElement(pt);
   if (!hit) return;
   ev.preventDefault();
@@ -762,10 +1744,38 @@ dom.canvas.addEventListener('pointerdown', (ev) => {
 
 dom.canvas.addEventListener('pointermove', (ev) => {
   if (!state.dragMode) return;
-  const sel = getSelectedElement();
-  if (!sel) return;
   ev.preventDefault();
   const pt = getCanvasCoords(ev);
+
+  if (state.dragMode === 'snell-emitter') {
+    updateSnellAngleFromPoint(pt);
+    return;
+  }
+
+  if (state.dragMode === 'lens-candle') {
+    const rawU = (LENS_CENTER_X - pt.x) / LENS_PX_PER_CM;
+    const clampedU = clamp(Math.round(rawU * 2) / 2, 4, 40);
+    if (clampedU !== state.thinlens.u) {
+      state.thinlens.u = clampedU;
+      playMoveAudio({ type: 'lens' });
+      recomputeThinLens(true);
+    }
+    return;
+  }
+
+  if (state.dragMode === 'lens-screen') {
+    const rawS = (pt.x - LENS_CENTER_X) / LENS_PX_PER_CM;
+    const clampedS = clamp(Math.round(rawS * 2) / 2, 6, 36);
+    if (clampedS !== state.thinlens.screenPos) {
+      state.thinlens.screenPos = clampedS;
+      playMoveAudio({ type: 'mirror' });
+      recomputeThinLens(true);
+    }
+    return;
+  }
+
+  const sel = getSelectedElement();
+  if (!sel) return;
 
   if (state.dragMode === 'move' && sel.movable) {
     sel.x = clamp(Math.round(pt.x + state.dragOffsetX), 36, BENCH_WIDTH - 36);
@@ -776,7 +1786,6 @@ dom.canvas.addEventListener('pointermove', (ev) => {
     if (sel.type === 'prism') rawDeg += 90;
     else if (sel.type === 'convexLens' || sel.type === 'concaveLens' || sel.type === 'filter') rawDeg += 180;
     const norm = normalizeAngle(rawDeg);
-    // 接近 15° 整数倍时轻度吸附，方便小朋友对准标准角，同时保留自由角精细调节
     const nearest15 = Math.round(norm / 15) * 15;
     const snapped = Math.abs(norm - nearest15) <= 2.2 ? normalizeAngle(nearest15) : Math.round(norm);
     if (snapped !== sel.angleDeg) {
@@ -803,7 +1812,7 @@ dom.canvas.addEventListener('pointerup', endPointerDrag);
 dom.canvas.addEventListener('pointercancel', endPointerDrag);
 
 // =========================================================================
-// 60fps 深靛蓝光学实验台 Canvas 渲染器
+// 60fps 暗室光学实验台 Canvas 渲染器
 // =========================================================================
 function syncCanvasDPR() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -824,7 +1833,6 @@ function drawOpticalBenchBackground() {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, BENCH_WIDTH, BENCH_HEIGHT);
 
-  // 精密光学面包板螺孔点阵
   ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
   for (let gx = 20; gx < BENCH_WIDTH; gx += 20) {
     for (let gy = 20; gy < BENCH_HEIGHT; gy += 20) {
@@ -834,7 +1842,6 @@ function drawOpticalBenchBackground() {
     }
   }
 
-  // 淡蓝色辅助刻度线
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.06)';
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -847,6 +1854,21 @@ function drawOpticalBenchBackground() {
     ctx.lineTo(BENCH_WIDTH, gy);
   }
   ctx.stroke();
+}
+
+function drawGhostRaytraceOverlay() {
+  if (!state.ghostSnapshot || state.ghostSnapshot.mode !== 'raytrace') return;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+  ctx.lineWidth = 2.4;
+  ctx.setLineDash([6, 5]);
+  for (const seg of state.ghostSnapshot.segments) {
+    ctx.beginPath();
+    ctx.moveTo(seg.x1, seg.y1);
+    ctx.lineTo(seg.x2, seg.y2);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawWalls() {
@@ -864,7 +1886,6 @@ function drawWalls() {
     ctx.lineWidth = 1.6;
     ctx.stroke();
 
-    // 警示斜纹表示不透明挡板
     ctx.clip();
     ctx.strokeStyle = 'rgba(248, 250, 252, 0.08)';
     ctx.lineWidth = 3;
@@ -881,7 +1902,6 @@ function drawWalls() {
 function drawBeams(trace) {
   const isReduced = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
 
-  // 凹透镜虚焦点反向延长虚线
   if (state.showProtractor && trace.virtualRays.length > 0) {
     ctx.save();
     ctx.setLineDash([5, 5]);
@@ -896,7 +1916,6 @@ function drawBeams(trace) {
     ctx.restore();
   }
 
-  // 使用 lighter 加色混合模式渲染激光束——红+绿交叉自动发黄，红+绿+蓝自动发纯白！
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   ctx.lineCap = 'round';
@@ -908,7 +1927,6 @@ function drawBeams(trace) {
     const midW = seg.isInternal ? 2.2 : (isSpec ? 3.2 : 4.6);
     const coreW = seg.isInternal ? 1.0 : (isSpec ? 1.3 : 1.8);
 
-    // 外层光晕
     ctx.strokeStyle = hexToRgba(hex, seg.isInternal ? 0.25 : 0.24);
     ctx.lineWidth = outerW;
     ctx.beginPath();
@@ -916,7 +1934,6 @@ function drawBeams(trace) {
     ctx.lineTo(seg.x2, seg.y2);
     ctx.stroke();
 
-    // 主光束
     ctx.strokeStyle = hexToRgba(hex, seg.isInternal ? 0.65 : 0.9);
     ctx.lineWidth = midW;
     ctx.beginPath();
@@ -924,7 +1941,6 @@ function drawBeams(trace) {
     ctx.lineTo(seg.x2, seg.y2);
     ctx.stroke();
 
-    // 高亮中心纤芯
     ctx.strokeStyle = seg.colorKey === 'white' ? 'rgba(255,255,255,0.95)' : hexToRgba(hex, 0.72);
     ctx.lineWidth = coreW;
     ctx.beginPath();
@@ -932,7 +1948,6 @@ function drawBeams(trace) {
     ctx.lineTo(seg.x2, seg.y2);
     ctx.stroke();
 
-    // 动态光子脉冲点
     if (!isReduced && !seg.isInternal) {
       const len = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1);
       if (len > 30) {
@@ -941,7 +1956,7 @@ function drawBeams(trace) {
         for (let d = phase; d < len - 6; d += step) {
           const px = seg.x1 + ((seg.x2 - seg.x1) * d) / len;
           const py = seg.y1 + ((seg.y2 - seg.y1) * d) / len;
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
           ctx.beginPath();
           ctx.arc(px, py, isSpec ? 1.5 : 2.1, 0, Math.PI * 2);
           ctx.fill();
@@ -963,7 +1978,6 @@ function drawSources() {
     ctx.translate(src.x, src.y);
     ctx.rotate(rad);
 
-    // 发射器金属外壳
     const grad = ctx.createLinearGradient(-28, -bodyH / 2, 6, bodyH / 2);
     grad.addColorStop(0, '#475569');
     grad.addColorStop(0.5, '#1e293b');
@@ -975,7 +1989,6 @@ function drawSources() {
     ctx.lineWidth = 1.6;
     ctx.stroke();
 
-    // 色环与发光出射孔
     ctx.fillStyle = info.hex;
     ctx.shadowColor = info.hex;
     ctx.shadowBlur = 12;
@@ -983,9 +1996,7 @@ function drawSources() {
     ctx.fill();
     ctx.shadowBlur = 0;
 
-    // 平行光格栅缝
     if (isParallel) {
-      ctx.fillStyle = '#0f172a';
       const count = src.beamCount;
       const sp = src.beamSpacing || 18;
       for (let i = 0; i < count; i++) {
@@ -998,7 +2009,6 @@ function drawSources() {
     }
     ctx.restore();
 
-    // 简短标签
     if (src.label) {
       ctx.save();
       ctx.font = '700 10.5px -apple-system, sans-serif';
@@ -1020,7 +2030,6 @@ function drawOpticalElements() {
     else if (el.type === 'prism') drawPrism(el, isSelected);
     else if (el.type === 'filter') drawFilter(el, isSelected);
 
-    // 绘制选中元件旋转手柄
     if (isSelected && el.rotatable) {
       const h = getRotateHandlePos(el);
       if (h) {
@@ -1072,7 +2081,6 @@ function drawMirror(el, isSelected) {
     ctx.stroke();
   }
 
-  // 金属镜框托架
   ctx.strokeStyle = el.fixed ? '#64748b' : '#38bdf8';
   ctx.lineWidth = 8.5;
   ctx.lineCap = 'round';
@@ -1081,7 +2089,6 @@ function drawMirror(el, isSelected) {
   ctx.lineTo(half, 0);
   ctx.stroke();
 
-  // 镀银高反光镜面
   const mirrorGrad = ctx.createLinearGradient(-half, -3, half, 3);
   mirrorGrad.addColorStop(0, '#bae6fd');
   mirrorGrad.addColorStop(0.5, '#ffffff');
@@ -1093,7 +2100,6 @@ function drawMirror(el, isSelected) {
   ctx.lineTo(half - 2, 0);
   ctx.stroke();
 
-  // 中心转轴点
   ctx.fillStyle = el.fixed ? '#cbd5e1' : '#facc15';
   ctx.beginPath();
   ctx.arc(0, 0, 3.6, 0, Math.PI * 2);
@@ -1113,7 +2119,6 @@ function drawConvexLens(el, isSelected) {
   ctx.translate(el.x, el.y);
   ctx.rotate(rad - Math.PI / 2);
 
-  // 辅助光轴与实焦点 F 标记
   if (state.showProtractor || isSelected) {
     const f = el.focalLength ?? 150;
     ctx.save();
@@ -1138,7 +2143,6 @@ function drawConvexLens(el, isSelected) {
     ctx.restore();
   }
 
-  // 双凸晶莹玻璃体（中间厚、边缘薄）
   const grad = ctx.createLinearGradient(-bulge, 0, bulge, 0);
   grad.addColorStop(0, 'rgba(56, 189, 248, 0.25)');
   grad.addColorStop(0.5, 'rgba(186, 230, 253, 0.45)');
@@ -1155,7 +2159,6 @@ function drawConvexLens(el, isSelected) {
   ctx.lineWidth = isSelected ? 2.6 : 1.8;
   ctx.stroke();
 
-  // 玻璃高光弧线
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
@@ -1178,7 +2181,6 @@ function drawConcaveLens(el, isSelected) {
   ctx.translate(el.x, el.y);
   ctx.rotate(rad - Math.PI / 2);
 
-  // 虚焦点 F' 标记
   if (state.showProtractor || isSelected) {
     const f = el.focalLength ?? 105;
     ctx.save();
@@ -1203,7 +2205,6 @@ function drawConcaveLens(el, isSelected) {
     ctx.restore();
   }
 
-  // 双凹玻璃体（中间薄、边缘厚）
   const grad = ctx.createLinearGradient(-edgeW, 0, edgeW, 0);
   grad.addColorStop(0, 'rgba(168, 85, 247, 0.32)');
   grad.addColorStop(0.5, 'rgba(233, 213, 255, 0.35)');
@@ -1248,7 +2249,6 @@ function drawPrism(el, isSelected) {
   ctx.lineJoin = 'round';
   ctx.stroke();
 
-  // 内部晶莹折射高光棱线
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
   ctx.lineWidth = 1.2;
   ctx.beginPath();
@@ -1273,7 +2273,6 @@ function drawFilter(el, isSelected) {
   ctx.translate(el.x, el.y);
   ctx.rotate(rad);
 
-  // 彩色半透明滤光片玻璃
   ctx.fillStyle = hexToRgba(info.hex, 0.38);
   roundRectPath(ctx, -half, -6, len, 12, 5);
   ctx.fill();
@@ -1281,7 +2280,6 @@ function drawFilter(el, isSelected) {
   ctx.lineWidth = isSelected ? 2.6 : 2;
   ctx.stroke();
 
-  // 两端固定夹具
   ctx.fillStyle = '#94a3b8';
   ctx.fillRect(-half - 2, -7, 6, 14);
   ctx.fillRect(half - 4, -7, 6, 14);
@@ -1319,7 +2317,6 @@ function drawCrystalSensor(s, st) {
   ctx.save();
   ctx.translate(s.x, s.y);
 
-  // 外围光环
   if (st.satisfied) {
     ctx.fillStyle = hexToRgba(targetHex, 0.25);
     ctx.beginPath();
@@ -1327,7 +2324,6 @@ function drawCrystalSensor(s, st) {
     ctx.fill();
   }
 
-  // 底座虚线目标环
   ctx.strokeStyle = hexToRgba(targetHex, st.satisfied ? 0.95 : 0.55);
   ctx.lineWidth = st.satisfied ? 2.5 : 1.6;
   ctx.setLineDash(st.satisfied ? [] : [4, 4]);
@@ -1336,7 +2332,6 @@ function drawCrystalSensor(s, st) {
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // 六边形水晶宝石
   const cr = r * 0.68;
   ctx.beginPath();
   for (let i = 0; i < 6; i++) {
@@ -1372,7 +2367,6 @@ function drawSunflowerSensor(s, st) {
   ctx.save();
   ctx.translate(s.x, s.y);
 
-  // 聚焦成功金光绽放
   if (bloom) {
     const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 46);
     g.addColorStop(0, 'rgba(254, 240, 138, 0.9)');
@@ -1384,7 +2378,6 @@ function drawSunflowerSensor(s, st) {
     ctx.fill();
   }
 
-  // 绿色花茎与叶片
   ctx.strokeStyle = '#22c55e';
   ctx.lineWidth = 4;
   ctx.beginPath();
@@ -1392,7 +2385,6 @@ function drawSunflowerSensor(s, st) {
   ctx.lineTo(0, r + 34);
   ctx.stroke();
 
-  // 向日葵花瓣
   const petalCount = 12;
   for (let i = 0; i < petalCount; i++) {
     const a = (Math.PI * 2 * i) / petalCount + (bloom ? state.animTime * 0.3 : 0);
@@ -1405,7 +2397,6 @@ function drawSunflowerSensor(s, st) {
     ctx.restore();
   }
 
-  // 花盘靶心
   ctx.fillStyle = bloom ? '#92400e' : '#334155';
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, Math.PI * 2);
@@ -1414,7 +2405,6 @@ function drawSunflowerSensor(s, st) {
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // 十字聚焦准星
   ctx.strokeStyle = bloom ? '#ffffff' : 'rgba(226,232,240,0.45)';
   ctx.lineWidth = 1.2;
   ctx.beginPath();
@@ -1436,7 +2426,6 @@ function drawSpectrumSensor(s, st) {
   const w = 18;
 
   ctx.save();
-  // 光谱屏底板
   ctx.fillStyle = st.satisfied ? 'rgba(255, 255, 255, 0.2)' : 'rgba(30, 41, 59, 0.85)';
   roundRectPath(ctx, s.x - 4, s.y - halfH, w, halfH * 2, 7);
   ctx.fill();
@@ -1444,7 +2433,6 @@ function drawSpectrumSensor(s, st) {
   ctx.lineWidth = st.satisfied ? 2.4 : 1.6;
   ctx.stroke();
 
-  // 7 色光谱槽指示灯（红橙黄绿青蓝紫）
   const slotH = (halfH * 2 - 12) / 7;
   SPECTRUM_COLORS.forEach((c, i) => {
     const sy = s.y - halfH + 6 + i * slotH;
@@ -1479,7 +2467,6 @@ function drawMixingScreenSensor(s, st) {
   ctx.save();
   ctx.translate(s.x, s.y);
 
-  // 目标色外虚线环
   ctx.strokeStyle = s.requiredColor === 'any' ? '#94a3b8' : targetInfo.hex;
   ctx.lineWidth = st.satisfied ? 3.5 : 2.2;
   ctx.setLineDash(st.satisfied ? [] : [5, 4]);
@@ -1488,7 +2475,6 @@ function drawMixingScreenSensor(s, st) {
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // 磨砂白色接收屏内部实时显色
   ctx.fillStyle = st.hitCount > 0 ? liveInfo.hex : '#1e293b';
   if (st.hitCount > 0) {
     ctx.shadowColor = liveInfo.hex;
@@ -1503,7 +2489,6 @@ function drawMixingScreenSensor(s, st) {
   ctx.lineWidth = 1.6;
   ctx.stroke();
 
-  // 中央当前颜色名（自动反转明暗保证高对比度）
   const brightFill = ['white', 'yellow', 'cyan'].includes(liveInfo.key) && st.hitCount > 0;
   ctx.font = '900 11.5px -apple-system, sans-serif';
   ctx.textAlign = 'center';
@@ -1511,7 +2496,6 @@ function drawMixingScreenSensor(s, st) {
   ctx.fillStyle = brightFill ? '#0f172a' : '#f8fafc';
   ctx.fillText(st.hitCount > 0 ? liveInfo.shortName : '无光', 0, 0);
 
-  // 下方目标提示
   ctx.textBaseline = 'alphabetic';
   ctx.font = '800 10.5px -apple-system, sans-serif';
   ctx.fillStyle = st.satisfied ? '#bbf7d0' : '#e2e8f0';
@@ -1523,14 +2507,13 @@ function drawMixingScreenSensor(s, st) {
 function drawProtractorOverlay(trace) {
   if (!state.showProtractor) return;
 
-  let drawnRefrLabels = new Set();
+  const drawnRefrLabels = new Set();
   for (const ev of trace.interactions) {
     if (ev.type === 'reflection') {
       const { x, y, normal, incoming, outgoing, incidenceDeg, reflectionDeg } = ev;
       const nLen = 44;
 
       ctx.save();
-      // 法线（垂直于平面镜表面的虚线）
       ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
       ctx.lineWidth = 1.4;
       ctx.setLineDash([4, 4]);
@@ -1540,7 +2523,6 @@ function drawProtractorOverlay(trace) {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // 入射角与反射角双弧线
       const nAng = Math.atan2(normal.y, normal.x);
       const inBackAng = Math.atan2(-incoming.y, -incoming.x);
       const outAng = Math.atan2(outgoing.y, outgoing.x);
@@ -1548,7 +2530,6 @@ function drawProtractorOverlay(trace) {
       drawShortestAngleArc(ctx, x, y, 22, nAng, inBackAng, '#38bdf8');
       drawShortestAngleArc(ctx, x, y, 26, nAng, outAng, '#4ade80');
 
-      // 反射角数值标签（严格标注“反射”！）
       const degI = Math.round(incidenceDeg);
       const degR = Math.round(reflectionDeg);
       const lx = clamp(x + normal.x * 50, 62, BENCH_WIDTH - 62);
@@ -1567,6 +2548,772 @@ function drawProtractorOverlay(trace) {
   }
 }
 
+// =========================================================================
+// 进阶实验台 ① 渲染器：斯涅尔折射水槽与全反射
+// =========================================================================
+function drawGlowingSegment(x1, y1, x2, y2, hex, alpha = 1, pulse = true) {
+  const isReduced = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'round';
+
+  ctx.strokeStyle = hexToRgba(hex, 0.22 * alpha);
+  ctx.lineWidth = 12;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+
+  ctx.strokeStyle = hexToRgba(hex, 0.9 * alpha);
+  ctx.lineWidth = 4.2;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+
+  ctx.strokeStyle = hexToRgba('#ffffff', 0.72 * alpha);
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+
+  if (pulse && !isReduced && alpha > 0.12) {
+    const len = Math.hypot(x2 - x1, y2 - y1);
+    const step = 56;
+    const phase = (state.animTime * 90) % step;
+    for (let d = phase; d < len - 6; d += step) {
+      const px = x1 + ((x2 - x1) * d) / len;
+      const py = y1 + ((y2 - y1) * d) / len;
+      ctx.fillStyle = hexToRgba('#ffffff', 0.85 * alpha);
+      ctx.beginPath();
+      ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawSnellBench() {
+  const m1 = OPTICAL_MEDIA[state.snell.upperMedium] || OPTICAL_MEDIA.air;
+  const m2 = OPTICAL_MEDIA[state.snell.lowerMedium] || OPTICAL_MEDIA.water;
+  const res = state.snell.result || computeSnellRefraction(m1.n, m2.n, state.snell.incidentDeg);
+
+  // 上下两层透明介质槽填充
+  ctx.save();
+  ctx.fillStyle = m1.fill;
+  ctx.fillRect(0, 0, BENCH_WIDTH, SNELL_CY);
+
+  const lowerGrad = ctx.createLinearGradient(0, SNELL_CY, 0, BENCH_HEIGHT);
+  lowerGrad.addColorStop(0, hexToRgba(m2.accent, m2.key === 'air' ? 0.06 : 0.28));
+  lowerGrad.addColorStop(1, hexToRgba(m2.accent, m2.key === 'air' ? 0.02 : 0.14));
+  ctx.fillStyle = lowerGrad;
+  ctx.fillRect(0, SNELL_CY, BENCH_WIDTH, BENCH_HEIGHT - SNELL_CY);
+
+  // 介质分界面发光水面线
+  const waveShift = (reducedMotionQuery && reducedMotionQuery.matches) ? 0 : Math.sin(state.animTime * 2.5) * 1.4;
+  ctx.strokeStyle = 'rgba(125, 211, 252, 0.78)';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(0, SNELL_CY);
+  for (let x = 0; x <= BENCH_WIDTH; x += 40) {
+    const ripple = (m1.key === 'water' || m2.key === 'water')
+      ? Math.sin(x * 0.04 + state.animTime * 3) * 1.2 + waveShift * 0.3
+      : 0;
+    ctx.lineTo(x, SNELL_CY + ripple);
+  }
+  ctx.stroke();
+
+  // 内置高精度环形量角盘
+  if (state.showProtractor) {
+    const rDial = 128;
+    ctx.strokeStyle = 'rgba(148, 184, 232, 0.22)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(SNELL_CX, SNELL_CY, rDial, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.font = '700 9.5px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let deg = 0; deg < 360; deg += 10) {
+      const rad = (deg - 90) * DEG2RAD;
+      const major = deg % 30 === 0;
+      const rIn = major ? rDial - 11 : rDial - 5;
+      ctx.strokeStyle = major ? 'rgba(148, 184, 232, 0.48)' : 'rgba(148, 184, 232, 0.2)';
+      ctx.beginPath();
+      ctx.moveTo(SNELL_CX + Math.cos(rad) * rIn, SNELL_CY + Math.sin(rad) * rIn);
+      ctx.lineTo(SNELL_CX + Math.cos(rad) * rDial, SNELL_CY + Math.sin(rad) * rDial);
+      ctx.stroke();
+
+      if (major && deg <= 90) {
+        const labelR = rDial - 21;
+        ctx.fillStyle = 'rgba(203, 213, 225, 0.65)';
+        // 左上对称刻度
+        const radL = (-deg - 90) * DEG2RAD;
+        ctx.fillText(`${deg}°`, SNELL_CX + Math.cos(radL) * labelR, SNELL_CY + Math.sin(radL) * labelR);
+      }
+    }
+
+    // 法线（竖直虚线）
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.moveTo(SNELL_CX, 16);
+    ctx.lineTo(SNELL_CX, BENCH_HEIGHT - 16);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    drawBadgePill(ctx, SNELL_CX + 26, 22, '法线 N', '#fde047');
+  }
+
+  // 临界角警示参考线（当 n1 > n2；文字徽章在激光器之后绘制，避免被枪管遮挡）
+  if (res.criticalAngleDeg !== null) {
+    const cRad = res.criticalAngleDeg * DEG2RAD;
+    const cxEnd = SNELL_CX - Math.sin(cRad) * 145;
+    const cyEnd = SNELL_CY - Math.cos(cRad) * 145;
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(SNELL_CX, SNELL_CY);
+    ctx.lineTo(cxEnd, cyEnd);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.arc(cxEnd, cyEnd, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 定格光线对照（Ghost）
+  if (state.ghostSnapshot && state.ghostSnapshot.mode === 'snell') {
+    const g = state.ghostSnapshot.result;
+    const gxIn = SNELL_CX - g.incidentDir.x * 220;
+    const gyIn = SNELL_CY - g.incidentDir.y * 220;
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.moveTo(gxIn, gyIn);
+    ctx.lineTo(SNELL_CX, SNELL_CY);
+    ctx.lineTo(SNELL_CX + g.reflectedDir.x * 220, SNELL_CY + g.reflectedDir.y * 220);
+    if (!g.isTotalInternalReflection && g.refractedDir) {
+      ctx.moveTo(SNELL_CX, SNELL_CY);
+      ctx.lineTo(SNELL_CX + g.refractedDir.x * 220, SNELL_CY + g.refractedDir.y * 220);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // 实时激光束（入射 + 反射 + 折射）
+  const beamHex = '#22d3ee';
+  const emitX = SNELL_CX - res.incidentDir.x * SNELL_EMITTER_R;
+  const emitY = SNELL_CY - res.incidentDir.y * SNELL_EMITTER_R;
+  drawGlowingSegment(emitX, emitY, SNELL_CX, SNELL_CY, beamHex, 1.0, true);
+
+  // 反射光（同介质无反射；光强随菲涅尔反射率 R 真实变化，全反射时 100% 耀眼！）
+  const reflEndX = SNELL_CX + res.reflectedDir.x * 240;
+  const reflEndY = SNELL_CY + res.reflectedDir.y * 240;
+  if (res.isTotalInternalReflection || res.reflectance > 0.001) {
+    const reflAlpha = res.isTotalInternalReflection ? 1.0 : Math.max(0.22, Math.sqrt(res.reflectance));
+    drawGlowingSegment(SNELL_CX, SNELL_CY, reflEndX, reflEndY, res.isTotalInternalReflection ? '#fbbf24' : '#7dd3fc', reflAlpha, true);
+  }
+
+  // 折射光（未发生全反射时绘制）
+  if (!res.isTotalInternalReflection && res.refractedDir) {
+    const refrAlpha = Math.max(0.28, Math.sqrt(res.transmittance));
+    const refrEndX = SNELL_CX + res.refractedDir.x * 240;
+    const refrEndY = SNELL_CY + res.refractedDir.y * 240;
+    drawGlowingSegment(SNELL_CX, SNELL_CY, refrEndX, refrEndY, '#34d399', refrAlpha, true);
+  }
+
+  // 角度弧线与读数徽章
+  const normUp = -Math.PI / 2;
+  const normDown = Math.PI / 2;
+  const inAng = Math.atan2(emitY - SNELL_CY, emitX - SNELL_CX);
+  const reflAng = Math.atan2(reflEndY - SNELL_CY, reflEndX - SNELL_CX);
+  drawShortestAngleArc(ctx, SNELL_CX, SNELL_CY, 38, normUp, inAng, '#38bdf8');
+  drawShortestAngleArc(ctx, SNELL_CX, SNELL_CY, 44, normUp, reflAng, '#fbbf24');
+  drawBadgePill(ctx, SNELL_CX - 76, SNELL_CY - 22, `入射 θ₁=${res.incidentDeg.toFixed(1)}°`, '#38bdf8');
+  drawBadgePill(ctx, SNELL_CX + 82, SNELL_CY - 22, `反射 ${res.reflectedDeg.toFixed(1)}° (${Math.round(res.reflectance * 100)}%)`, '#fbbf24');
+
+  if (!res.isTotalInternalReflection && res.refractedDir) {
+    const refrAng = Math.atan2(res.refractedDir.y, res.refractedDir.x);
+    drawShortestAngleArc(ctx, SNELL_CX, SNELL_CY, 42, normDown, refrAng, '#34d399');
+    drawBadgePill(ctx, SNELL_CX + 84, SNELL_CY + 30, `折射 θ₂=${res.refractedDeg.toFixed(1)}°`, '#34d399');
+  } else {
+    drawBadgePill(ctx, SNELL_CX, SNELL_CY + 44, '⚡ 全反射 (Total Internal Reflection) · 光纤传导原理', '#fbbf24');
+  }
+
+  // 可拖动激光器本体
+  const laserHeading = Math.atan2(SNELL_CY - emitY, SNELL_CX - emitX);
+  ctx.save();
+  ctx.translate(emitX, emitY);
+  ctx.rotate(laserHeading);
+  ctx.fillStyle = '#1e293b';
+  roundRectPath(ctx, -26, -12, 30, 24, 6);
+  ctx.fill();
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = beamHex;
+  ctx.shadowColor = beamHex;
+  ctx.shadowBlur = 10;
+  roundRectPath(ctx, 2, -6, 5, 12, 2);
+  ctx.fill();
+  ctx.restore();
+
+  // 介质标签牌与临界角徽章（置于激光器之后且远离发射器扫描弧，确保 100% 清晰可见）
+  drawBadgePill(ctx, 84, 24, `上层：${m1.name} (n₁=${m1.n.toFixed(2)})`, m1.accent);
+  if (res.criticalAngleDeg !== null) {
+    drawBadgePill(ctx, 84, 48, `临界角 θc=${res.criticalAngleDeg.toFixed(1)}°`, '#fbbf24');
+  }
+  drawBadgePill(ctx, 84, BENCH_HEIGHT - 22, `下层：${m2.name} (n₂=${m2.n.toFixed(2)})`, m2.accent);
+  ctx.restore();
+}
+
+// =========================================================================
+// 进阶实验台 ② 渲染器：凸透镜成像光具座
+// =========================================================================
+function drawCandleShape(x, baseY, heightPx, isVirtual = false, blurPx = 0) {
+  const dir = heightPx >= 0 ? -1 : 1; // >0 向上正立， <0 向下倒立
+  const absH = Math.min(130, Math.abs(heightPx));
+  const bodyH = Math.max(8, absH * 0.68);
+  const flameH = Math.max(6, absH * 0.32);
+  const wobble = (reducedMotionQuery && reducedMotionQuery.matches) ? 0 : Math.sin(state.animTime * 9) * 1.4;
+
+  ctx.save();
+  if (isVirtual) ctx.globalAlpha = 0.58;
+  if (blurPx > 0.5 && 'filter' in ctx) {
+    ctx.filter = `blur(${Math.min(8, blurPx).toFixed(1)}px)`;
+  }
+
+  // 蜡烛身
+  const bodyTop = dir < 0 ? baseY - bodyH : baseY;
+  ctx.fillStyle = isVirtual ? '#93c5fd' : '#f8fafc';
+  ctx.strokeStyle = isVirtual ? '#38bdf8' : '#e2e8f0';
+  ctx.lineWidth = 1.4;
+  roundRectPath(ctx, x - 5, bodyTop, 10, bodyH, 3);
+  ctx.fill();
+  ctx.stroke();
+
+  // 烛焰
+  const tipY = baseY + dir * absH;
+  const neckY = baseY + dir * bodyH;
+  const fGrad = ctx.createRadialGradient(x, (tipY + neckY) / 2, 1, x, (tipY + neckY) / 2, flameH);
+  fGrad.addColorStop(0, '#ffffff');
+  fGrad.addColorStop(0.45, '#fde047');
+  fGrad.addColorStop(1, '#f97316');
+  ctx.fillStyle = fGrad;
+  ctx.beginPath();
+  ctx.moveTo(x, neckY);
+  ctx.quadraticCurveTo(x - 7, (neckY + tipY) / 2, x + wobble, tipY);
+  ctx.quadraticCurveTo(x + 7, (neckY + tipY) / 2, x, neckY);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawThinLensBench() {
+  const { u, f, objectHeight, screenPos } = state.thinlens;
+  const res = state.thinlens.result || computeThinLensImage(u, f, objectHeight);
+
+  const objX = LENS_CENTER_X - u * LENS_PX_PER_CM;
+  const objHpx = objectHeight * LENS_PX_PER_CM * 1.45;
+  const objTipY = LENS_AXIS_Y - objHpx;
+  const fPx = f * LENS_PX_PER_CM;
+  const screenX = clamp(LENS_CENTER_X + screenPos * LENS_PX_PER_CM, LENS_CENTER_X + 26, BENCH_WIDTH - 24);
+
+  ctx.save();
+  // 主光轴
+  ctx.strokeStyle = 'rgba(148, 184, 232, 0.4)';
+  ctx.lineWidth = 1.4;
+  ctx.setLineDash([6, 4]);
+  ctx.beginPath();
+  ctx.moveTo(16, LENS_AXIS_Y);
+  ctx.lineTo(BENCH_WIDTH - 16, LENS_AXIS_Y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 底部精密厘米光具座导轨
+  const railY = 336;
+  ctx.fillStyle = '#0f172a';
+  roundRectPath(ctx, 20, railY, BENCH_WIDTH - 40, 26, 7);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(125, 211, 252, 0.35)';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  ctx.font = '700 9.5px ui-monospace, monospace';
+  ctx.textAlign = 'center';
+  for (let cm = -40; cm <= 36; cm += 2) {
+    const tx = LENS_CENTER_X + cm * LENS_PX_PER_CM;
+    if (tx < 26 || tx > BENCH_WIDTH - 26) continue;
+    const major = cm % 10 === 0;
+    ctx.strokeStyle = major ? '#7dd3fc' : 'rgba(148, 163, 184, 0.38)';
+    ctx.beginPath();
+    ctx.moveTo(tx, railY);
+    ctx.lineTo(tx, railY + (major ? 10 : 5));
+    ctx.stroke();
+    if (major) {
+      ctx.fillStyle = cm === 0 ? '#fde047' : '#94a3b8';
+      ctx.fillText(`${Math.abs(cm)}`, tx, railY + 21);
+    }
+  }
+
+  // 2F 与 F 刻度点（左右两侧）
+  for (const [mult, lbl, col] of [[-2, '2F', '#a855f7'], [-1, 'F', '#38bdf8'], [1, 'F', '#38bdf8'], [2, '2F', '#a855f7']]) {
+    const fx = LENS_CENTER_X + mult * fPx;
+    if (fx > 16 && fx < BENCH_WIDTH - 16) {
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(fx, LENS_AXIS_Y, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = '900 11px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(lbl, fx, LENS_AXIS_Y + 17);
+    }
+  }
+
+  // 凸透镜本体（固定于光具座 0 cm 中心）
+  const lensHalfH = 112;
+  const bulge = 17;
+  const lGrad = ctx.createLinearGradient(LENS_CENTER_X - bulge, LENS_AXIS_Y, LENS_CENTER_X + bulge, LENS_AXIS_Y);
+  lGrad.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
+  lGrad.addColorStop(0.5, 'rgba(186, 230, 253, 0.45)');
+  lGrad.addColorStop(1, 'rgba(56, 189, 248, 0.22)');
+  ctx.beginPath();
+  ctx.moveTo(LENS_CENTER_X, LENS_AXIS_Y - lensHalfH);
+  ctx.quadraticCurveTo(LENS_CENTER_X + bulge, LENS_AXIS_Y, LENS_CENTER_X, LENS_AXIS_Y + lensHalfH);
+  ctx.quadraticCurveTo(LENS_CENTER_X - bulge, LENS_AXIS_Y, LENS_CENTER_X, LENS_AXIS_Y - lensHalfH);
+  ctx.closePath();
+  ctx.fillStyle = lGrad;
+  ctx.fill();
+  ctx.strokeStyle = '#7dd3fc';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // 定格对照像（Ghost）
+  if (state.ghostSnapshot && state.ghostSnapshot.mode === 'thinlens') {
+    const g = state.ghostSnapshot;
+    const gx = LENS_CENTER_X - g.u * LENS_PX_PER_CM;
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.5)';
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(gx, LENS_AXIS_Y);
+    ctx.lineTo(gx, LENS_AXIS_Y - g.objectHeight * LENS_PX_PER_CM * 1.45);
+    ctx.stroke();
+    if (!g.result.isAtFocus && Number.isFinite(g.result.v)) {
+      const gix = LENS_CENTER_X + g.result.v * LENS_PX_PER_CM;
+      const gih = clamp(g.result.imageHeight * LENS_PX_PER_CM * 1.45, -135, 135);
+      if (gix > 10 && gix < BENCH_WIDTH - 10) {
+        ctx.beginPath();
+        ctx.moveTo(gix, LENS_AXIS_Y);
+        ctx.lineTo(gix, LENS_AXIS_Y - gih);
+        ctx.stroke();
+      }
+    }
+    ctx.setLineDash([]);
+  }
+
+  // 绘制 3 条特殊光线（平行主光轴、过光心、过左焦点）
+  const ray1OutDir = { x: fPx, y: LENS_AXIS_Y - objTipY };
+  const ray1Len = Math.hypot(ray1OutDir.x, ray1OutDir.y);
+  const r1ux = ray1OutDir.x / ray1Len;
+  const r1uy = ray1OutDir.y / ray1Len;
+
+  const ray2Dir = { x: LENS_CENTER_X - objX, y: LENS_AXIS_Y - objTipY };
+  const ray2Len = Math.hypot(ray2Dir.x, ray2Dir.y);
+  const r2ux = ray2Dir.x / ray2Len;
+  const r2uy = ray2Dir.y / ray2Len;
+
+  // 光线 1：平行于主光轴 → 折射过右焦点 F
+  drawGlowingSegment(objX, objTipY, LENS_CENTER_X, objTipY, '#fbbf24', 0.9, true);
+  drawGlowingSegment(LENS_CENTER_X, objTipY, LENS_CENTER_X + r1ux * 340, objTipY + r1uy * 340, '#fbbf24', 0.9, true);
+
+  // 光线 2：经过光心 → 直线传播不变方向
+  drawGlowingSegment(objX, objTipY, LENS_CENTER_X + r2ux * 340, LENS_AXIS_Y + r2uy * 340, '#38bdf8', 0.9, true);
+
+  // 光线 3：过左焦点（或延长线过左焦点）→ 折射平行于主光轴
+  if (!res.isAtFocus) {
+    const leftFX = LENS_CENTER_X - fPx;
+    const slope3 = (LENS_AXIS_Y - objTipY) / (leftFX - objX);
+    const hitY3 = objTipY + slope3 * (LENS_CENTER_X - objX);
+    if (Math.abs(hitY3 - LENS_AXIS_Y) <= lensHalfH + 22) {
+      drawGlowingSegment(objX, objTipY, LENS_CENTER_X, hitY3, '#c084fc', 0.82, false);
+      drawGlowingSegment(LENS_CENTER_X, hitY3, BENCH_WIDTH - 10, hitY3, '#c084fc', 0.82, false);
+    }
+  }
+
+  // 放大镜虚像（u < f）：画反向延长虚线与正立放大虚像
+  if (!res.isAtFocus && !res.isReal && Number.isFinite(res.v)) {
+    const imgX = LENS_CENTER_X + res.v * LENS_PX_PER_CM;
+    const imgHpx = res.imageHeight * LENS_PX_PER_CM * 1.45;
+    const imgTipY = LENS_AXIS_Y - imgHpx;
+    const dx1 = imgX - LENS_CENTER_X;
+    const dy1 = imgTipY - objTipY;
+    const len1 = Math.hypot(dx1, dy1) || 1;
+    const drawLen1 = Math.min(len1, 360);
+    const dx2 = imgX - LENS_CENTER_X;
+    const dy2 = imgTipY - LENS_AXIS_Y;
+    const len2 = Math.hypot(dx2, dy2) || 1;
+    const drawLen2 = Math.min(len2, 360);
+
+    ctx.save();
+    ctx.setLineDash([5, 5]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.58)';
+    ctx.beginPath();
+    ctx.moveTo(LENS_CENTER_X, objTipY);
+    ctx.lineTo(LENS_CENTER_X + (dx1 / len1) * drawLen1, objTipY + (dy1 / len1) * drawLen1);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.58)';
+    ctx.beginPath();
+    ctx.moveTo(LENS_CENTER_X, LENS_AXIS_Y);
+    ctx.lineTo(LENS_CENTER_X + (dx2 / len2) * drawLen2, LENS_AXIS_Y + (dy2 / len2) * drawLen2);
+    ctx.stroke();
+    ctx.restore();
+
+    if (imgX > 18 && imgX < LENS_CENTER_X - 6) {
+      drawCandleShape(imgX, LENS_AXIS_Y, imgHpx, true, 0);
+      drawBadgePill(ctx, clamp(imgX, 54, LENS_CENTER_X - 42), clamp(imgTipY - 14, 22, 160), '🔍 正立放大虚像', '#c084fc');
+    } else {
+      drawBadgePill(ctx, 96, 52, `🔍 极大正立虚像 (v=${res.v.toFixed(1)}cm)`, '#c084fc');
+    }
+  }
+
+  // 实像（u > f）：精确像点 & 可拖动光屏
+  const imgX = (res.isReal && Number.isFinite(res.v)) ? LENS_CENTER_X + res.v * LENS_PX_PER_CM : null;
+  const imgHpx = (res.isReal && Number.isFinite(res.imageHeight)) ? res.imageHeight * LENS_PX_PER_CM * 1.45 : 0;
+
+  // 右侧可移动光屏
+  const screenErr = res.isReal ? Math.abs(screenPos - res.v) : 99;
+  const screenSharp = res.isReal && screenErr <= 1.25;
+  ctx.fillStyle = screenSharp ? 'rgba(52, 211, 153, 0.25)' : 'rgba(148, 163, 184, 0.18)';
+  roundRectPath(ctx, screenX - 6, 86, 12, 240, 5);
+  ctx.fill();
+  ctx.strokeStyle = screenSharp ? '#34d399' : '#94a3b8';
+  ctx.lineWidth = screenSharp ? 2.4 : 1.6;
+  ctx.stroke();
+
+  // 光屏上呈现的蜡烛实像（清晰或散焦模糊）
+  if (res.isReal) {
+    const projectedH = imgHpx * clamp(screenPos / Math.max(1, res.v), 0.35, 1.5);
+    drawCandleShape(screenX, LENS_AXIS_Y, projectedH, false, screenSharp ? 0 : Math.min(7, screenErr * 1.1));
+  }
+  drawBadgePill(ctx, clamp(screenX, 60, BENCH_WIDTH - 52), 72, screenSharp ? '✅ 清晰实像' : '📺 光屏 (可拖动)', screenSharp ? '#34d399' : '#cbd5e1');
+
+  // 如果实像位置不在光屏处且在画布内，淡标像点位置 v
+  if (imgX !== null && imgX < BENCH_WIDTH - 24 && Math.abs(imgX - screenX) > 14) {
+    ctx.fillStyle = 'rgba(52, 211, 153, 0.85)';
+    ctx.beginPath();
+    ctx.arc(imgX, LENS_AXIS_Y, 4, 0, Math.PI * 2);
+    ctx.fill();
+    drawBadgePill(ctx, clamp(imgX, LENS_CENTER_X + 36, BENCH_WIDTH - 50), LENS_AXIS_Y - 22, `像距 v=${res.v.toFixed(1)}cm`, '#34d399');
+  }
+
+  // 左侧可拖动发光蜡烛
+  drawCandleShape(objX, LENS_AXIS_Y, objHpx, false, 0);
+  // 底座滑块
+  ctx.fillStyle = '#fbbf24';
+  roundRectPath(ctx, objX - 11, railY - 7, 22, 9, 3);
+  ctx.fill();
+  drawBadgePill(ctx, clamp(objX, 52, LENS_CENTER_X - 38), clamp(objTipY - 14, 24, 155), `🕯️ 蜡烛 u=${u.toFixed(1)}cm`, '#fde047');
+
+  // 顶部薄透镜公式 HUD
+  const hudStr = res.isAtFocus
+    ? `u = f = ${f.toFixed(1)}cm · 平行光射出 (${res.application})`
+    : `1/u + 1/v = 1/f ｜ ${res.description} (${res.application})`;
+  drawBadgePill(ctx, BENCH_WIDTH / 2, 22, hudStr, '#7dd3fc');
+  ctx.restore();
+}
+
+// =========================================================================
+// 进阶实验台 ③ 渲染器：近视与远视眼镜矫正
+// =========================================================================
+function drawEyeOpticsBench() {
+  const res = state.eye.result || computeEyeOptics(state.eye);
+  const focusX = clamp(EYE_LENS_X + res.focalLengthMm * EYE_MM_TO_PX, EYE_LENS_X + 55, BENCH_WIDTH - 16);
+
+  ctx.save();
+  // 主光轴
+  ctx.strokeStyle = 'rgba(148, 184, 232, 0.25)';
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([5, 5]);
+  ctx.beginPath();
+  ctx.moveTo(18, EYE_AXIS_Y);
+  ctx.lineTo(BENCH_WIDTH - 16, EYE_AXIS_Y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 眼球剖面绘制（近视略长、远视略短的视觉示意 + 统一精准视网膜基准面 EYE_RETINA_X）
+  const eyeCenterX = (EYE_LENS_X + EYE_RETINA_X) / 2;
+  const rx = (EYE_RETINA_X - EYE_LENS_X) / 2 + 6;
+  const ry = 82;
+
+  const eyeGrad = ctx.createRadialGradient(eyeCenterX, EYE_AXIS_Y, 16, eyeCenterX, EYE_AXIS_Y, rx + 12);
+  eyeGrad.addColorStop(0, 'rgba(30, 58, 138, 0.26)');
+  eyeGrad.addColorStop(0.75, 'rgba(15, 23, 42, 0.65)');
+  eyeGrad.addColorStop(1, 'rgba(56, 189, 248, 0.28)');
+  ctx.fillStyle = eyeGrad;
+  ctx.beginPath();
+  ctx.ellipse(eyeCenterX, EYE_AXIS_Y, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+
+  // 视神经出口
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.35)';
+  ctx.beginPath();
+  ctx.moveTo(EYE_RETINA_X + 3, EYE_AXIS_Y - 14);
+  ctx.lineTo(EYE_RETINA_X + 38, EYE_AXIS_Y - 22);
+  ctx.lineTo(EYE_RETINA_X + 38, EYE_AXIS_Y + 22);
+  ctx.lineTo(EYE_RETINA_X + 3, EYE_AXIS_Y + 14);
+  ctx.closePath();
+  ctx.fill();
+
+  // 高亮视网膜弧面
+  ctx.strokeStyle = res.focused ? '#34d399' : '#f59e0b';
+  ctx.lineWidth = 4.2;
+  ctx.beginPath();
+  ctx.ellipse(eyeCenterX, EYE_AXIS_Y, rx - 3, ry - 4, 0, -0.78, 0.78);
+  ctx.stroke();
+  drawBadgePill(ctx, EYE_RETINA_X + 22, EYE_AXIS_Y + 96, '视网膜 Retina', res.focused ? '#34d399' : '#fbbf24');
+
+  // 晶状体（近视略厚凸、远视略薄平）
+  const bulge = res.eyeType === 'myopia' ? 18 : (res.eyeType === 'hyperopia' ? 10 : 14);
+  const cryH = 54;
+  ctx.fillStyle = 'rgba(125, 211, 252, 0.38)';
+  ctx.strokeStyle = '#7dd3fc';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(EYE_LENS_X, EYE_AXIS_Y - cryH);
+  ctx.quadraticCurveTo(EYE_LENS_X + bulge, EYE_AXIS_Y, EYE_LENS_X, EYE_AXIS_Y + cryH);
+  ctx.quadraticCurveTo(EYE_LENS_X - bulge, EYE_AXIS_Y, EYE_LENS_X, EYE_AXIS_Y - cryH);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  drawBadgePill(ctx, EYE_LENS_X, EYE_AXIS_Y + 96, `晶状体 (${res.eyeName})`, '#7dd3fc');
+
+  // 眼前眼镜槽（可点击切换）
+  if (res.lensType === 'none') {
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([5, 5]);
+    roundRectPath(ctx, EYE_GLASSES_X - 16, EYE_AXIS_Y - 68, 32, 136, 10);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    drawBadgePill(ctx, EYE_GLASSES_X, EYE_AXIS_Y + 96, '点击安装眼镜', '#94a3b8');
+  } else if (res.lensType === 'concave') {
+    const ew = 11 + Math.abs(res.glassesDiopter) * 1.2;
+    const ww = 3;
+    ctx.fillStyle = 'rgba(192, 132, 252, 0.34)';
+    ctx.strokeStyle = '#c084fc';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(EYE_GLASSES_X - ew, EYE_AXIS_Y - 68);
+    ctx.lineTo(EYE_GLASSES_X + ew, EYE_AXIS_Y - 68);
+    ctx.quadraticCurveTo(EYE_GLASSES_X + ww, EYE_AXIS_Y, EYE_GLASSES_X + ew, EYE_AXIS_Y + 68);
+    ctx.lineTo(EYE_GLASSES_X - ew, EYE_AXIS_Y + 68);
+    ctx.quadraticCurveTo(EYE_GLASSES_X - ww, EYE_AXIS_Y, EYE_GLASSES_X - ew, EYE_AXIS_Y - 68);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    drawBadgePill(ctx, EYE_GLASSES_X, EYE_AXIS_Y + 96, `凹透镜 ${res.glassesDiopter.toFixed(1)}D`, '#c084fc');
+  } else {
+    const cw = 12 + Math.abs(res.glassesDiopter) * 1.4;
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(EYE_GLASSES_X, EYE_AXIS_Y - 68);
+    ctx.quadraticCurveTo(EYE_GLASSES_X + cw, EYE_AXIS_Y, EYE_GLASSES_X, EYE_AXIS_Y + 68);
+    ctx.quadraticCurveTo(EYE_GLASSES_X - cw, EYE_AXIS_Y, EYE_GLASSES_X, EYE_AXIS_Y - 68);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    drawBadgePill(ctx, EYE_GLASSES_X, EYE_AXIS_Y + 96, `凸透镜 +${res.glassesDiopter.toFixed(1)}D`, '#38bdf8');
+  }
+
+  // 定格对照光路（Ghost）
+  if (state.ghostSnapshot && state.ghostSnapshot.mode === 'eye') {
+    const gFocusX = clamp(EYE_LENS_X + state.ghostSnapshot.result.focalLengthMm * EYE_MM_TO_PX, EYE_LENS_X + 55, BENCH_WIDTH - 16);
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([5, 4]);
+    for (const yOff of [-36, 0, 36]) {
+      ctx.beginPath();
+      ctx.moveTo(EYE_LENS_X, EYE_AXIS_Y + yOff);
+      ctx.lineTo(gFocusX, EYE_AXIS_Y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  // 5 束入射光线（远处平行光 / 近处发散光）→ 经过镜片偏折 → 经晶状体会聚至 focusX
+  const yOffsets = [-40, -20, 0, 20, 40];
+  const rayHex = res.focused ? '#34d399' : '#38bdf8';
+  for (const yOff of yOffsets) {
+    const startX = 24;
+    const startY = res.objectMode === 'near' ? EYE_AXIS_Y : EYE_AXIS_Y + yOff;
+    const yAtGlasses = res.objectMode === 'near' ? EYE_AXIS_Y + yOff * 0.72 : EYE_AXIS_Y + yOff;
+
+    // 眼镜折射偏转：凹透镜(-D)使光线远离光轴发散，凸透镜(+D)使光线向光轴略微会聚
+    const spreadShift = -res.glassesDiopter * 0.045 * (yAtGlasses - EYE_AXIS_Y);
+    const yAtLens = clamp(yAtGlasses + spreadShift, EYE_AXIS_Y - 50, EYE_AXIS_Y + 50);
+
+    drawGlowingSegment(startX, startY, EYE_GLASSES_X, yAtGlasses, rayHex, 0.85, true);
+    drawGlowingSegment(EYE_GLASSES_X, yAtGlasses, EYE_LENS_X, yAtLens, rayHex, 0.9, false);
+
+    // 眼球内从晶状体射向焦点，若焦点在视网膜前则继续穿行至视网膜形成散焦光斑
+    if (focusX < EYE_RETINA_X - 2) {
+      const slope = (EYE_AXIS_Y - yAtLens) / (focusX - EYE_LENS_X);
+      const yAtRetina = yAtLens + slope * (EYE_RETINA_X - EYE_LENS_X);
+      drawGlowingSegment(EYE_LENS_X, yAtLens, EYE_RETINA_X, yAtRetina, rayHex, 0.92, true);
+    } else if (focusX > EYE_RETINA_X + 2) {
+      const slope = (EYE_AXIS_Y - yAtLens) / (focusX - EYE_LENS_X);
+      const yAtRetina = yAtLens + slope * (EYE_RETINA_X - EYE_LENS_X);
+      drawGlowingSegment(EYE_LENS_X, yAtLens, EYE_RETINA_X, yAtRetina, rayHex, 0.92, true);
+      // 视网膜后的虚延焦点线
+      ctx.save();
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(EYE_RETINA_X, yAtRetina);
+      ctx.lineTo(focusX, EYE_AXIS_Y);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      drawGlowingSegment(EYE_LENS_X, yAtLens, EYE_RETINA_X, EYE_AXIS_Y, '#34d399', 1.0, true);
+    }
+  }
+
+  // 焦点标记点 F
+  ctx.fillStyle = res.focused ? '#34d399' : '#f87171';
+  ctx.shadowColor = res.focused ? '#34d399' : '#f87171';
+  ctx.shadowBlur = 12;
+  ctx.beginPath();
+  ctx.arc(focusX, EYE_AXIS_Y, 5.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  drawBadgePill(
+    ctx,
+    clamp(focusX, EYE_LENS_X + 42, BENCH_WIDTH - 68),
+    EYE_AXIS_Y - 26,
+    res.focused ? '✅ 焦点在视网膜!' : (res.focusErrorMm < 0 ? '焦点在视网膜前' : '焦点在视网膜后'),
+    res.focused ? '#34d399' : '#f87171',
+  );
+
+  // 右上角：视网膜实时成像清晰度监视窗（E 视力表）
+  const boxW = 112;
+  const boxH = 74;
+  const bx = BENCH_WIDTH - boxW - 14;
+  const by = 14;
+  ctx.fillStyle = 'rgba(7, 13, 24, 0.92)';
+  roundRectPath(ctx, bx, by, boxW, boxH, 10);
+  ctx.fill();
+  ctx.strokeStyle = res.focused ? '#34d399' : '#f59e0b';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  ctx.font = '800 10px -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#9eb4d4';
+  ctx.fillText(`视网膜成像 ${res.clarityPct}%`, bx + boxW / 2, by + 15);
+
+  ctx.save();
+  if (!res.focused && 'filter' in ctx) {
+    const blur = clamp(Math.abs(res.focusErrorMm) * 2.4, 0.6, 6.5);
+    ctx.filter = `blur(${blur.toFixed(1)}px)`;
+  }
+  ctx.font = '900 32px ui-monospace, Menlo, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = res.focused ? '#4ade80' : '#f8fafc';
+  ctx.fillText('E', bx + boxW / 2 - 16, by + 46);
+  ctx.font = '24px sans-serif';
+  ctx.fillText('🍎', bx + boxW / 2 + 22, by + 46);
+  ctx.restore();
+
+  // 左上角来源标注
+  drawBadgePill(ctx, 88, 24, res.objectMode === 'far' ? '🏔️ 远处平行光' : '📖 近处书本光源', '#7dd3fc');
+  ctx.restore();
+}
+
+// =========================================================================
+// 画布层透明精密量角器圆盘绘制（当 CanvasProbe 开启时同步跟随）
+// =========================================================================
+function drawCanvasProtractorReticle() {
+  if (!opticalProbe.isEnabled()) return;
+  const { nx, ny } = opticalProbe.getNormPos();
+  const cx = nx * BENCH_WIDTH;
+  const cy = ny * BENCH_HEIGHT;
+  const r = 56;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // 半透明量角器表盘
+  ctx.fillStyle = 'rgba(7, 13, 24, 0.28)';
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(52, 211, 153, 0.72)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // 内刻度圈
+  ctx.strokeStyle = 'rgba(125, 211, 252, 0.28)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(0, 0, r - 12, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 360° 精密角度刻度线
+  for (let deg = 0; deg < 360; deg += 10) {
+    const rad = deg * DEG2RAD;
+    const major = deg % 30 === 0;
+    const inner = major ? r - 11 : r - 5;
+    ctx.strokeStyle = major ? 'rgba(52, 211, 153, 0.85)' : 'rgba(148, 184, 232, 0.45)';
+    ctx.lineWidth = major ? 1.4 : 0.9;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(rad) * inner, Math.sin(rad) * inner);
+    ctx.lineTo(Math.cos(rad) * r, Math.sin(rad) * r);
+    ctx.stroke();
+  }
+
+  // 十字法线与光学尺刻度
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 3]);
+  ctx.beginPath();
+  ctx.moveTo(-r - 12, 0);
+  ctx.lineTo(r + 12, 0);
+  ctx.moveTo(0, -r - 12);
+  ctx.lineTo(0, r + 12);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 0° / 90° 简标
+  ctx.font = '800 9px ui-monospace, monospace';
+  ctx.fillStyle = 'rgba(253, 224, 71, 0.9)';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('0°', 0, -r + 19);
+  ctx.fillText('90°', r - 20, 0);
+  ctx.fillText('90°', -r + 20, 0);
+
+  ctx.restore();
+}
+
+// =========================================================================
+// 公共绘图辅助函数
+// =========================================================================
 function drawShortestAngleArc(context, cx, cy, radius, a1, a2, color) {
   let diff = a2 - a1;
   while (diff > Math.PI) diff -= Math.PI * 2;
@@ -1641,29 +3388,42 @@ function hexToRgba(hex, alpha) {
 
 let lastFrameTs = 0;
 function renderFrame(ts) {
-  const dt = lastFrameTs ? Math.min(0.05, (ts - lastFrameTs) / 1000) : 0.016;
+  const rawDt = lastFrameTs ? Math.min(0.05, (ts - lastFrameTs) / 1000) : 0.016;
   lastFrameTs = ts;
+  const dt = timeController.effectiveDt(rawDt);
   state.animTime += dt;
 
   syncCanvasDPR();
   drawOpticalBenchBackground();
-  drawWalls();
-  if (state.lastTrace) {
-    drawBeams(state.lastTrace);
+
+  if (state.benchMode === 'snell') {
+    drawSnellBench();
+  } else if (state.benchMode === 'thinlens') {
+    drawThinLensBench();
+  } else if (state.benchMode === 'eye') {
+    drawEyeOpticsBench();
+  } else {
+    drawWalls();
+    drawGhostRaytraceOverlay();
+    if (state.lastTrace) {
+      drawBeams(state.lastTrace);
+    }
+    drawSources();
+    drawOpticalElements();
+    if (state.lastTrace) {
+      drawSensors(state.lastTrace);
+      drawProtractorOverlay(state.lastTrace);
+    }
   }
-  drawSources();
-  drawOpticalElements();
-  if (state.lastTrace) {
-    drawSensors(state.lastTrace);
-    drawProtractorOverlay(state.lastTrace);
-  }
-  drawSparkles(dt);
+
+  drawCanvasProtractorReticle();
+  drawSparkles(rawDt);
 
   requestAnimationFrame(renderFrame);
 }
 
 // =========================================================================
-// 按钮与键盘事件绑定
+// 按钮、控件与键盘事件绑定
 // =========================================================================
 dom.muteBtn.addEventListener('click', () => {
   const muted = sound.toggleMute();
@@ -1673,7 +3433,7 @@ dom.muteBtn.addEventListener('click', () => {
 
 dom.speakBtn.addEventListener('click', () => {
   const level = getCurrentLevel();
-  sound.speak(null, level.question);
+  sound.speak(null, level.question || SANDBOX_MODE.question);
 });
 
 dom.protractorBtn.addEventListener('click', () => {
@@ -1707,6 +3467,14 @@ dom.hintBtn.addEventListener('click', () => {
   sound.speak('hint', level.hint);
 });
 
+dom.quickRecordBtn.addEventListener('click', () => {
+  const row = captureOpticalDataRow();
+  const count = dataNotebook.addRow(row);
+  workbench.setDataBadge(count);
+  sound.playClick();
+  setFeedback(`📊 已将本组数据（${row.mode}：${row.inputVal} → ${row.outputVal}）写入「📊 折射曲线与记录」数据本（共 ${count} 条）！`, 'ok');
+});
+
 dom.resetBtn.addEventListener('click', () => {
   sound.playClick();
   if (state.isSandbox) loadSandbox(state.sandboxPresetIndex, false);
@@ -1732,7 +3500,7 @@ dom.ctrlSandbox.querySelectorAll('.sb-add-btn[data-add-type]').forEach((btn) => 
 dom.sbDeleteBtn.addEventListener('click', deleteSelectedSandboxElement);
 
 dom.sbBeamToggle.addEventListener('click', () => {
-  if (!state.isSandbox || state.sources.length === 0) return;
+  if (!state.isSandbox || state.benchMode !== 'raytrace' || state.sources.length === 0) return;
   const src = state.sources[0];
   src.beamCount = (src.beamCount || 1) > 1 ? 1 : 5;
   src.beamSpacing = 18;
@@ -1743,7 +3511,7 @@ dom.sbBeamToggle.addEventListener('click', () => {
 
 dom.sbColorStrip.querySelectorAll('.seg-btn[data-src-color]').forEach((btn) => {
   btn.addEventListener('click', () => {
-    if (!state.isSandbox || state.sources.length === 0) return;
+    if (!state.isSandbox || state.benchMode !== 'raytrace' || state.sources.length === 0) return;
     state.sources[0].color = btn.dataset.srcColor;
     sound.playClick();
     renderSandboxControls();
@@ -1751,14 +3519,246 @@ dom.sbColorStrip.querySelectorAll('.seg-btn[data-src-color]').forEach((btn) => {
   });
 });
 
-// 键盘操作：←/→ 旋转选中元件，WASD/上下箭头移动，Tab 切换元件，Enter 验证
+// 进阶实验台 ①：斯涅尔水槽事件绑定
+dom.ctrlSnell.querySelectorAll('[data-snell-preset]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    sound.playLensChime();
+    const map = {
+      'air-water': { upper: 'air', lower: 'water', angle: 40 },
+      'water-air': { upper: 'water', lower: 'air', angle: 54 },
+      'glass-air': { upper: 'glass', lower: 'air', angle: 46 },
+      'diamond-air': { upper: 'diamond', lower: 'air', angle: 30 },
+    };
+    const p = map[btn.dataset.snellPreset];
+    if (!p) return;
+    state.snell.upperMedium = p.upper;
+    state.snell.lowerMedium = p.lower;
+    state.snell.incidentDeg = p.angle;
+    recomputeSnell(true);
+  });
+});
+
+dom.snellN1Group.querySelectorAll('[data-snell-n1]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    sound.playClick();
+    state.snell.upperMedium = btn.dataset.snellN1;
+    recomputeSnell(true);
+  });
+});
+
+dom.snellN2Group.querySelectorAll('[data-snell-n2]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    sound.playClick();
+    state.snell.lowerMedium = btn.dataset.snellN2;
+    recomputeSnell(true);
+  });
+});
+
+dom.snellAngleSlider.addEventListener('input', (ev) => {
+  state.snell.incidentDeg = clamp(Number(ev.target.value), 0, 85);
+  recomputeSnell(true);
+});
+dom.snellAngDec5.addEventListener('click', () => {
+  state.snell.incidentDeg = clamp(state.snell.incidentDeg - 5, 0, 85);
+  sound.playClick();
+  recomputeSnell(true);
+});
+dom.snellAngDec1.addEventListener('click', () => {
+  state.snell.incidentDeg = clamp(state.snell.incidentDeg - 1, 0, 85);
+  sound.playClick();
+  recomputeSnell(true);
+});
+dom.snellAngInc1.addEventListener('click', () => {
+  state.snell.incidentDeg = clamp(state.snell.incidentDeg + 1, 0, 85);
+  sound.playClick();
+  recomputeSnell(true);
+});
+dom.snellAngInc5.addEventListener('click', () => {
+  state.snell.incidentDeg = clamp(state.snell.incidentDeg + 5, 0, 85);
+  sound.playClick();
+  recomputeSnell(true);
+});
+
+// 进阶实验台 ②：凸透镜成像光具座事件绑定
+dom.ctrlThinLens.querySelectorAll('[data-lens-regime]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    sound.playLensChime();
+    const f = state.thinlens.f;
+    const r = btn.dataset.lensRegime;
+    if (r === 'gt2f') state.thinlens.u = clamp(Number((f * 2.6).toFixed(1)), 4, 40);
+    else if (r === 'eq2f') state.thinlens.u = clamp(Number((f * 2.0).toFixed(1)), 4, 40);
+    else if (r === 'f2f') state.thinlens.u = clamp(Number((f * 1.45).toFixed(1)), 4, 40);
+    else if (r === 'eqf') state.thinlens.u = clamp(Number(f.toFixed(1)), 4, 40);
+    else if (r === 'ltf') state.thinlens.u = clamp(Number((f * 0.6).toFixed(1)), 4, 40);
+    recomputeThinLens(true);
+  });
+});
+
+dom.lensUSlider.addEventListener('input', (ev) => {
+  state.thinlens.u = clamp(Number(ev.target.value), 4, 40);
+  recomputeThinLens(true);
+});
+dom.lensUDec.addEventListener('click', () => {
+  state.thinlens.u = clamp(state.thinlens.u - 1, 4, 40);
+  sound.playClick();
+  recomputeThinLens(true);
+});
+dom.lensUInc.addEventListener('click', () => {
+  state.thinlens.u = clamp(state.thinlens.u + 1, 4, 40);
+  sound.playClick();
+  recomputeThinLens(true);
+});
+dom.lensFSlider.addEventListener('input', (ev) => {
+  state.thinlens.f = clamp(Number(ev.target.value), 5, 15);
+  recomputeThinLens(true);
+});
+dom.lensScreenSlider.addEventListener('input', (ev) => {
+  state.thinlens.screenPos = clamp(Number(ev.target.value), 6, 36);
+  recomputeThinLens(true);
+});
+dom.lensAutofocusBtn.addEventListener('click', () => {
+  const r = state.thinlens.result;
+  if (!r || !r.isReal || !Number.isFinite(r.v)) {
+    sound.playWrong();
+    setFeedback('当前为虚像或平行光状态，右侧光屏无法承接实像哦！试试把蜡烛移到 u > f 区域。', 'warn');
+    return;
+  }
+  state.thinlens.screenPos = clamp(Number(r.v.toFixed(1)), 6, 36);
+  sound.playBeamLock();
+  recomputeThinLens(true);
+  setFeedback(`🎯 光屏已移动至像距 v = ${r.v.toFixed(1)} cm 处，清晰实像已呈现！`, 'ok');
+});
+
+// 进阶实验台 ③：人眼屈光矫正事件绑定
+dom.eyeTypeGroup.querySelectorAll('[data-eye-type]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    sound.playClick();
+    state.eye.eyeType = btn.dataset.eyeType;
+    recomputeEyeOptics(true);
+  });
+});
+dom.eyeLensGroup.querySelectorAll('[data-eye-lens]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    sound.playLensChime();
+    state.eye.lensType = btn.dataset.eyeLens;
+    recomputeEyeOptics(true);
+  });
+});
+dom.eyeObjGroup.querySelectorAll('[data-eye-obj]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    sound.playClick();
+    state.eye.objectMode = btn.dataset.eyeObj;
+    recomputeEyeOptics(true);
+  });
+});
+dom.eyeDiopterSlider.addEventListener('input', (ev) => {
+  state.eye.lensDiopter = clamp(Number(ev.target.value), 0.5, 6.0);
+  recomputeEyeOptics(true);
+});
+dom.eyeDDec.addEventListener('click', () => {
+  state.eye.lensDiopter = clamp(state.eye.lensDiopter - 0.5, 0.5, 6.0);
+  sound.playClick();
+  recomputeEyeOptics(true);
+});
+dom.eyeDInc.addEventListener('click', () => {
+  state.eye.lensDiopter = clamp(state.eye.lensDiopter + 0.5, 0.5, 6.0);
+  sound.playClick();
+  recomputeEyeOptics(true);
+});
+dom.eyeAutomatchBtn.addEventListener('click', () => {
+  const cur = computeEyeOptics({ ...state.eye, lensType: 'none', lensDiopter: 0 });
+  const neededD = Number((50.0 - cur.totalPowerD).toFixed(1));
+  if (Math.abs(neededD) < 0.25) {
+    state.eye.lensType = 'none';
+  } else if (neededD < 0) {
+    state.eye.lensType = 'concave';
+    state.eye.lensDiopter = clamp(Math.round(Math.abs(neededD) * 2) / 2, 0.5, 6.0);
+  } else {
+    state.eye.lensType = 'convex';
+    state.eye.lensDiopter = clamp(Math.round(Math.abs(neededD) * 2) / 2, 0.5, 6.0);
+  }
+  sound.playBeamLock();
+  recomputeEyeOptics(true);
+});
+
+// 图表模式切换 & Tab 3 进阶实验台快捷启动卡片
+dom.chartModeGroup.querySelectorAll('[data-chart-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    sound.playClick();
+    state.chartMode = btn.dataset.chartMode;
+    refreshLiveChart();
+  });
+});
+
+dom.proBenchCards.querySelectorAll('[data-launch-bench]').forEach((card) => {
+  card.addEventListener('click', () => {
+    sound.playLensChime();
+    const targetId = card.dataset.launchBench;
+    const idx = SANDBOX_MODE.presets.findIndex((p) => p.id === targetId);
+    if (idx >= 0) {
+      loadSandbox(idx, false);
+      workbench.setTab('control');
+    }
+  });
+});
+
+// 键盘操作
 window.addEventListener('keydown', (ev) => {
   const activeTag = document.activeElement?.tagName;
-  const isSlider = document.activeElement === dom.angleSlider;
-  if (isSlider) return;
+  if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
+
+  const fine = ev.shiftKey;
+
+  if (state.benchMode === 'snell') {
+    const step = fine ? 0.5 : 2;
+    if (ev.key === 'ArrowLeft' || ev.key === 'a' || ev.key === 'A') {
+      ev.preventDefault();
+      state.snell.incidentDeg = clamp(state.snell.incidentDeg - step, 0, 85);
+      recomputeSnell(true);
+    } else if (ev.key === 'ArrowRight' || ev.key === 'd' || ev.key === 'D') {
+      ev.preventDefault();
+      state.snell.incidentDeg = clamp(state.snell.incidentDeg + step, 0, 85);
+      recomputeSnell(true);
+    }
+    return;
+  }
+
+  if (state.benchMode === 'thinlens') {
+    const step = fine ? 0.5 : 1.5;
+    if (ev.key === 'ArrowLeft' || ev.key === 'a' || ev.key === 'A') {
+      ev.preventDefault();
+      state.thinlens.u = clamp(state.thinlens.u + step, 4, 40);
+      recomputeThinLens(true);
+    } else if (ev.key === 'ArrowRight' || ev.key === 'd' || ev.key === 'D') {
+      ev.preventDefault();
+      state.thinlens.u = clamp(state.thinlens.u - step, 4, 40);
+      recomputeThinLens(true);
+    } else if (ev.key === 'ArrowUp' || ev.key === 'w' || ev.key === 'W') {
+      ev.preventDefault();
+      state.thinlens.screenPos = clamp(state.thinlens.screenPos + step, 6, 36);
+      recomputeThinLens(true);
+    } else if (ev.key === 'ArrowDown' || ev.key === 's' || ev.key === 'S') {
+      ev.preventDefault();
+      state.thinlens.screenPos = clamp(state.thinlens.screenPos - step, 6, 36);
+      recomputeThinLens(true);
+    }
+    return;
+  }
+
+  if (state.benchMode === 'eye') {
+    if (ev.key === 'ArrowLeft' || ev.key === 'a' || ev.key === 'A') {
+      ev.preventDefault();
+      state.eye.lensDiopter = clamp(state.eye.lensDiopter - 0.5, 0.5, 6.0);
+      recomputeEyeOptics(true);
+    } else if (ev.key === 'ArrowRight' || ev.key === 'd' || ev.key === 'D') {
+      ev.preventDefault();
+      state.eye.lensDiopter = clamp(state.eye.lensDiopter + 0.5, 0.5, 6.0);
+      recomputeEyeOptics(true);
+    }
+    return;
+  }
 
   const sel = getSelectedElement();
-  const fine = ev.shiftKey;
   const rotStep = fine ? 1 : 5;
   const moveStep = fine ? 2 : 10;
 

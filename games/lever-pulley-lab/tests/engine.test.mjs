@@ -2,15 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LEVER_TYPE_INFO,
+  LEVER_CLASS_GROUPS,
+  LEVER_CLASS_TOOLS,
+  REAL_PULLEY_DEFAULTS,
   PULLEY_CONFIGS,
   PULLEY_ORDER,
   evaluateLever,
   evaluatePulley,
+  evaluatePulleyEfficiency,
+  evaluateLeverTool,
+  computeMechanicalAdvantage,
+  computeLeverForceCurve,
+  computePulleyComparisonCurve,
+  computeLeverWorkMetrics,
   evaluateMission,
   calculateStars,
   sanitizeProgress,
 } from '../engine.js';
-import { CHAPTERS, LEVELS, SANDBOX_MODE } from '../levels.js';
+import { CHAPTERS, LEVELS, SANDBOX_MODE, POE_PROMPTS } from '../levels.js';
 import { VOICE_MAP, VOICE_SCRIPTS } from '../voice-map.js';
 
 test('Lever & Pulley Lab Physics and Mission Engine', async (t) => {
@@ -339,6 +348,128 @@ test('Lever & Pulley Lab Physics and Mission Engine', async (t) => {
       assert.ok(!keys.has(item.key), `Duplicate voice key ${item.key}`);
       keys.add(item.key);
       assert.ok(typeof item.text === 'string' && item.text.length >= 10);
+    }
+  });
+
+  await t.test('computeMechanicalAdvantage and real vs ideal pulley efficiency η = W_useful / W_total', () => {
+    assert.equal(computeMechanicalAdvantage(24, 6), 4);
+    assert.equal(computeMechanicalAdvantage(3, 6), 0.5);
+    assert.equal(computeMechanicalAdvantage(12, 0), 0);
+
+    // 理想模式：η = 100%，W_extra = 0，W_useful === W_total
+    const ideal = evaluatePulley({ loadN: 12, pulleyType: 'block2', liftHeightM: 2, realPhysics: false });
+    assert.equal(ideal.realPhysics, false);
+    assert.equal(ideal.efficiency, 1);
+    assert.equal(ideal.efficiencyPct, 100);
+    assert.equal(ideal.extraWorkJ, 0);
+    assert.equal(ideal.usefulWorkJ, 24);
+    assert.equal(ideal.totalWorkJ, 24);
+    assert.equal(ideal.actualMA, 2);
+
+    // 真实物理模式：F = (G_物 + G_动)/n + f，η < 100%，W_total = W_useful + W_extra
+    const real12 = evaluatePulleyEfficiency({
+      loadN: 12,
+      pulleyType: 'block2',
+      liftHeightM: 2,
+      movablePulleyWeightN: REAL_PULLEY_DEFAULTS.movablePulleyWeightN,
+      frictionCoeff: REAL_PULLEY_DEFAULTS.frictionCoeff,
+    });
+    assert.equal(real12.realPhysics, true);
+    assert.ok(real12.movableWeightN > 0);
+    assert.ok(real12.frictionForceN > 0);
+    assert.ok(real12.pullForceN > real12.idealPullForceN);
+    assert.ok(real12.efficiency > 0 && real12.efficiency < 1);
+    assert.ok(real12.efficiencyPct > 0 && real12.efficiencyPct < 100);
+    assert.ok(real12.extraWorkJ > 0);
+    assert.ok(Math.abs(real12.usefulWorkJ + real12.extraWorkJ - real12.totalWorkJ) < 0.01);
+    assert.ok(Math.abs(real12.usefulWorkJ / real12.totalWorkJ - real12.efficiency) < 0.002);
+    assert.ok(real12.actualMA < real12.idealMA);
+
+    // 增加物重 G_物 时，动滑轮与摩擦额外功相对占比下降 -> 机械效率 η 严格升高
+    const real6 = evaluatePulleyEfficiency({ loadN: 6, pulleyType: 'block3', liftHeightM: 2 });
+    const real18 = evaluatePulleyEfficiency({ loadN: 18, pulleyType: 'block3', liftHeightM: 2 });
+    const real36 = evaluatePulleyEfficiency({ loadN: 36, pulleyType: 'block3', liftHeightM: 2 });
+    assert.ok(real6.efficiencyPct < real18.efficiencyPct);
+    assert.ok(real18.efficiencyPct < real36.efficiencyPct);
+  });
+
+  await t.test('LEVER_CLASS_TOOLS covers all 3 lever classes (6 real-life tools) and obeys exact lever physics', () => {
+    assert.equal(LEVER_CLASS_GROUPS.length, 3);
+    assert.equal(LEVER_CLASS_TOOLS.length, 6);
+
+    const byId = Object.fromEntries(LEVER_CLASS_TOOLS.map((tool) => [tool.id, tool]));
+    assert.equal(byId.crowbar.leverClass, 1);
+    assert.equal(byId.scissors.leverClass, 1);
+    assert.equal(byId.nutcracker.leverClass, 2);
+    assert.equal(byId.wheelbarrow.leverClass, 2);
+    assert.equal(byId.tweezers.leverClass, 3);
+    assert.equal(byId.fishingRod.leverClass, 3);
+
+    for (const tool of LEVER_CLASS_TOOLS) {
+      const res = evaluateLeverTool(tool.id, { squeezeFrac: 0.6 });
+      // 力矩守恒：F1 * L1 === F2 * L2
+      assert.ok(Math.abs(res.effortTorqueNm - res.loadTorqueNm) < 0.005);
+      // 理想工具功守恒：W_useful === W_total
+      assert.ok(Math.abs(res.usefulWorkJ - res.totalWorkJ) < 0.005);
+      if (tool.leverClass === 2) {
+        assert.ok(res.mechanicalAdvantage > 1, `Class 2 tool ${tool.id} must always save force`);
+        assert.equal(res.leverType, 'effortSaving');
+      }
+      if (tool.leverClass === 3) {
+        assert.ok(res.mechanicalAdvantage < 1, `Class 3 tool ${tool.id} must cost force`);
+        assert.ok(res.distanceRatio > 1, `Class 3 tool ${tool.id} must amplify distance`);
+        assert.equal(res.leverType, 'effortCostly');
+      }
+    }
+
+    // 第一类杠杆（剪刀/撬棍）随动力臂变化既可省力也可费力
+    const scissorSave = evaluateLeverTool('scissors', { effortArmCm: 14, loadArmCm: 8 });
+    const scissorCost = evaluateLeverTool('scissors', { effortArmCm: 4, loadArmCm: 8 });
+    assert.equal(scissorSave.leverType, 'effortSaving');
+    assert.equal(scissorCost.leverType, 'effortCostly');
+  });
+
+  await t.test('computeLeverForceCurve produces exact inverse hyperbola and pulley comparison curve scales monotonically', () => {
+    const curve = computeLeverForceCurve({ loadN: 12, loadArm: 2, minEffortArm: 1, maxEffortArm: 8, step: 1 });
+    assert.equal(curve.length, 8);
+    for (let i = 0; i < curve.length; i++) {
+      const pt = curve[i];
+      assert.ok(Math.abs(pt.requiredForceN * pt.effortArm - 24) < 0.01);
+      if (i > 0) {
+        assert.ok(pt.requiredForceN < curve[i - 1].requiredForceN, 'Force must strictly decrease as effort arm grows');
+      }
+    }
+
+    const idealPulleyCurve = computePulleyComparisonCurve({ loadN: 24, liftHeightM: 2, realPhysics: false });
+    const realPulleyCurve = computePulleyComparisonCurve({ loadN: 24, liftHeightM: 2, realPhysics: true });
+    assert.equal(idealPulleyCurve.length, 4);
+    for (let i = 0; i < idealPulleyCurve.length; i++) {
+      assert.equal(idealPulleyCurve[i].ropeSegments, i + 1);
+      assert.ok(realPulleyCurve[i].pullForceN > idealPulleyCurve[i].pullForceN);
+      if (i > 0) {
+        assert.ok(idealPulleyCurve[i].pullForceN < idealPulleyCurve[i - 1].pullForceN);
+        assert.ok(idealPulleyCurve[i].pullDistanceM > idealPulleyCurve[i - 1].pullDistanceM);
+      }
+    }
+
+    const lev = evaluateLever({
+      fulcrumPos: 5,
+      weights: [
+        { pos: 2, massN: 6 },
+        { pos: 8, massN: 6 },
+      ],
+    });
+    const work = computeLeverWorkMetrics(lev);
+    assert.equal(work.usefulWorkJ, work.totalWorkJ);
+    assert.equal(work.efficiencyPct, 100);
+
+    // 所有 12 关与沙盒/图鉴均配有无剧透 POE 猜想题
+    for (let id = 1; id <= 12; id++) {
+      assert.ok(POE_PROMPTS[id] && POE_PROMPTS[id].options.length >= 2, `Missing POE prompt for level ${id}`);
+    }
+    assert.ok(POE_PROMPTS['sandbox-lever'] && POE_PROMPTS['sandbox-pulley']);
+    for (const tool of LEVER_CLASS_TOOLS) {
+      assert.ok(POE_PROMPTS[`tool-${tool.id}`], `Missing POE prompt for tool ${tool.id}`);
     }
   });
 });

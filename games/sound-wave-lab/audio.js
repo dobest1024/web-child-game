@@ -1,5 +1,6 @@
 // 声音与振动示波台 (sound-wave-lab) - 真实物理频率 Web Audio 声学合成器与语音播报
 import { VOICE_MAP, VOICE_SCRIPTS } from './voice-map.js';
+import { TIMBRE_PROFILES } from './engine.js';
 
 const SCRIPT_BY_KEY = Object.fromEntries(VOICE_SCRIPTS.map((item) => [item.key, item.text]));
 
@@ -13,6 +14,8 @@ class SoundWaveAudioSystem {
     this.muted = false;
     this.voiceEl = null;
     this.noiseBuffer = null;
+    this.periodicWaves = new Map();
+    this.dopplerNodes = null;
   }
 
   init() {
@@ -104,8 +107,216 @@ class SoundWaveAudioSystem {
 
   toggleMute() {
     this.muted = !this.muted;
-    if (this.muted) this.stopVoice();
+    if (this.muted) {
+      this.stopVoice();
+      this.stopDopplerSiren();
+    }
     return this.muted;
+  }
+
+  getPeriodicWave(timbre = 'sine') {
+    this.init();
+    if (!this.ctx || typeof this.ctx.createPeriodicWave !== 'function') return null;
+    const key = TIMBRE_PROFILES[timbre] ? timbre : 'sine';
+    if (this.periodicWaves.has(key)) return this.periodicWaves.get(key);
+    const harmonics = TIMBRE_PROFILES[key].harmonics;
+    const real = new Float32Array(harmonics.length + 1);
+    const imag = new Float32Array(harmonics.length + 1);
+    for (let i = 0; i < harmonics.length; i++) {
+      imag[i + 1] = harmonics[i];
+    }
+    const wave = this.ctx.createPeriodicWave(real, imag, { disableNormalization: false });
+    this.periodicWaves.set(key, wave);
+    return wave;
+  }
+
+  /**
+   * 音色合成器演奏（八度钢琴台：正弦波/音叉、长笛、小提琴、方波/合成器）。
+   * 采用 Fourier PeriodicWave + 乐器包络与滤波器，使同一音高呈现截然不同的真实音色！
+   */
+  playTimbreNote(freqHz, timbre = 'sine', gain = 0.24, duration = 0.62) {
+    if (this.muted) return;
+    const f = clamp(Number(freqHz) || 440, 65, 2400);
+    const vol = clamp(Number(gain) || 0.24, 0, 0.48);
+    const dur = clamp(Number(duration) || 0.62, 0.12, 2.0);
+    if (vol <= 0.002) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const env = this.ctx.createGain();
+    const filter = this.ctx.createBiquadFilter();
+    const wave = this.getPeriodicWave(timbre);
+
+    if (wave) {
+      osc.setPeriodicWave(wave);
+    } else {
+      osc.type = timbre === 'square' ? 'square' : (timbre === 'violin' ? 'sawtooth' : 'sine');
+    }
+    osc.frequency.setValueAtTime(f, t);
+
+    filter.type = 'lowpass';
+    if (timbre === 'sine') {
+      filter.frequency.setValueAtTime(Math.min(4800, f * 3.2), t);
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(vol, t + 0.008);
+      env.gain.exponentialRampToValueAtTime(vol * 0.55, t + dur * 0.55);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    } else if (timbre === 'flute') {
+      filter.frequency.setValueAtTime(Math.min(4200, f * 4.0), t);
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(vol * 0.92, t + 0.055);
+      env.gain.exponentialRampToValueAtTime(vol * 0.68, t + dur * 0.65);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      // 柔和长笛吹气声
+      this.playNoise({ freq: f * 2.4, freqEnd: f * 1.8, q: 5.0, dur: dur * 0.55, vol: vol * 0.14, type: 'bandpass' });
+    } else if (timbre === 'violin') {
+      filter.frequency.setValueAtTime(Math.min(6200, f * 6.5), t);
+      filter.Q.value = 1.4;
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(vol * 0.88, t + 0.075);
+      env.gain.linearRampToValueAtTime(vol * 0.72, t + dur * 0.72);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      // 轻微揉弦颤音 LFO
+      const lfo = this.ctx.createOscillator();
+      const lfoGain = this.ctx.createGain();
+      lfo.frequency.setValueAtTime(5.6, t);
+      lfoGain.gain.setValueAtTime(f * 0.0065, t);
+      lfo.connect(lfoGain);
+      lfoGain.connect(osc.frequency);
+      lfo.start(t);
+      lfo.stop(t + dur + 0.04);
+    } else if (timbre === 'square') {
+      filter.frequency.setValueAtTime(Math.min(5400, f * 5.4), t);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(420, f * 2.2), t + dur * 0.85);
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(vol * 0.76, t + 0.01);
+      env.gain.exponentialRampToValueAtTime(vol * 0.48, t + dur * 0.6);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    } else {
+      filter.frequency.setValueAtTime(Math.min(5000, f * 4.5), t);
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(vol, t + 0.012);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    }
+
+    osc.connect(filter);
+    filter.connect(env);
+    env.connect(this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + dur + 0.04);
+  }
+
+  /**
+   * 声呐/回声测距脉冲声：isEcho=false 发射清脆声呐脉冲，isEcho=true 播放柔和反射回声。
+   */
+  playSonarPing(freqHz = 1180, gain = 0.2, isEcho = false) {
+    if (this.muted) return;
+    const f = clamp(Number(freqHz) || 1180, 260, 2600);
+    const vol = clamp(Number(gain) || 0.2, 0, 0.4);
+    this.init();
+    if (!this.ctx) return;
+
+    const t = this.ctx.currentTime;
+    const dur = isEcho ? 0.28 : 0.22;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const env = this.ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(f, t);
+    if (!isEcho) {
+      osc.frequency.exponentialRampToValueAtTime(f * 0.94, t + dur);
+    }
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(isEcho ? f * 1.6 : f * 3.5, t);
+
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.linearRampToValueAtTime(isEcho ? vol * 0.62 : vol, t + 0.006);
+    env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+    osc.connect(filter);
+    filter.connect(env);
+    env.connect(this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + dur + 0.03);
+  }
+
+  /**
+   * 多普勒警笛实时连续音频引擎：随观察者实测频率 f' 平滑变调！
+   */
+  startDopplerSiren(freqHz = 440, volume = 0.12) {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    if (this.dopplerNodes) {
+      this.updateDopplerSiren(freqHz, volume);
+      return;
+    }
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const osc2 = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gainNode = this.ctx.createGain();
+    const subGain = this.ctx.createGain();
+
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(clamp(freqHz, 80, 1800), t);
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(clamp(freqHz * 2, 160, 3200), t);
+    subGain.gain.value = 0.22;
+
+    filter.type = 'lowpass';
+    filter.frequency.value = 2200;
+
+    gainNode.gain.setValueAtTime(0.0001, t);
+    gainNode.gain.linearRampToValueAtTime(clamp(volume, 0.001, 0.24), t + 0.06);
+
+    osc.connect(filter);
+    osc2.connect(subGain);
+    subGain.connect(filter);
+    filter.connect(gainNode);
+    gainNode.connect(this.ctx.destination);
+
+    osc.start(t);
+    osc2.start(t);
+    this.dopplerNodes = { osc, osc2, gainNode, filter };
+  }
+
+  updateDopplerSiren(observedFreqHz, volume = 0.12) {
+    if (this.muted) {
+      this.stopDopplerSiren();
+      return;
+    }
+    if (!this.dopplerNodes || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const f = clamp(Number(observedFreqHz) || 440, 80, 1800);
+    const v = clamp(Number(volume) || 0, 0.0001, 0.24);
+    this.dopplerNodes.osc.frequency.setTargetAtTime(f, t, 0.025);
+    this.dopplerNodes.osc2.frequency.setTargetAtTime(f * 2, t, 0.025);
+    this.dopplerNodes.gainNode.gain.setTargetAtTime(v, t, 0.04);
+  }
+
+  stopDopplerSiren() {
+    if (!this.dopplerNodes) return;
+    const { osc, osc2, gainNode } = this.dopplerNodes;
+    this.dopplerNodes = null;
+    try {
+      if (this.ctx) {
+        const t = this.ctx.currentTime;
+        gainNode.gain.cancelScheduledValues(t);
+        gainNode.gain.setTargetAtTime(0.0001, t, 0.02);
+        osc.stop(t + 0.09);
+        osc2.stop(t + 0.09);
+      } else {
+        osc.stop();
+        osc2.stop();
+      }
+    } catch {
+      // 忽略已停止振荡器异常
+    }
   }
 
   /**

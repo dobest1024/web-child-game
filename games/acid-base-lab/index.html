@@ -1,10 +1,11 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-lab-theme="bench">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>神奇变色化学屋 - 酸碱指示剂、中和反应与二氧化碳实验</title>
+  <title>神奇变色化学屋 - 酸碱指示剂、中和滴定与二氧化碳虚拟实验室</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='52' font-size='52'%3E%F0%9F%A7%AA%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/portal/lab-kit/lab-kit.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -18,13 +19,13 @@
   </header>
 
   <main class="container">
-    <!-- 3 大篇章 + 自由实验台导航 -->
+    <!-- 3 大篇章 + 自由与生活化学实验台导航 -->
     <nav id="chapter-strip" class="chapter-strip" aria-label="实验篇章与自由沙盒导航"></nav>
-    <!-- 当前篇章 4 关直选 / 沙盒双实验台切换 -->
+    <!-- 当前篇章 4 关直选 / 沙盒与生活化学预设切换 -->
     <nav id="level-strip" class="level-strip" aria-label="关卡与实验台选择"></nav>
 
     <section class="workspace">
-      <!-- 左侧实时化学实验画布 -->
+      <!-- 左侧实时化学实验画布与仪器栏 -->
       <div class="stage-card">
         <div class="question-bar">
           <div id="question-text" class="question-text">正在准备化学实验台...</div>
@@ -38,137 +39,256 @@
           <canvas id="stage-canvas" width="680" height="400" role="img" aria-label="神奇变色化学屋实时交互实验画布"></canvas>
         </div>
 
+        <!-- OLED 精密数字仪器读数条 -->
+        <div class="sandbox-telemetry chem-telemetry" role="region" aria-label="化学仪器实时读数">
+          <div class="tele-item">
+            <span class="tele-k" id="tele-ph-label">数字 pH 计</span>
+            <span class="tele-v blue" id="tele-ph-val">7.00</span>
+          </div>
+          <div class="tele-item">
+            <span class="tele-k" id="tele-ion-label">[H⁺] / [OH⁻] 比例</span>
+            <span class="tele-v purple" id="tele-ion-val">1 : 1</span>
+          </div>
+          <div class="tele-item">
+            <span class="tele-k" id="tele-swatch-label">指示剂显色条</span>
+            <span class="tele-v swatch-readout" id="tele-swatch-val">
+              <span class="tele-swatch-dot" id="tele-swatch-dot"></span>
+              <span id="tele-swatch-text">蓝紫色</span>
+            </span>
+          </div>
+          <div class="tele-item">
+            <span class="tele-k" id="tele-state-label">溶液酸碱度</span>
+            <span class="tele-v teal" id="tele-state-val">中性 · 0 滴</span>
+          </div>
+        </div>
+
+        <!-- lab-kit 仿真时间与数字 pH 电极探针工具栏 -->
+        <div id="timebar-mount"></div>
+
         <div class="stage-tools">
-          <div id="stage-tip" class="stage-tip">💡 可直接点击画布里的试管或使用右侧操作台做实验</div>
+          <div class="stage-tools-left">
+            <button id="micro-ion-btn" class="pill-btn micro-toggle-btn" type="button" aria-pressed="false">🔬 微观离子视角：关</button>
+            <div id="stage-tip" class="stage-tip">💡 可拖动滴管至烧杯上方滴加，或开启数字 pH 电极探针测量</div>
+          </div>
           <div class="status-pills">
             <span id="color-badge" class="status-pill color-pill">🌈 等待检验</span>
-            <span id="ph-badge" class="status-pill ph-pill" hidden>⚗️ pH 7.0 · 中性</span>
+            <span id="ph-badge" class="status-pill ph-pill" hidden>⚗️ pH 7.00 · 中性</span>
             <span id="co2-badge" class="status-pill co2-pill" hidden>💨 CO₂：0 mL</span>
           </div>
         </div>
       </div>
 
-      <!-- 右侧实验控制台 -->
+      <!-- 右侧三标签专业化学工作台 -->
       <aside class="control-card">
-        <div class="controls-header">
-          <h2 id="panel-title" class="panel-title">🎛️ 化学实验操作台</h2>
-          <span class="shortcut-tip">1-3 选管 · Space 滴加 · Enter 验证</span>
-        </div>
-
-        <div class="controls-stack">
-          <!-- 自由沙盒：7 种常见液体选择 -->
-          <div id="ctrl-sandbox-solutions" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🧪 倒入烧杯的初始液体</span>
-              <span id="sandbox-sol-val" class="ctrl-val">💧 纯净水</span>
-            </div>
-            <div id="sandbox-sol-grid" class="solution-grid" role="group" aria-label="选择实验液体"></div>
+        <!-- Tab 1: 化学操控 -->
+        <section id="tab-pane-control" class="lk-rail-pane" aria-label="化学操控面板">
+          <div class="controls-header">
+            <h2 id="panel-title" class="panel-title">🎛️ 化学实验操作台</h2>
+            <span class="shortcut-tip">1-3 选管 · Space 滴加 · Enter 验证</span>
           </div>
 
-          <!-- 指示剂切换（紫甘蓝汁 / 石蕊试纸 / 酚酞） -->
-          <div id="ctrl-indicators" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🎨 切换酸碱指示剂</span>
-              <span id="indicator-val" class="ctrl-val indicator-val">🥬 紫甘蓝汁</span>
+          <!-- 非阻塞 POE 猜想条 -->
+          <div id="predict-gate-mount"></div>
+
+          <!-- 生活化学探究目标状态条（胃酸抗酸 / 酸雨土壤修复） -->
+          <div id="life-scenario-banner" class="life-banner" hidden>
+            <div class="life-banner-head">
+              <strong id="life-banner-title">💊 生活化学目标</strong>
+              <span id="life-banner-range" class="life-range-tag">目标 pH 4.5–6.5</span>
             </div>
-            <div id="indicator-buttons" class="seg-group three" role="group" aria-label="选择酸碱指示剂"></div>
-            <p id="indicator-desc" class="mini-note"></p>
+            <div class="life-meter-track" aria-hidden="true">
+              <div id="life-meter-zone" class="life-meter-zone"></div>
+              <div id="life-meter-needle" class="life-meter-needle"></div>
+            </div>
+            <div id="life-banner-status" class="life-banner-status">准备开始中和调节...</div>
           </div>
 
-          <!-- 试管选择与滴加（篇章一 & 第 8 关） -->
-          <div id="ctrl-tubes" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🧫 选择试管并滴入指示剂</span>
-              <span id="tube-progress" class="ctrl-val">已检 0 / 3</span>
+          <div class="controls-stack">
+            <!-- 自由沙盒：7 种常见液体选择 -->
+            <div id="ctrl-sandbox-solutions" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🧪 倒入烧杯的初始液体</span>
+                <span id="sandbox-sol-val" class="ctrl-val">💧 纯净水</span>
+              </div>
+              <div id="sandbox-sol-grid" class="solution-grid" role="group" aria-label="选择实验液体"></div>
             </div>
-            <div id="tube-buttons" class="seg-group three" role="group" aria-label="选择试管"></div>
-            <button id="drip-indicator-btn" class="action-btn purple" type="button">💧 向当前试管滴入紫甘蓝汁</button>
+
+            <!-- 指示剂切换（紫甘蓝汁 / 石蕊试纸 / 酚酞） -->
+            <div id="ctrl-indicators" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🎨 切换酸碱指示剂</span>
+                <span id="indicator-val" class="ctrl-val indicator-val">🥬 紫甘蓝汁</span>
+              </div>
+              <div id="indicator-buttons" class="seg-group three" role="group" aria-label="选择酸碱指示剂"></div>
+              <p id="indicator-desc" class="mini-note"></p>
+            </div>
+
+            <!-- 试管选择与滴加（篇章一 & 第 8 关） -->
+            <div id="ctrl-tubes" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🧫 选择试管并滴入指示剂</span>
+                <span id="tube-progress" class="ctrl-val">已检 0 / 3</span>
+              </div>
+              <div id="tube-buttons" class="seg-group three" role="group" aria-label="选择试管"></div>
+              <button id="drip-indicator-btn" class="action-btn purple" type="button">💧 向当前试管滴入紫甘蓝汁</button>
+            </div>
+
+            <!-- 酸碱中和逐滴滴定台（篇章二 & 沙盒 & 生活实验） -->
+            <div id="ctrl-reagents" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">💧 逐滴滴加酸碱试剂</span>
+                <span id="drop-count-val" class="ctrl-val">已滴 0 滴</span>
+              </div>
+              <div id="reagent-buttons" class="reagent-grid" role="group" aria-label="滴加酸碱试剂"></div>
+              <div id="auto-titrate-row" class="auto-titrate-row" hidden>
+                <button id="half-drop-btn" class="mini-tool-btn" type="button">💧 +0.5 精细半滴</button>
+                <button id="auto-titrate-btn" class="mini-tool-btn accent" type="button">▶ 自动滴定 S 曲线</button>
+              </div>
+            </div>
+
+            <!-- 神秘液体酸碱性判定（第 3、4、8 关） -->
+            <div id="ctrl-classify" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🔍 登记神秘液体酸碱性结论</span>
+              </div>
+              <div id="classify-rows" class="classify-rows"></div>
+            </div>
+
+            <!-- 二氧化碳反应原料与装置控制（篇章三 & 沙盒 CO2） -->
+            <div id="ctrl-co2" class="control-group" hidden>
+              <div id="co2-apparatus-row" class="apparatus-row" hidden>
+                <button class="seg-btn active" type="button" data-apparatus="balloon">🎈 吹气球实验</button>
+                <button class="seg-btn" type="button" data-apparatus="candles">🕯️ 阶梯蜡烛实验</button>
+              </div>
+
+              <div class="ctrl-label-row">
+                <label for="soda-slider" class="ctrl-label">🥄 小苏打用量</label>
+                <span id="soda-val" class="ctrl-val co2-val">0 勺</span>
+              </div>
+              <div class="slider-row">
+                <button id="soda-dec" class="step-btn" type="button" aria-label="减少 1 勺小苏打">-1勺</button>
+                <input id="soda-slider" class="lab-slider soda-slider" type="range" min="0" max="5" step="1" value="0">
+                <button id="soda-inc" class="step-btn" type="button" aria-label="增加 1 勺小苏打">+1勺</button>
+              </div>
+
+              <div class="ctrl-label-row">
+                <label for="vinegar-slider" class="ctrl-label">🍶 白醋用量</label>
+                <span id="vinegar-val" class="ctrl-val co2-val">0 mL</span>
+              </div>
+              <div class="slider-row">
+                <button id="vinegar-dec" class="step-btn" type="button" aria-label="减少 10 毫升白醋">-10</button>
+                <input id="vinegar-slider" class="lab-slider vinegar-slider" type="range" min="0" max="100" step="10" value="0">
+                <button id="vinegar-inc" class="step-btn" type="button" aria-label="增加 10 毫升白醋">+10</button>
+              </div>
+
+              <div class="co2-action-row">
+                <button id="react-btn" class="action-btn orange" type="button">🧪 启动反应</button>
+                <button id="pour-btn" class="action-btn teal" type="button" hidden>🫗 倾倒二氧化碳</button>
+              </div>
+
+              <div id="co2-trial-log" class="trial-log" hidden>
+                <span id="trial-single-pill" class="trial-pill">⬜ 单种原料对照</span>
+                <span id="trial-both-pill" class="trial-pill">⬜ 小苏打+白醋混合</span>
+              </div>
+            </div>
+
+            <!-- 科学结论选择题（第 2、4、9、12 关） -->
+            <div id="ctrl-choice" class="control-group choice-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🔎 选出正确的科学原理</span>
+              </div>
+              <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学结论选项"></div>
+            </div>
           </div>
 
-          <!-- 酸碱中和逐滴滴定台（篇章二 & 沙盒） -->
-          <div id="ctrl-reagents" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">💧 逐滴滴加酸碱试剂</span>
-              <span id="drop-count-val" class="ctrl-val">已滴 0 滴</span>
-            </div>
-            <div id="reagent-buttons" class="reagent-grid" role="group" aria-label="滴加酸碱试剂"></div>
+          <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
+
+          <div class="helper-row">
+            <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
+            <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
           </div>
 
-          <!-- 神秘液体酸碱性判定（第 3、4、8 关） -->
-          <div id="ctrl-classify" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🔍 登记神秘液体酸碱性结论</span>
-            </div>
-            <div id="classify-rows" class="classify-rows"></div>
+          <div id="feedback-box" class="feedback-box" aria-live="polite">
+            动手操作化学试剂，观察试管、烧杯与气球蜡烛的神奇变化吧！
           </div>
 
-          <!-- 二氧化碳反应原料与装置控制（篇章三 & 沙盒 CO2） -->
-          <div id="ctrl-co2" class="control-group" hidden>
-            <div id="co2-apparatus-row" class="apparatus-row" hidden>
-              <button class="seg-btn active" type="button" data-apparatus="balloon">🎈 吹气球实验</button>
-              <button class="seg-btn" type="button" data-apparatus="candles">🕯️ 阶梯蜡烛实验</button>
+          <!-- 过关后展示的科学原理卡 / 自由实验实时科普卡 -->
+          <section id="science-card" class="science-card" hidden aria-live="polite">
+            <div class="science-card-head">
+              <span class="science-badge">📘 科学原理卡</span>
+              <strong id="science-title" class="science-title"></strong>
             </div>
+            <p id="science-body" class="science-body"></p>
+            <div id="science-formula" class="science-formula"></div>
+            <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+          </section>
+        </section>
 
-            <div class="ctrl-label-row">
-              <label for="soda-slider" class="ctrl-label">🥄 小苏打用量</label>
-              <span id="soda-val" class="ctrl-val co2-val">0 勺</span>
-            </div>
-            <div class="slider-row">
-              <button id="soda-dec" class="step-btn" type="button" aria-label="减少 1 勺小苏打">-1勺</button>
-              <input id="soda-slider" class="lab-slider soda-slider" type="range" min="0" max="5" step="1" value="0">
-              <button id="soda-inc" class="step-btn" type="button" aria-label="增加 1 勺小苏打">+1勺</button>
-            </div>
+        <!-- Tab 2: 滴定曲线与实验记录 -->
+        <section id="tab-pane-data" class="lk-rail-pane" aria-label="滴定曲线与实验数据记录">
+          <div id="titration-chart-mount"></div>
+          <div class="chart-guide-strip">
+            <span>📌 点时间栏「定格对照」可锁定当前滴定曲线 A，再换试剂对比强碱 vs 弱碱的 S 型跃迁！</span>
+          </div>
+          <div id="data-notebook-mount"></div>
+        </section>
 
-            <div class="ctrl-label-row">
-              <label for="vinegar-slider" class="ctrl-label">🍶 白醋用量</label>
-              <span id="vinegar-val" class="ctrl-val co2-val">0 mL</span>
+        <!-- Tab 3: 离子原理与生活实验 -->
+        <section id="tab-pane-guide" class="lk-rail-pane" aria-label="离子原理与生活化学实验">
+          <div class="guide-section">
+            <div class="guide-section-head">
+              <h3 class="guide-heading">🏡 生活化学探究实验台</h3>
+              <span class="guide-subtag">一键切换</span>
             </div>
-            <div class="slider-row">
-              <button id="vinegar-dec" class="step-btn" type="button" aria-label="减少 10 毫升白醋">-10</button>
-              <input id="vinegar-slider" class="lab-slider vinegar-slider" type="range" min="0" max="100" step="10" value="0">
-              <button id="vinegar-inc" class="step-btn" type="button" aria-label="增加 10 毫升白醋">+10</button>
-            </div>
-
-            <div class="co2-action-row">
-              <button id="react-btn" class="action-btn orange" type="button">🧪 启动反应</button>
-              <button id="pour-btn" class="action-btn teal" type="button" hidden>🫗 倾倒二氧化碳</button>
-            </div>
-
-            <div id="co2-trial-log" class="trial-log" hidden>
-              <span id="trial-single-pill" class="trial-pill">⬜ 单种原料对照</span>
-              <span id="trial-both-pill" class="trial-pill">⬜ 小苏打+白醋混合</span>
+            <div class="life-launcher-grid">
+              <button type="button" class="life-launch-card" data-launch-preset="antacid">
+                <span class="launch-icon">💊</span>
+                <span class="launch-body">
+                  <strong>胃酸过多与抗酸药片中和</strong>
+                  <small>pH 2.0 模拟胃酸 → 温和起泡缓冲至 pH 4.5–6.5</small>
+                </span>
+              </button>
+              <button type="button" class="life-launch-card" data-launch-preset="acidRain">
+                <span class="launch-icon">🌧️</span>
+                <span class="launch-body">
+                  <strong>酸雨土壤修复实验室</strong>
+                  <small>pH 4.2 酸化土壤 → 石灰水/草木灰精准救活嫩芽</small>
+                </span>
+              </button>
+              <button type="button" class="life-launch-card" data-launch-preset="ph">
+                <span class="launch-icon">🌈</span>
+                <span class="launch-body">
+                  <strong>标准 S 曲线酸碱滴定台</strong>
+                  <small>7 种常见液体 × 3 大指示剂 × 强弱碱对比</small>
+                </span>
+              </button>
             </div>
           </div>
 
-          <!-- 科学结论选择题（第 2、4、9、12 关） -->
-          <div id="ctrl-choice" class="control-group choice-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🔎 选出正确的科学原理</span>
+          <div class="guide-section ion-live-box">
+            <div class="guide-section-head">
+              <h3 class="guide-heading">⚛️ 当前溶液微观离子浓度</h3>
+              <span id="guide-ion-badge" class="guide-subtag mono">pH 7.00</span>
             </div>
-            <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学结论选项"></div>
+            <div class="ion-conc-grid">
+              <div class="ion-conc-cell acid">
+                <span class="ion-k">[H⁺] 氢离子</span>
+                <strong id="guide-h-conc" class="ion-v">1.0×10⁻⁷ M</strong>
+              </div>
+              <div class="ion-conc-cell base">
+                <span class="ion-k">[OH⁻] 氢氧根</span>
+                <strong id="guide-oh-conc" class="ion-v">1.0×10⁻⁷ M</strong>
+              </div>
+            </div>
+            <div class="ion-bar-wrap" aria-label="微观离子占比条">
+              <div id="guide-bar-h" class="ion-bar-seg h"></div>
+              <div id="guide-bar-h2o" class="ion-bar-seg h2o"></div>
+              <div id="guide-bar-oh" class="ion-bar-seg oh"></div>
+            </div>
+            <div id="guide-ion-caption" class="ion-bar-caption">红球 H⁺ 与蓝球 OH⁻ 数量相等，中和平衡为水分子 H₂O</div>
           </div>
-        </div>
 
-        <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
-
-        <div class="helper-row">
-          <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
-          <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
-        </div>
-
-        <div id="feedback-box" class="feedback-box" aria-live="polite">
-          动手操作化学试剂，观察试管、烧杯与气球蜡烛的神奇变化吧！
-        </div>
-
-        <!-- 过关后展示的科学原理卡 / 自由实验实时科普卡 -->
-        <section id="science-card" class="science-card" hidden aria-live="polite">
-          <div class="science-card-head">
-            <span class="science-badge">📘 科学原理卡</span>
-            <strong id="science-title" class="science-title"></strong>
-          </div>
-          <p id="science-body" class="science-body"></p>
-          <div id="science-formula" class="science-formula"></div>
-          <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+          <div id="ion-guide-cards" class="ion-guide-cards"></div>
         </section>
       </aside>
     </section>

@@ -10,17 +10,21 @@ export const SANDBOX_MODE = {
   id: 'sandbox',
   title: '自由实验台',
   icon: '🧪',
-  subtitle: '永久磁铁 · 2D 磁场线 · 屏蔽隔板 · 自制电磁铁自由探索',
-  description: '这里没有通关限制！你可以自由拖动双磁铁、切换小磁针阵与磁感线、测试 9 种常见材质、插入铁板隔挡磁场，或者切换自制电磁铁自由调节匝数、电池与极性！',
+  subtitle: '双磁铁铁屑场 · 法拉第电磁感应台 · 磁畴显微镜 · 磁屏蔽 · 电磁铁',
+  description: '这里没有通关限制！你可以拖动双磁铁并撒铁屑、在法拉第电磁感应实验台推拉磁铁点亮灯泡、打开磁畴放大镜观察微磁体排列，或自由调试磁屏蔽与自制电磁铁！',
   presets: [
-    { id: 'barField', label: '🧲 双磁铁与磁场线' },
-    { id: 'materials', label: '🔩 材质与隔板测试' },
-    { id: 'electromagnet', label: '⚡ 电磁铁工作台' },
+    { id: 'barField', label: '🧲 双磁铁与铁屑场' },
+    { id: 'faraday', label: '⚡ 法拉第电磁感应台' },
+    { id: 'domains', label: '🔬 磁畴微观放大镜' },
+    { id: 'materials', label: '🛡️ 材质与磁屏蔽' },
+    { id: 'electromagnet', label: '🏗️ 电磁铁工作台' },
   ],
   initialState: {
     preset: 'barField',
     showField: true,
     showLines: true,
+    showFilings: false,
+    showDomains: false,
     secondMagnet: true,
     barrierType: 'none',
     thicknessMm: 5,
@@ -29,6 +33,182 @@ export const SANDBOX_MODE = {
     hasIronCore: true,
     switchClosed: true,
     polarity: 1,
+    faradayTurns: 50,
+    faradayPolarity: 1,
+    faradayMagnetX: 165,
+  },
+};
+
+export const POE_QUESTIONS = {
+  1: {
+    prompt: '实验台上有铁钉、钢尺、镍币、铜币、铝片和木块，你猜磁铁会吸起哪些？',
+    options: [
+      { id: 'all_metals', label: '所有金属都会被吸住' },
+      { id: 'only_ferro', label: '只有铁、钢、镍等铁磁性金属会被吸住' },
+      { id: 'only_iron', label: '只有铁钉，其它都不会动' },
+    ],
+    correctId: 'only_ferro',
+    explain: '铜和铝虽是金属，但不是铁磁性材料，磁铁只吸引铁、钴、镍及其合金。',
+  },
+  2: {
+    prompt: '用回形针分别去碰条形磁铁的左端、中间和右端，哪里的吸力最大？',
+    options: [
+      { id: 'ends', label: '两端最强，中间最弱' },
+      { id: 'uniform', label: '整根磁铁处处一样强' },
+      { id: 'center', label: '正中间最强，两端较弱' },
+    ],
+    correctId: 'ends',
+    explain: '条形磁铁的磁感线集中在两端磁极，中间属于中性区，磁力最弱。',
+  },
+  3: {
+    prompt: '不碰小车，怎样才能隔空把装有磁铁的小车往前推走？',
+    options: [
+      { id: 'same_pole', label: '让相同的磁极面对面靠近' },
+      { id: 'diff_pole', label: '让不同的磁极面对面靠近' },
+      { id: 'impossible', label: '不碰到就推不动小车' },
+    ],
+    correctId: 'same_pole',
+    explain: '同极相斥会在空间中产生排斥推力，不需要接触也能推动小车前进！',
+  },
+  4: {
+    prompt: '在磁铁和回形针之间放上白纸、玻璃板或一槽清水，磁铁还能隔空吸住回形针吗？',
+    options: [
+      { id: 'pass', label: '能穿过纸、玻璃和清水继续吸引' },
+      { id: 'water_stop', label: '纸和玻璃能过，但水会挡住磁力' },
+      { id: 'all_stop', label: '只要有物体隔着就会彻底失效' },
+    ],
+    correctId: 'pass',
+    explain: '静磁场可以轻松穿透非磁性材料（纸、玻璃、塑料、水等）。',
+  },
+  5: {
+    prompt: '打开小磁针阵和磁感线后，你猜磁铁外部的磁感线箭头是怎样走的？',
+    options: [
+      { id: 'n_to_s', label: '从红 N 极出发，弯回蓝 S 极' },
+      { id: 's_to_n', label: '从蓝 S 极出发，直射红 N 极' },
+      { id: 'radial', label: '从磁铁中心向四周放射' },
+    ],
+    correctId: 'n_to_s',
+    explain: '外部磁感线始终由 N 极出发、弯曲回到 S 极，形成闭合回路。',
+  },
+  6: {
+    prompt: '一块没有涂颜色的神秘磁铁靠近小磁针时，如果小磁针红色 N 极尖头被吸了过来，这一端是？',
+    options: [
+      { id: 'south', label: '一定是 S 极（异极相吸）' },
+      { id: 'north', label: '一定是 N 极（同极相吸）' },
+      { id: 'cannot', label: '单靠小磁针无法判断' },
+    ],
+    correctId: 'south',
+    explain: '小磁针红头为 N 极，能把它吸引过来的未知磁极必是 S 极！',
+  },
+  7: {
+    prompt: '原本稳稳指北的指南针，如果把条形磁铁慢慢移近它，会发生什么？',
+    options: [
+      { id: 'deflect', label: '强局部磁场盖过地磁场，指针大幅偏转' },
+      { id: 'still_north', label: '指南针永远只认北方，不会偏转' },
+      { id: 'spin', label: '指针会一直高速不停旋转' },
+    ],
+    correctId: 'deflect',
+    explain: '磁铁近距离产生的磁场远强于地磁场，叠加后让指针明显偏转。',
+  },
+  8: {
+    prompt: '塑料板、玻璃板、铝板和厚铁板中，哪一种材料能做成“磁场隐身盾”挡住静磁场？',
+    options: [
+      { id: 'iron', label: '厚铁板（高导磁分流磁感线）' },
+      { id: 'aluminum', label: '铝板（金属都能挡磁场）' },
+      { id: 'glass', label: '厚玻璃板（透明但致密）' },
+    ],
+    correctId: 'iron',
+    explain: '铁磁性软铁板会把磁感线收进内部导走，形成有效的磁屏蔽！',
+  },
+  9: {
+    prompt: '给空心铜线圈通电后，再把一根铁钉插进线圈中心，磁力会发生怎样的变化？',
+    options: [
+      { id: 'huge_boost', label: '铁钉瞬间被磁化，磁力成倍暴涨' },
+      { id: 'weaker', label: '铁钉挡住磁场，磁力反而变小' },
+      { id: 'same', label: '插不插铁钉磁力都一样' },
+    ],
+    correctId: 'huge_boost',
+    explain: '铁芯内部的磁畴在线圈磁场下整齐排列，叠加出强大磁场！',
+  },
+  10: {
+    prompt: '想让自制电磁铁一口气吸起更多回形针，最有效的方法是？',
+    options: [
+      { id: 'turns_bats', label: '增加线圈匝数并串联更多节电池' },
+      { id: 'flip_bat', label: '把电池正负极倒过来装' },
+      { id: 'remove_core', label: '把中间的铁钉抽出来减轻重量' },
+    ],
+    correctId: 'turns_bats',
+    explain: '电磁铁磁力与线圈匝数和电流大小成正比，加匝加电池磁力大增！',
+  },
+  11: {
+    prompt: '如果不移动固定好的电磁铁，怎样才能让它的 N 极和 S 极瞬间对调？',
+    options: [
+      { id: 'flip_current', label: '调换电池正负极，改变电流方向' },
+      { id: 'more_bats', label: '多串联几节电池加大电流' },
+      { id: 'impossible', label: '电磁铁磁极固定不变，必须反装线圈' },
+    ],
+    correctId: 'flip_current',
+    explain: '电流方向决定电磁铁的磁极方向，正负极对调，N/S 极立刻反转！',
+  },
+  12: {
+    prompt: '大型废钢厂的电磁起重机把钢材运到卡车上方后，怎样让钢材精准掉进车厢？',
+    options: [
+      { id: 'cut_power', label: '断开电源开关，电流停止、磁性消失' },
+      { id: 'shake', label: '左右猛晃吊车把钢材甩下来' },
+      { id: 'more_turns', label: '增加线圈匝数把钢材推下去' },
+    ],
+    correctId: 'cut_power',
+    explain: '“通电有磁、断电消磁”正是电磁铁在工业起重中最大的优势！',
+  },
+  sandbox_faraday: {
+    prompt: '把条形磁铁推进铜线圈并停在里面不动，灵敏电流计和小灯泡会怎样？',
+    options: [
+      { id: 'only_moving', label: '推入时偏转亮灯，静止时立刻归零，拔出时反向偏转' },
+      { id: 'always_on', label: '只要磁铁停在线圈里，灯泡就会一直亮着' },
+      { id: 'never_on', label: '没有电池，怎么动都不会产生电流' },
+    ],
+    correctId: 'only_moving',
+    explain: '法拉第电磁感应定律：只有穿过线圈的磁通量发生变化（磁铁运动）时，才会产生感应电动势！',
+  },
+  sandbox_domains: {
+    prompt: '为什么平时桌上的普通铁钉吸不起回形针，一靠近磁铁就也能吸铁了？',
+    options: [
+      { id: 'align_domains', label: '平时铁钉内部磁畴杂乱抵消，靠近磁铁后磁畴整齐排队' },
+      { id: 'glue', label: '磁铁把胶水一样的磁性涂到了铁钉表面' },
+      { id: 'always_aligned', label: '铁钉内部磁畴一直都很整齐' },
+    ],
+    correctId: 'align_domains',
+    explain: '未磁化软铁内部的微小磁畴朝向杂乱、磁场相互抵消；外磁场让它们整齐定向，就显现出强磁性！',
+  },
+  sandbox_barField: {
+    prompt: '用霍尔高斯计从磁铁 N 极沿轴线向外拉开 2 倍距离，磁场强度 B(mT) 会怎样变化？',
+    options: [
+      { id: 'cube_decay', label: '衰减极快，远场接近变为原来的 1/8（1/r³）' },
+      { id: 'linear_decay', label: '均匀减半，变为原来的 1/2' },
+      { id: 'constant', label: '只要在实验室里磁场大小都一样' },
+    ],
+    correctId: 'cube_decay',
+    explain: '磁偶极子 N/S 两极在远处的磁场互相部分抵消，因此按 1/r³ 急速衰减！',
+  },
+  sandbox_materials: {
+    prompt: '拖动霍尔高斯计到隔板另一侧，哪种隔板会让实测磁场强度 B(mT) 骤降？',
+    options: [
+      { id: 'thick_iron', label: '加厚的铁板会让另一侧 B(mT) 大幅下降' },
+      { id: 'aluminum_sheet', label: '铝板比铁板屏蔽静磁场更强' },
+      { id: 'glass_sheet', label: '玻璃板能完全隔绝磁场' },
+    ],
+    correctId: 'thick_iron',
+    explain: '厚铁板高导磁分流磁感线，是唯一能显著屏蔽静磁场的常见板材。',
+  },
+  sandbox_electromagnet: {
+    prompt: '把电磁铁的线圈匝数翻倍（保持铁芯与电池节数不变），吸起回形针数量和柱状图高度会？',
+    options: [
+      { id: 'double', label: '磁力线性翻倍，柱状图高度约变为 2 倍' },
+      { id: 'unchanged', label: '电池没变，所以吸起数量完全不变' },
+      { id: 'less', label: '导线变长导致磁力反而变弱' },
+    ],
+    correctId: 'double',
+    explain: '在铁芯和电流不变时，电磁铁磁势与线圈匝数成正比！',
   },
 };
 

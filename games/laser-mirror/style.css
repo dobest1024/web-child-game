@@ -763,12 +763,231 @@ canvas:focus-visible {
 
 .helper-row {
   display: grid;
-  grid-template-columns: 1.2fr 1fr;
-  gap: 8px;
+  grid-template-columns: 1fr 1.15fr 0.8fr;
+  gap: 7px;
 }
 
 .helper-row.single {
-  grid-template-columns: 1fr;
+  grid-template-columns: 1.25fr 0.85fr;
+}
+
+.secondary-action-btn {
+  border: 1.5px solid rgba(56, 189, 248, 0.45);
+  background: rgba(14, 165, 233, 0.16);
+  color: #bae6fd;
+  border-radius: 11px;
+  padding: 8px 8px;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.secondary-action-btn:hover {
+  background: rgba(14, 165, 233, 0.28);
+  border-color: #7dd3fc;
+}
+
+/* LabKit 暗室光学工作台 Pro 扩展样式 */
+.time-controller-host {
+  width: 100%;
+}
+
+.seg-group.three {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.seg-group.two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.seg-group.two.compact .seg-btn {
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+.pro-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.pro-preset-grid.five {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.inline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mini-inline-btn {
+  border: 1px solid rgba(125, 211, 252, 0.45);
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+  border-radius: 7px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mini-inline-btn:hover {
+  background: rgba(56, 189, 248, 0.28);
+}
+
+.sandbox-telemetry {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 7px;
+  border-radius: 10px;
+}
+
+.tele-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+
+.tele-k {
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.tele-v {
+  font-size: 13px;
+  font-weight: 900;
+}
+
+.mini-telemetry-line {
+  padding: 6px 9px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 800;
+  font-family: var(--lk-mono, monospace);
+  text-align: center;
+  line-height: 1.4;
+}
+
+.pro-bench-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.pro-bench-card {
+  text-align: left;
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1.5px solid rgba(125, 211, 252, 0.3);
+  background: rgba(7, 13, 24, 0.78);
+  color: #eaf2ff;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 0.14s, background 0.14s, transform 0.08s;
+}
+
+.pro-bench-card:hover {
+  border-color: #38bdf8;
+  background: rgba(14, 116, 144, 0.28);
+  transform: translateY(-1px);
+}
+
+.pro-bench-card.active {
+  border-color: #fbbf24;
+  background: rgba(245, 158, 11, 0.18);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.35);
+}
+
+.pro-bench-title {
+  font-size: 13px;
+  font-weight: 900;
+  color: #f8fafc;
+}
+
+.pro-bench-desc {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #9eb4d4;
+}
+
+.sandbox-preset-btn.pro-pill {
+  border-color: rgba(56, 189, 248, 0.5);
+  background: rgba(14, 165, 233, 0.16);
+  color: #bae6fd;
+}
+
+.sandbox-preset-btn.pro-pill:hover {
+  background: rgba(14, 165, 233, 0.28);
+}
+
+.sandbox-preset-btn.active {
+  border-color: #fde047 !important;
+  background: rgba(245, 158, 11, 0.34) !important;
+  color: #ffffff !important;
+}
+
+.sandbox-preset-btn.pro-pill.active {
+  border-color: #7dd3fc !important;
+  background: linear-gradient(135deg, #0284c7 0%, #4f46e5 100%) !important;
+  color: #ffffff !important;
+}
+
+.guide-tips-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #c7d8f0;
+}
+
+/* 保持光学实验室标志性深蓝光学台与 LabKit Dark 主题协调 */
+html[data-lab-theme="dark"] .game-title {
+  background: linear-gradient(90deg, #7dd3fc 0%, #c084fc 50%, #fde047 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+html[data-lab-theme="dark"] .chap-btn.pro-tab {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+}
+
+html[data-lab-theme="dark"] .chap-btn.pro-tab.active {
+  background: linear-gradient(135deg, #0284c7 0%, #6366f1 100%);
+  border-color: #7dd3fc;
+  color: #ffffff;
+}
+
+@media (max-width: 480px) {
+  .pro-preset-grid.five {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .helper-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .helper-row #reset-btn {
+    grid-column: span 2;
+  }
 }
 
 .hint-btn {

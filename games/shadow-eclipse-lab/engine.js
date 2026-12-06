@@ -726,3 +726,452 @@ export function sanitizeProgress(raw, totalLevels = 12) {
   }
   return clean;
 }
+
+/* ==========================================================================
+   Pro Astronomy Extensions (23.5° 地轴倾斜四季太阳穹顶 & 本影/半影光线锥)
+   纯函数、零 DOM 依赖、严格保持向后兼容
+   ========================================================================== */
+
+export const AXIAL_TILT_DEG = 23.5;
+
+export const SUN_RADIUS_KM = 696340;
+export const EARTH_SUN_DIST_KM = 149597870;
+export const MOON_RADIUS_KM = 1737.4;
+export const EARTH_RADIUS_KM = 6371;
+export const PERIGEE_MOON_DIST_KM = 360000;
+export const MEAN_MOON_DIST_KM = 384400;
+export const APOGEE_MOON_DIST_KM = 405000;
+export const HYBRID_ECLIPSE_DIST_KM = 379600;
+
+export const SEASON_PRESETS = [
+  {
+    id: 'summer',
+    name: '夏至',
+    shortName: '夏至 (+23.5°)',
+    icon: '☀️',
+    declinationDeg: 23.5,
+    color: '#fbbf24',
+    dateText: '6月21日前后',
+    subsolarLabel: '直射北回归线 (23.5°N)',
+    summary: '太阳直射北回归线 (+23.5°)，北半球正午太阳最高、日晷影子最短、白昼最长。',
+  },
+  {
+    id: 'spring',
+    name: '春分',
+    shortName: '春分 (0°)',
+    icon: '🌸',
+    declinationDeg: 0,
+    color: '#34d399',
+    dateText: '3月20日前后',
+    subsolarLabel: '直射赤道 (0°)',
+    summary: '太阳直射赤道 (0°)，全球昼夜等长（12小时），太阳正东升起、正西落下。',
+  },
+  {
+    id: 'autumn',
+    name: '秋分',
+    shortName: '秋分 (0°)',
+    icon: '🍁',
+    declinationDeg: 0,
+    color: '#fb923c',
+    dateText: '9月23日前后',
+    subsolarLabel: '直射赤道 (0°)',
+    summary: '太阳再次直射赤道 (0°)，全球昼夜平分，此后太阳直射点继续向南移动。',
+  },
+  {
+    id: 'winter',
+    name: '冬至',
+    shortName: '冬至 (-23.5°)',
+    icon: '❄️',
+    declinationDeg: -23.5,
+    color: '#38bdf8',
+    dateText: '12月22日前后',
+    subsolarLabel: '直射南回归线 (23.5°S)',
+    summary: '太阳直射南回归线 (-23.5°)，北半球正午太阳最低、日晷影子最长、白昼最短（南半球相反）。',
+  },
+];
+
+export const LATITUDE_PRESETS = [
+  {
+    id: 'north40',
+    name: '北半球中纬 40°N',
+    shortName: '40°N 北纬',
+    icon: '🇨🇳',
+    latitudeDeg: 40,
+    hemisphere: 'N',
+    summary: '正午太阳永远在正南天空，日影始终指向正北；夏至影最短，冬至影最长。',
+  },
+  {
+    id: 'equator0',
+    name: '赤道 0°',
+    shortName: '0° 赤道',
+    icon: '🌴',
+    latitudeDeg: 0,
+    hemisphere: 'EQ',
+    summary: '春秋分正午太阳直射头顶 (90°) 几乎无影；夏至影朝正南，冬至影朝正北！',
+  },
+  {
+    id: 'south35',
+    name: '南半球 35°S',
+    shortName: '35°S 南纬',
+    icon: '🇦🇺',
+    latitudeDeg: -35,
+    hemisphere: 'S',
+    summary: '正午太阳永远在正北天空，日影反而指向正南；且 12 月冬至是南半球的盛夏！',
+  },
+];
+
+function formatClock24(hour = 12) {
+  const h = clamp(Number.isFinite(Number(hour)) ? Number(hour) : 12, 0, 24);
+  const totalMins = Math.round(h * 60);
+  const hh = Math.floor(totalMins / 60) % 24;
+  const mm = totalMins % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+export function azimuthToCompass(azimuthDeg = 0) {
+  const a = normalizeAngleDeg(azimuthDeg);
+  if (a >= 337.5 || a < 22.5) return '正北';
+  if (a < 67.5) return '东北';
+  if (a < 112.5) return '正东';
+  if (a < 157.5) return '东南';
+  if (a < 202.5) return '正南';
+  if (a < 247.5) return '西南';
+  if (a < 292.5) return '正西';
+  return '西北';
+}
+
+/**
+ * 球面天文学太阳高度角与方位角计算（考虑 23.5° 地轴倾斜赤纬与观测者纬度）：
+ * - hour: 地方太阳时 0..24（12.0 = 当地正午）
+ * - latitudeDeg: 观测纬度 -89.5..+89.5（北纬正，南纬负）
+ * - declinationDeg: 太阳赤纬 -23.5..+23.5（夏至 +23.5°，春秋分 0°，冬至 -23.5°）
+ * - 方位角遵循罗盘约定：0°=北, 90°=东, 180°=南, 270°=西
+ */
+export function computeSolarPosition(hour = 12, latitudeDeg = 40, declinationDeg = 0) {
+  let rawHour = hour;
+  let rawLat = latitudeDeg;
+  let rawDec = declinationDeg;
+  if (hour && typeof hour === 'object') {
+    rawHour = hour.hour ?? 12;
+    rawLat = hour.latitudeDeg ?? 40;
+    rawDec = hour.declinationDeg ?? 0;
+  }
+
+  const h = clamp(Number.isFinite(Number(rawHour)) ? Number(rawHour) : 12, 0, 24);
+  const lat = clamp(Number.isFinite(Number(rawLat)) ? Number(rawLat) : 40, -89.5, 89.5);
+  const dec = clamp(Number.isFinite(Number(rawDec)) ? Number(rawDec) : 0, -AXIAL_TILT_DEG, AXIAL_TILT_DEG);
+
+  const hourAngleDeg = (h - 12) * 15;
+  const hRad = (hourAngleDeg * Math.PI) / 180;
+  const latRad = (lat * Math.PI) / 180;
+  const decRad = (dec * Math.PI) / 180;
+
+  const sinAlt = clamp(
+    Math.sin(latRad) * Math.sin(decRad) + Math.cos(latRad) * Math.cos(decRad) * Math.cos(hRad),
+    -1,
+    1,
+  );
+  const altitudeDeg = roundTo((Math.asin(sinAlt) * 180) / Math.PI, 2);
+
+  // 本地 ENU (东-北-天顶) 单位方向向量
+  const east = -Math.cos(decRad) * Math.sin(hRad);
+  const north = Math.cos(latRad) * Math.sin(decRad) - Math.sin(latRad) * Math.cos(decRad) * Math.cos(hRad);
+  const up = sinAlt;
+
+  const horizLen = Math.hypot(east, north);
+  const isZenith = altitudeDeg >= 89.5;
+  const isAboveHorizon = altitudeDeg > 0.05;
+
+  const azimuthDeg = horizLen < 1e-6
+    ? (lat >= dec ? 180 : 0)
+    : roundTo(normalizeAngleDeg((Math.atan2(east, north) * 180) / Math.PI), 1);
+  const shadowAzimuthDeg = roundTo(normalizeAngleDeg(azimuthDeg + 180), 1);
+
+  const sunDirection = isZenith ? '天顶直射' : azimuthToCompass(azimuthDeg);
+  const shadowDirection = !isAboveHorizon
+    ? '日落无影'
+    : isZenith
+      ? '几乎无影'
+      : azimuthToCompass(shadowAzimuthDeg);
+
+  // 日出/日落时刻与白昼时长
+  const cosH0 = -Math.tan(latRad) * Math.tan(decRad);
+  let sunriseHour;
+  let sunsetHour;
+  let dayLengthHours;
+  if (cosH0 <= -1) {
+    sunriseHour = 0;
+    sunsetHour = 24;
+    dayLengthHours = 24;
+  } else if (cosH0 >= 1) {
+    sunriseHour = 12;
+    sunsetHour = 12;
+    dayLengthHours = 0;
+  } else {
+    const h0Deg = (Math.acos(cosH0) * 180) / Math.PI;
+    sunriseHour = roundTo(12 - h0Deg / 15, 2);
+    sunsetHour = roundTo(12 + h0Deg / 15, 2);
+    dayLengthHours = roundTo((2 * h0Deg) / 15, 2);
+  }
+
+  const noonAltitudeDeg = roundTo(Math.max(0, 90 - Math.abs(lat - dec)), 2);
+
+  return {
+    hour: roundTo(h, 2),
+    timeText: formatClock24(h),
+    latitudeDeg: roundTo(lat, 2),
+    declinationDeg: roundTo(dec, 2),
+    altitudeDeg,
+    azimuthDeg,
+    shadowAzimuthDeg,
+    isAboveHorizon,
+    isZenith,
+    sunDirection,
+    shadowDirection,
+    east: roundTo(east, 4),
+    north: roundTo(north, 4),
+    up: roundTo(up, 4),
+    noonAltitudeDeg,
+    sunriseHour,
+    sunsetHour,
+    dayLengthHours,
+  };
+}
+
+/**
+ * 计算全天 (06:00–18:00) 日晷影长与太阳高度角曲线：
+ * - 返回 U 形影长曲线点阵及正午最短影长/高度角/昼长摘要
+ */
+export function computeDailyShadowCurve(
+  latitudeDeg = 40,
+  declinationDeg = 0,
+  gnomonHeightCm = 100,
+  stepHours = 0.5,
+) {
+  let rawLat = latitudeDeg;
+  let rawDec = declinationDeg;
+  let rawGnomon = gnomonHeightCm;
+  let rawStep = stepHours;
+  if (latitudeDeg && typeof latitudeDeg === 'object') {
+    rawLat = latitudeDeg.latitudeDeg ?? 40;
+    rawDec = latitudeDeg.declinationDeg ?? 0;
+    rawGnomon = latitudeDeg.gnomonHeightCm ?? 100;
+    rawStep = latitudeDeg.stepHours ?? 0.5;
+  }
+
+  const lat = clamp(Number.isFinite(Number(rawLat)) ? Number(rawLat) : 40, -89.5, 89.5);
+  const dec = clamp(Number.isFinite(Number(rawDec)) ? Number(rawDec) : 0, -AXIAL_TILT_DEG, AXIAL_TILT_DEG);
+  const gnomonCm = clamp(Number.isFinite(Number(rawGnomon)) && Number(rawGnomon) > 0 ? Number(rawGnomon) : 100, 10, 500);
+  const step = clamp(Number.isFinite(Number(rawStep)) && Number(rawStep) > 0 ? Number(rawStep) : 0.5, 0.25, 2);
+
+  const shadowForPos = (pos) => {
+    if (!pos.isAboveHorizon) return { shadowLengthCm: null, chartShadowCm: null };
+    if (pos.isZenith) return { shadowLengthCm: 0, chartShadowCm: 0 };
+    const safeAltRad = (Math.max(pos.altitudeDeg, 1.0) * Math.PI) / 180;
+    const rawLen = gnomonCm / Math.tan(safeAltRad);
+    return {
+      shadowLengthCm: roundTo(rawLen, 1),
+      chartShadowCm: roundTo(Math.min(rawLen, gnomonCm * 5), 1),
+    };
+  };
+
+  const points = [];
+  for (let h = MIN_SOLAR_HOUR; h <= MAX_SOLAR_HOUR + 1e-6; h += step) {
+    const cleanH = roundTo(h, 2);
+    const pos = computeSolarPosition(cleanH, lat, dec);
+    const { shadowLengthCm, chartShadowCm } = shadowForPos(pos);
+    points.push({
+      hour: cleanH,
+      timeText: pos.timeText,
+      altitudeDeg: pos.altitudeDeg,
+      azimuthDeg: pos.azimuthDeg,
+      shadowAzimuthDeg: pos.shadowAzimuthDeg,
+      shadowDirection: pos.shadowDirection,
+      isAboveHorizon: pos.isAboveHorizon,
+      shadowLengthCm,
+      chartShadowCm,
+    });
+  }
+
+  const noonPos = computeSolarPosition(12, lat, dec);
+  const noonShadow = shadowForPos(noonPos);
+
+  return {
+    latitudeDeg: roundTo(lat, 2),
+    declinationDeg: roundTo(dec, 2),
+    gnomonHeightCm: roundTo(gnomonCm, 1),
+    noonAltitudeDeg: noonPos.altitudeDeg,
+    minShadowCm: noonShadow.shadowLengthCm,
+    noonShadowDirection: noonPos.shadowDirection,
+    sunriseHour: noonPos.sunriseHour,
+    sunsetHour: noonPos.sunsetHour,
+    dayLengthHours: noonPos.dayLengthHours,
+    points,
+  };
+}
+
+/**
+ * 将关卡滑块比例 (0.86..1.16) 与真实地月距离 (35万–41.5万 km) 双向无损映射：
+ * scale = 1.00 精确对应本影尖端触地临界距离 379,600 km！
+ */
+export function moonDistScaleToKm(scale = 1.0) {
+  const s = Number.isFinite(Number(scale)) ? Number(scale) : 1.0;
+  return clamp(Math.round(HYBRID_ECLIPSE_DIST_KM + (s - 1.0) * 210000), 350000, 415000);
+}
+
+export function moonDistKmToScale(km = MEAN_MOON_DIST_KM) {
+  const d = Number.isFinite(Number(km)) ? Number(km) : MEAN_MOON_DIST_KM;
+  return clamp(roundTo(1.0 + (d - HYBRID_ECLIPSE_DIST_KM) / 210000, 3), 0.86, 1.16);
+}
+
+/**
+ * 真实几何光学计算月球/地球本影锥与半影锥指标：
+ * - moonDistKm: 地心到月心距离（近地点 ~360,000 km → 远地点 ~405,000 km）
+ * - 精准揭示为何近地点发生日全食（本影尖端触地，r_umbra > 0）、远地点发生日环食（本影尖端悬空，地球落入伪本影区）
+ */
+export function computeEclipseConeMetrics(moonDistKm = MEAN_MOON_DIST_KM) {
+  const rawDist = moonDistKm && typeof moonDistKm === 'object'
+    ? (moonDistKm.moonDistKm ?? MEAN_MOON_DIST_KM)
+    : moonDistKm;
+  const distKm = clamp(Number.isFinite(Number(rawDist)) ? Number(rawDist) : MEAN_MOON_DIST_KM, 350000, 415000);
+
+  const dSunMoon = EARTH_SUN_DIST_KM - distKm;
+  const surfaceDistKm = distKm - EARTH_RADIUS_KM;
+
+  // 月球本影锥长度 L_u = R_m * D_sm / (R_s - R_m) ≈ 373,226 km
+  const umbraLengthKm = (MOON_RADIUS_KM * dSunMoon) / (SUN_RADIUS_KM - MOON_RADIUS_KM);
+  const signedUmbraRadiusKm = MOON_RADIUS_KM * ((umbraLengthKm - surfaceDistKm) / umbraLengthKm);
+  const umbraReachesEarth = umbraLengthKm >= surfaceDistKm;
+
+  const umbraRadiusKm = umbraReachesEarth ? roundTo(signedUmbraRadiusKm, 1) : 0;
+  const antumbraRadiusKm = umbraReachesEarth ? 0 : roundTo(-signedUmbraRadiusKm, 1);
+  const umbraShortfallKm = umbraReachesEarth ? 0 : Math.round(surfaceDistKm - umbraLengthKm);
+  const penumbraRadiusKm = roundTo(
+    MOON_RADIUS_KM + surfaceDistKm * ((SUN_RADIUS_KM + MOON_RADIUS_KM) / dSunMoon),
+    1,
+  );
+
+  // 地球表面观测太阳与月球的真实视直径（度）
+  const sunAngularDeg = roundTo(
+    (2 * Math.asin(SUN_RADIUS_KM / (EARTH_SUN_DIST_KM - EARTH_RADIUS_KM)) * 180) / Math.PI,
+    4,
+  );
+  const moonAngularDeg = roundTo(
+    (2 * Math.asin(MOON_RADIUS_KM / surfaceDistKm) * 180) / Math.PI,
+    4,
+  );
+  const apparentRatio = roundTo(moonAngularDeg / sunAngularDeg, 4);
+
+  // 地球本影与半影在月球轨道处的半径（月全食）
+  const earthUmbraLengthKm = Math.round((EARTH_RADIUS_KM * EARTH_SUN_DIST_KM) / (SUN_RADIUS_KM - EARTH_RADIUS_KM));
+  const earthUmbraRadiusAtMoonKm = roundTo(
+    EARTH_RADIUS_KM * Math.max(0, (earthUmbraLengthKm - distKm) / earthUmbraLengthKm),
+    1,
+  );
+  const earthPenumbraRadiusAtMoonKm = roundTo(
+    EARTH_RADIUS_KM + distKm * ((SUN_RADIUS_KM + EARTH_RADIUS_KM) / EARTH_SUN_DIST_KM),
+    1,
+  );
+
+  const eclipseKind = umbraReachesEarth ? 'total' : 'annular';
+  const eclipseLabel = umbraReachesEarth
+    ? '日全食（本影锥触达地球表面）'
+    : '日环食（本影尖端悬空 · 伪本影区）';
+
+  return {
+    moonDistKm: Math.round(distKm),
+    surfaceDistKm: Math.round(surfaceDistKm),
+    umbraLengthKm: Math.round(umbraLengthKm),
+    umbraReachesEarth,
+    umbraSignedRadiusKm: roundTo(signedUmbraRadiusKm, 1),
+    umbraRadiusKm,
+    antumbraRadiusKm,
+    umbraShortfallKm,
+    penumbraRadiusKm,
+    sunAngularDeg,
+    moonAngularDeg,
+    apparentRatio,
+    earthUmbraLengthKm,
+    earthUmbraRadiusAtMoonKm,
+    earthPenumbraRadiusAtMoonKm,
+    eclipseKind,
+    eclipseLabel,
+  };
+}
+
+/**
+ * 根据探针坐标判定当前所处光线锥区域：全光照区 / 半影区 / 本影区 / 伪本影区，并返回局部光照百分比。
+ */
+export function sampleShadowConeZone({
+  x = 0,
+  y = 0,
+  occluderX = 200,
+  occluderY = 190,
+  occluderR = 18,
+  umbraTipX = 480,
+  umbraTipY = 190,
+  penumbraSpreadSlope = 0.28,
+  isEarthShadow = false,
+  apparentRatio = 0.94,
+} = {}) {
+  const dx = x - occluderX;
+  if (dx < 0) {
+    return {
+      zone: 'sunlight',
+      label: '全光照区 (Sunlight)',
+      phenomenon: '无遮挡 · 满日光',
+      illuminationPct: 100,
+      accent: '#fbbf24',
+    };
+  }
+
+  const umbraLen = Math.max(1, umbraTipX - occluderX);
+  const axisY = occluderY + ((umbraTipY - occluderY) * dx) / umbraLen;
+  const dy = Math.abs(y - axisY);
+
+  const umbraHalfW = occluderR * (1 - dx / umbraLen);
+  const penumbraHalfW = occluderR + dx * Math.max(0.05, penumbraSpreadSlope);
+
+  if (umbraHalfW > 0 && dy <= umbraHalfW) {
+    return {
+      zone: 'umbra',
+      label: '本影区 (Umbra)',
+      phenomenon: isEarthShadow ? '月全食（大气折射红月亮）' : '日全食（太阳完全被遮）',
+      illuminationPct: isEarthShadow ? 2 : 0,
+      accent: isEarthShadow ? '#f87171' : '#c084fc',
+    };
+  }
+
+  if (umbraHalfW <= 0 && dy <= Math.abs(umbraHalfW)) {
+    const ringPct = clamp(Math.round((1 - Math.min(0.96, apparentRatio * apparentRatio)) * 100), 5, 28);
+    return {
+      zone: 'antumbra',
+      label: '伪本影区 (Antumbra)',
+      phenomenon: '日环食（可见耀眼金色火环）',
+      illuminationPct: ringPct,
+      accent: '#f59e0b',
+    };
+  }
+
+  if (dy <= penumbraHalfW) {
+    const innerEdge = Math.abs(umbraHalfW);
+    const bandWidth = Math.max(1, penumbraHalfW - innerEdge);
+    const frac = clamp((dy - innerEdge) / bandWidth, 0, 1);
+    const illum = Math.round(12 + frac * 83);
+    return {
+      zone: 'penumbra',
+      label: '半影区 (Penumbra)',
+      phenomenon: isEarthShadow ? '半影月食（月面微暗）' : '日偏食（太阳缺一口）',
+      illuminationPct: illum,
+      accent: '#38bdf8',
+    };
+  }
+
+  return {
+    zone: 'sunlight',
+    label: '全光照区 (Sunlight)',
+    phenomenon: '无食象（全光照）',
+    illuminationPct: 100,
+    accent: '#fbbf24',
+  };
+}

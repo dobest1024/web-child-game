@@ -1,9 +1,10 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-lab-theme="bench">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>水滴变形实验室 - 水的三态变化与水循环</title>
+  <title>水滴变形实验室 - 物态变化、潜热曲线与气压热学实验台</title>
+  <link rel="stylesheet" href="/portal/lab-kit/lab-kit.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -17,12 +18,12 @@
   </header>
 
   <main class="container">
-    <!-- 3 大篇章 + 自由实验台导航 -->
-    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章与自由实验台导航"></nav>
+    <!-- 3 大篇章 + 自由实验台与 Pro 热学新实验导航 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章与热学实验台导航"></nav>
     <!-- 当前篇章 4 关直选 -->
     <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
-    <!-- 自由实验台：六大物态变化实时图鉴 -->
-    <section id="sandbox-strip" class="sandbox-strip" hidden aria-label="六大物态变化探索图鉴"></section>
+    <!-- 自由实验台：六大物态变化实时图鉴 / 气压与干冰快捷栏 -->
+    <section id="sandbox-strip" class="sandbox-strip" hidden aria-label="物态变化探索图鉴与快捷实验条"></section>
 
     <section class="workspace">
       <!-- 左侧实验舞台 -->
@@ -36,7 +37,8 @@
         </div>
 
         <div class="canvas-frame">
-          <canvas id="stage-canvas" width="640" height="380" role="img" aria-label="水滴三态变化与微观水分子实验画布"></canvas>
+          <canvas id="stage-canvas" width="640" height="380" role="img" aria-label="水滴三态变化、气压沸点与干冰升华实验画布"></canvas>
+          <span id="canvas-drag-hint" class="canvas-hint-chip">✋ 可直接拖拽画布底部火焰/冰槽调温，或开启红外点温枪测温</span>
         </div>
 
         <div class="stage-tools">
@@ -47,115 +49,339 @@
             <span id="evap-badge" class="status-pill evap-pill" hidden>蒸发速度：0.00</span>
           </div>
         </div>
+
+        <!-- 仿真时间控制、定格对比曲线与红外点温枪工具栏 -->
+        <div id="timebar-mount"></div>
+
+        <!-- 非阻塞 POE 先猜一猜假设验证条 -->
+        <div id="predict-mount"></div>
       </div>
 
-      <!-- 右侧实验控制台 -->
+      <!-- 右侧三标签精密热学工作台 -->
       <aside class="control-card">
-        <div class="controls-header">
-          <h2 class="panel-title">🎛️ 实验调节台</h2>
-          <span class="shortcut-tip">←/→ 调温 · Enter 验证</span>
+        <div id="rail-tabs-mount"></div>
+
+        <!-- 标签页 1：温压操控 -->
+        <div id="rail-pane-control" class="lk-rail-pane">
+          <div class="controls-header">
+            <h2 class="panel-title">🎛️ 温压操控台</h2>
+            <span class="shortcut-tip">←/→ 调温 · Space 暂停 · Enter 验证</span>
+          </div>
+
+          <!-- OLED 实时热学仪表条 -->
+          <div class="sandbox-telemetry" aria-label="实时热学仪器读数">
+            <div class="tele-item">
+              <span id="tele-k1" class="tele-k">🌡️ 实时温度</span>
+              <strong id="tele-temp" class="tele-v orange">20.0 ℃</strong>
+            </div>
+            <div class="tele-item">
+              <span id="tele-k2" class="tele-k">🧭 气压 · 沸点</span>
+              <strong id="tele-pressure" class="tele-v cyan">1.00 atm · 100.0℃</strong>
+            </div>
+            <div class="tele-item">
+              <span id="tele-k3" class="tele-k">💧 当前物态</span>
+              <strong id="tele-phase" class="tele-v blue">液态水</strong>
+            </div>
+            <div class="tele-item">
+              <span id="tele-k4" class="tele-k">⚡ 分子热运动</span>
+              <strong id="tele-speed" class="tele-v green">636 m/s</strong>
+            </div>
+          </div>
+
+          <div class="controls-stack">
+            <!-- 自由实验台：三大热学装置切换 -->
+            <div id="ctrl-bench-mode" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🧪 热学实验装置切换</span>
+                <span id="bench-mode-val" class="ctrl-val teal-val">六态综合台</span>
+              </div>
+              <div class="seg-group three" role="group" aria-label="选择热学实验装置">
+                <button id="bench-classic-btn" class="seg-btn active" type="button" data-bench="classic">🧪 六态综合台</button>
+                <button id="bench-pressure-btn" class="seg-btn" type="button" data-bench="pressure">🏔️ 海拔气压台</button>
+                <button id="bench-dryice-btn" class="seg-btn" type="button" data-bench="dryice">🧊 干冰与白霜</button>
+              </div>
+            </div>
+
+            <!-- Pro 新实验①：海拔与气压沸点控制 -->
+            <div id="ctrl-pressure" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <label for="pressure-slider" class="ctrl-label">🧭 气压与海拔（沸点随气压变化）</label>
+                <span id="pressure-value" class="ctrl-val teal-val">1.00 atm · 100.0℃沸腾</span>
+              </div>
+              <div class="preset-row pressure-presets" role="group" aria-label="海拔与气压预设">
+                <button class="preset-btn altitude-btn" type="button" data-pressure="0.52">🏔️ 珠峰高原 0.52atm</button>
+                <button class="preset-btn altitude-btn active" type="button" data-pressure="1.00">🌊 海平面 1.00atm</button>
+                <button class="preset-btn altitude-btn" type="button" data-pressure="2.00">🍲 高压锅 2.00atm</button>
+              </div>
+              <div class="slider-row">
+                <button id="pressure-dec" class="step-btn" type="button" aria-label="降低气压 0.1 atm">-0.1</button>
+                <input id="pressure-slider" class="lab-slider sky-slider" type="range" min="0.35" max="2.20" step="0.01" value="1.00">
+                <button id="pressure-inc" class="step-btn" type="button" aria-label="升高气压 0.1 atm">+0.1</button>
+              </div>
+              <div id="pressure-meta-note" class="mini-note">
+                海拔约 0 m · 气压 101.3 kPa · 沸点 100.0℃（可定格海平面曲线后再切珠峰或高压锅对比！）
+              </div>
+            </div>
+
+            <!-- Pro 新实验②：干冰升华与凝华霜晶控制 -->
+            <div id="ctrl-dryice" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🧊 干冰升华 / 凝华白霜子模式</span>
+                <span id="dryice-mode-val" class="ctrl-val purple-val">干冰升华造雾</span>
+              </div>
+              <div class="seg-group two" role="group" aria-label="切换干冰升华与金属杯凝华霜晶">
+                <button id="dryice-sub-btn" class="seg-btn active" type="button" data-dryice-mode="sublimation">🌫️ 干冰升华(-78.5℃)</button>
+                <button id="dryice-frost-btn" class="seg-btn" type="button" data-dryice-mode="frost">❄️ 金属杯凝华白霜</button>
+              </div>
+
+              <!-- 干冰升华子面板 -->
+              <div id="dryice-sub-panel" class="sub-ctrl-stack">
+                <div class="ctrl-label-row">
+                  <span class="ctrl-label">⚪ 干冰颗粒（-78.5℃ 固态 CO₂）</span>
+                  <span id="pellet-value" class="ctrl-val purple-val">3 颗</span>
+                </div>
+                <div class="preset-row dryice-actions">
+                  <button id="pellet-add" class="preset-btn ice" type="button">＋ 投入干冰块</button>
+                  <button id="pellet-rem" class="preset-btn" type="button">− 取出干冰</button>
+                  <button id="dryice-medium-toggle" class="preset-btn fire" type="button">💧 介质：温水浴</button>
+                </div>
+                <div class="ctrl-label-row">
+                  <label for="medium-temp-slider" class="ctrl-label">🌡️ 容器水温 / 空气温度</label>
+                  <span id="medium-temp-value" class="ctrl-val warm-val">45℃</span>
+                </div>
+                <div class="slider-row">
+                  <button id="medium-temp-dec" class="step-btn" type="button">-5℃</button>
+                  <input id="medium-temp-slider" class="lab-slider" type="range" min="-20" max="80" step="1" value="45">
+                  <button id="medium-temp-inc" class="step-btn" type="button">+5℃</button>
+                </div>
+              </div>
+
+              <!-- 金属杯凝华霜晶子面板 -->
+              <div id="dryice-frost-panel" class="sub-ctrl-stack" hidden>
+                <div class="ctrl-label-row">
+                  <label for="cup-temp-slider" class="ctrl-label">🥶 金属杯冷却温度</label>
+                  <span id="cup-temp-value" class="ctrl-val cold">-14℃</span>
+                </div>
+                <div class="slider-row">
+                  <button id="cup-temp-dec" class="step-btn" type="button">-3℃</button>
+                  <input id="cup-temp-slider" class="lab-slider sky-slider" type="range" min="-25" max="20" step="1" value="-14">
+                  <button id="cup-temp-inc" class="step-btn" type="button">+3℃</button>
+                </div>
+                <div class="ctrl-label-row">
+                  <label for="humidity-slider" class="ctrl-label">💧 室内空气湿度</label>
+                  <span id="humidity-value" class="ctrl-val teal-val">80%</span>
+                </div>
+                <div class="slider-row">
+                  <button id="humidity-dec" class="step-btn" type="button">-10%</button>
+                  <input id="humidity-slider" class="lab-slider sky-slider" type="range" min="20" max="95" step="5" value="80">
+                  <button id="humidity-inc" class="step-btn" type="button">+10%</button>
+                </div>
+                <div class="preset-row">
+                  <button class="preset-btn ice frost-preset" type="button" data-cup="-18" data-hum="85">❄️ -18℃ 浓白霜</button>
+                  <button class="preset-btn frost-preset" type="button" data-cup="4" data-hum="80">💧 +4℃ 结露珠</button>
+                  <button class="preset-btn frost-preset" type="button" data-cup="18" data-hum="35">☀️ +18℃ 干燥</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 主温度控制 -->
+            <div id="ctrl-temp" class="control-group">
+              <div class="ctrl-label-row">
+                <label id="temp-label" for="temp-slider" class="ctrl-label">🌡️ 烧杯温度</label>
+                <span id="temp-value" class="ctrl-val temp-val">20℃</span>
+              </div>
+              <div class="slider-row">
+                <button id="temp-dec" class="step-btn" type="button" aria-label="降低温度 5 度">-5℃</button>
+                <input id="temp-slider" class="lab-slider" type="range" min="-20" max="120" step="1" value="20">
+                <button id="temp-inc" class="step-btn" type="button" aria-label="升高温度 5 度">+5℃</button>
+              </div>
+              <div id="temp-presets" class="preset-row">
+                <button id="preset-ice" class="preset-btn ice" type="button">🧊 冰块降温</button>
+                <button id="preset-room" class="preset-btn" type="button">💧 常温 25℃</button>
+                <button id="preset-fire" class="preset-btn fire" type="button">🔥 酒精灯加热</button>
+              </div>
+            </div>
+
+            <!-- 一键潜热扫描器（自动升温测潜热 / 自动降温测凝固） -->
+            <div id="ctrl-sweep" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">📈 一键潜热曲线扫描（观察 0℃ / 沸点水平平台）</span>
+                <span id="sweep-status-val" class="ctrl-val">待机</span>
+              </div>
+              <div class="preset-row sweep-row">
+                <button id="sweep-heat-btn" class="preset-btn fire" type="button">🔥 自动升温测潜热</button>
+                <button id="sweep-cool-btn" class="preset-btn ice" type="button">❄️ 自动降温测凝固</button>
+                <button id="sweep-stop-btn" class="preset-btn" type="button">⏹ 停止扫描</button>
+              </div>
+            </div>
+
+            <!-- 次温度控制（高空 / 冷玻璃盖 / 可乐罐 / 室外气温） -->
+            <div id="ctrl-sky" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <label id="sky-label" for="sky-slider" class="ctrl-label">❄️ 高空温度</label>
+                <span id="sky-value" class="ctrl-val sky-val">20℃</span>
+              </div>
+              <div class="slider-row">
+                <button id="sky-dec" class="step-btn" type="button" aria-label="降低冷面或高空温度 5 度">-5℃</button>
+                <input id="sky-slider" class="lab-slider sky-slider" type="range" min="-20" max="45" step="1" value="20">
+                <button id="sky-inc" class="step-btn" type="button" aria-label="升高冷面或高空温度 5 度">+5℃</button>
+              </div>
+            </div>
+
+            <!-- 风力控制 -->
+            <div id="ctrl-wind" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🌬️ 空气流动（风力）</span>
+                <span id="wind-value" class="ctrl-val wind-val">0 级 无风</span>
+              </div>
+              <div id="wind-buttons" class="seg-group" role="group" aria-label="选择风力档位">
+                <button class="seg-btn" type="button" data-wind="0">0 无风</button>
+                <button class="seg-btn" type="button" data-wind="1">1 微风</button>
+                <button class="seg-btn" type="button" data-wind="2">2 和风</button>
+                <button class="seg-btn" type="button" data-wind="3">3 强风</button>
+              </div>
+            </div>
+
+            <!-- 展开面积控制 -->
+            <div id="ctrl-area" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">📐 展开面积</span>
+                <span id="area-value" class="ctrl-val area-val">叠成团（小）</span>
+              </div>
+              <div id="area-buttons" class="seg-group three" role="group" aria-label="选择展开面积">
+                <button class="seg-btn" type="button" data-area="1">叠成团</button>
+                <button class="seg-btn" type="button" data-area="2">半展开</button>
+                <button class="seg-btn" type="button" data-area="3">完全展开</button>
+              </div>
+            </div>
+
+            <!-- 生活侦探科学原理选择 -->
+            <div id="ctrl-choice" class="control-group choice-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🔎 选出正确的科学原理</span>
+              </div>
+              <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学原理解释选项"></div>
+            </div>
+          </div>
+
+          <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
+
+          <div id="helper-row" class="helper-row">
+            <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
+            <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
+          </div>
+
+          <section id="sandbox-callout" class="sandbox-callout" hidden aria-live="polite">
+            <div class="sandbox-callout-head">
+              <span id="sandbox-callout-badge" class="sandbox-callout-badge">🧪 自由实验实况</span>
+              <strong id="sandbox-callout-title" class="sandbox-callout-title">自由调节参数观察物态变化</strong>
+            </div>
+            <p id="sandbox-callout-body" class="sandbox-callout-body">
+              拖动温度（-30℃~130℃）、高空冷面、风力或展开面积，试试触发全部 6 种物态变化！
+            </p>
+            <div id="sandbox-callout-formula" class="sandbox-callout-formula">💧 当前：液态水 · 22℃</div>
+          </section>
+
+          <div id="feedback-box" class="feedback-box" aria-live="polite">
+            动手调节实验装置，观察宏观现象与右侧微观水分子放大镜的变化吧！
+          </div>
+
+          <!-- 过关后展示的科学小卡片 -->
+          <section id="science-card" class="science-card" hidden aria-live="polite">
+            <div class="science-card-head">
+              <span class="science-badge">📘 科学小卡片</span>
+              <strong id="science-title" class="science-title"></strong>
+            </div>
+            <p id="science-body" class="science-body"></p>
+            <div id="science-formula" class="science-formula"></div>
+            <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+          </section>
         </div>
 
-        <div class="controls-stack">
-          <!-- 主温度控制 -->
-          <div id="ctrl-temp" class="control-group">
+        <!-- 标签页 2：潜热曲线与记录 -->
+        <div id="rail-pane-data" class="lk-rail-pane lk-pane-hidden">
+          <div class="data-sweep-card">
             <div class="ctrl-label-row">
-              <label id="temp-label" for="temp-slider" class="ctrl-label">🌡️ 烧杯温度</label>
-              <span id="temp-value" class="ctrl-val temp-val">20℃</span>
+              <span class="ctrl-label">📈 T–t 加热/冷却潜热平台实验</span>
+              <span id="plateau-pill" class="ctrl-val">实时监测</span>
             </div>
-            <div class="slider-row">
-              <button id="temp-dec" class="step-btn" type="button" aria-label="降低温度 5 度">-5℃</button>
-              <input id="temp-slider" class="lab-slider" type="range" min="-20" max="120" step="1" value="20">
-              <button id="temp-inc" class="step-btn" type="button" aria-label="升高温度 5 度">+5℃</button>
+            <div class="preset-row sweep-row">
+              <button id="data-sweep-heat" class="preset-btn fire" type="button">🔥 自动升温测潜热</button>
+              <button id="data-sweep-cool" class="preset-btn ice" type="button">❄️ 自动降温测凝固</button>
+              <button id="data-pin-curve" class="preset-btn" type="button">📌 定格对比曲线</button>
             </div>
-            <div id="temp-presets" class="preset-row">
-              <button id="preset-ice" class="preset-btn ice" type="button">🧊 冰块降温</button>
-              <button id="preset-room" class="preset-btn" type="button">💧 常温 25℃</button>
-              <button id="preset-fire" class="preset-btn fire" type="button">🔥 酒精灯加热</button>
+            <div id="plateau-status-bar" class="plateau-status-bar">
+              💡 点击「🔥 自动升温测潜热」，观察 0℃ 冰水共存熔化平台与沸点气液共存水平平台；定格海平面 100℃ 曲线后切换珠峰或高压锅即可同图对比！
             </div>
           </div>
 
-          <!-- 次温度控制（高空 / 冷玻璃盖 / 可乐罐 / 室外气温） -->
-          <div id="ctrl-sky" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <label id="sky-label" for="sky-slider" class="ctrl-label">❄️ 高空温度</label>
-              <span id="sky-value" class="ctrl-val sky-val">20℃</span>
-            </div>
-            <div class="slider-row">
-              <button id="sky-dec" class="step-btn" type="button" aria-label="降低冷面或高空温度 5 度">-5℃</button>
-              <input id="sky-slider" class="lab-slider sky-slider" type="range" min="-20" max="45" step="1" value="20">
-              <button id="sky-inc" class="step-btn" type="button" aria-label="升高冷面或高空温度 5 度">+5℃</button>
-            </div>
-          </div>
-
-          <!-- 风力控制 -->
-          <div id="ctrl-wind" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🌬️ 空气流动（风力）</span>
-              <span id="wind-value" class="ctrl-val wind-val">0 级 无风</span>
-            </div>
-            <div id="wind-buttons" class="seg-group" role="group" aria-label="选择风力档位">
-              <button class="seg-btn" type="button" data-wind="0">0 无风</button>
-              <button class="seg-btn" type="button" data-wind="1">1 微风</button>
-              <button class="seg-btn" type="button" data-wind="2">2 和风</button>
-              <button class="seg-btn" type="button" data-wind="3">3 强风</button>
-            </div>
-          </div>
-
-          <!-- 展开面积控制 -->
-          <div id="ctrl-area" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">📐 展开面积</span>
-              <span id="area-value" class="ctrl-val area-val">叠成团（小）</span>
-            </div>
-            <div id="area-buttons" class="seg-group three" role="group" aria-label="选择展开面积">
-              <button class="seg-btn" type="button" data-area="1">叠成团</button>
-              <button class="seg-btn" type="button" data-area="2">半展开</button>
-              <button class="seg-btn" type="button" data-area="3">完全展开</button>
-            </div>
-          </div>
-
-          <!-- 生活侦探科学原理选择 -->
-          <div id="ctrl-choice" class="control-group choice-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🔎 选出正确的科学原理</span>
-            </div>
-            <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学原理解释选项"></div>
-          </div>
+          <div id="curve-chart-mount"></div>
+          <div id="notebook-mount"></div>
         </div>
 
-        <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
-
-        <div id="helper-row" class="helper-row">
-          <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
-          <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
-        </div>
-
-        <section id="sandbox-callout" class="sandbox-callout" hidden aria-live="polite">
-          <div class="sandbox-callout-head">
-            <span id="sandbox-callout-badge" class="sandbox-callout-badge">🧪 自由实验实况</span>
-            <strong id="sandbox-callout-title" class="sandbox-callout-title">自由调节四项参数观察三态变化</strong>
+        <!-- 标签页 3：物态原理与新实验 -->
+        <div id="rail-pane-guide" class="lk-rail-pane lk-pane-hidden">
+          <div class="guide-ref-card pro-launch-card">
+            <div class="guide-ref-title">🚀 一键启动 Pro 热学新实验</div>
+            <div class="pro-launch-grid">
+              <button id="launch-pressure-btn" class="pro-launch-btn" type="button">
+                <strong>🏔️ 海拔与气压沸点实验室</strong>
+                <span>珠峰 5500m (82.6℃) · 海平面 (100.0℃) · 高压锅 (120.3℃)</span>
+              </button>
+              <button id="launch-dryice-btn" class="pro-launch-btn" type="button">
+                <strong>🧊 干冰升华与凝华霜晶台</strong>
+                <span>-78.5℃ 固态 CO₂ 跳过液态造冷雾 · 金属杯凝华六角白霜</span>
+              </button>
+              <button id="launch-classic-btn" class="pro-launch-btn" type="button">
+                <strong>🧪 六大物态变化自由工作台</strong>
+                <span>-30℃~130℃ 全温区 · 一键扫描熔化/沸腾双潜热平台</span>
+              </button>
+            </div>
           </div>
-          <p id="sandbox-callout-body" class="sandbox-callout-body">
-            拖动温度（-30℃~130℃）、高空冷面、风力或展开面积，试试触发全部 6 种物态变化！
-          </p>
-          <div id="sandbox-callout-formula" class="sandbox-callout-formula">💧 当前：液态水 · 22℃</div>
-        </section>
 
-        <div id="feedback-box" class="feedback-box" aria-live="polite">
-          动手调节实验装置，观察宏观现象与右侧微观水分子放大镜的变化吧！
-        </div>
-
-        <!-- 过关后展示的科学小卡片 -->
-        <section id="science-card" class="science-card" hidden aria-live="polite">
-          <div class="science-card-head">
-            <span class="science-badge">📘 科学小卡片</span>
-            <strong id="science-title" class="science-title"></strong>
+          <div class="guide-oled-card">
+            <div class="guide-card-title">📐 热学与物态变化核心规律</div>
+            <div class="guide-formula-list">
+              <div class="guide-formula-row">
+                <span class="gf-name">吸热三大变化</span>
+                <code class="gf-eq">融化(固→液) · 汽化(液→气) · 升华(固→气)</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">放热三大变化</span>
+                <code class="gf-eq">凝固(液→固) · 液化(气→液) · 凝华(气→固)</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">潜热温度平台</span>
+                <code class="gf-eq">Q = m·L（相变吸放热但 T 保持不变）</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">气压与沸点</span>
+                <code class="gf-eq">气压↓ → 沸点↓ · 气压↑ → 沸点↑</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">干冰升华点</span>
+                <code class="gf-eq">CO₂(s) —(-78.5℃常压)→ CO₂(g)</code>
+              </div>
+            </div>
           </div>
-          <p id="science-body" class="science-body"></p>
-          <div id="science-formula" class="science-formula"></div>
-          <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
-        </section>
+
+          <div class="guide-ref-card">
+            <div class="guide-ref-title">🧭 气压-海拔-水的沸点速查表</div>
+            <div class="guide-ref-grid">
+              <div class="ref-chip cold"><span>🏔️ 5500m 珠峰高原</span><strong>0.52 atm · 82.6℃</strong></div>
+              <div class="ref-chip cold"><span>⛺ 4700m 高山营地</span><strong>0.57 atm · 85.0℃</strong></div>
+              <div class="ref-chip"><span>🌊 0m 标准海平面</span><strong>1.00 atm · 100.0℃</strong></div>
+              <div class="ref-chip hot"><span>🍲 密闭高压锅</span><strong>2.00 atm · 120.3℃</strong></div>
+            </div>
+          </div>
+
+          <div class="guide-ref-card">
+            <div class="guide-ref-title">📘 已解锁关卡科学小卡片</div>
+            <div id="guide-science-list" class="guide-science-list">
+              <div class="guide-empty">完成任意关卡后，对应的物态变化科学卡片会自动收录于此，方便随时复习对照！</div>
+            </div>
+          </div>
+        </div>
       </aside>
     </section>
   </main>

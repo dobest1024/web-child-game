@@ -1,7 +1,20 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { solveGears, canMesh, calculateStars, sanitizeProgress, GEAR_TYPES } from '../engine.js';
-import { LEVELS } from '../levels.js';
+import {
+  solveGears,
+  canMesh,
+  calculateStars,
+  sanitizeProgress,
+  GEAR_TYPES,
+  computeGearRatio,
+  computeOutputRpm,
+  computeOutputTorque,
+  computeCompoundRatio,
+  rpmToRadPerSec,
+  formatRatioLabel,
+  computeBeltTangents,
+} from '../engine.js';
+import { LEVELS, CHAPTERS, LEVEL_POE, SANDBOX_PRESETS } from '../levels.js';
 
 describe('Gear Lab Engine', () => {
   it('correctly calculates meshing distances between gear types', () => {
@@ -107,4 +120,134 @@ it('does not ignore an unfilled target or accept an overspeed reduction gear', (
   ];
   assert.equal(solveGears(pegs).solved, false);
   assert.equal(solveGears([...pegs.map(p => ({...p, targetReq: {}})), { id: 'missing', x: 300, y: 0, isTarget: true }]).solved, false);
+});
+
+describe('Pro Mechanical Physics Formulas & Sandbox Transmission', () => {
+  it('computes exact gear ratio i = N_out / N_in, output RPM, and torque amplification', () => {
+    // 12T driving 24T => i = 2.0 (2:1 reduction), omega_out = -0.5 * omega_in, torque = 2.0 * torque_in
+    assert.equal(computeGearRatio(12, 24), 2);
+    assert.equal(computeOutputRpm(60, 12, 24, 'mesh'), -30);
+    assert.equal(computeOutputTorque(10, 12, 24), 20);
+    assert.equal(formatRatioLabel(2), '2 : 1');
+
+    // 24T driving 8T => i = 1/3 (1:3 speedup), omega_out = -3 * omega_in, torque = 1/3 * torque_in
+    assert.ok(Math.abs(computeGearRatio(24, 8) - 1 / 3) < 1e-9);
+    assert.ok(Math.abs(computeOutputRpm(30, 24, 8, 'mesh') - (-90)) < 1e-9);
+    assert.ok(Math.abs(computeOutputTorque(12, 24, 8) - 4) < 1e-9);
+    assert.equal(formatRatioLabel(1 / 3), '1 : 3');
+
+    // Belt drive preserves rotation direction (+omega_in * N_in / N_out)
+    assert.equal(computeOutputRpm(60, 24, 12, 'belt'), 120);
+    assert.equal(computeOutputRpm(-60, 16, 8, 'belt'), -120);
+
+    // Angular velocity conversion: 60 RPM == 2*pi rad/s
+    assert.ok(Math.abs(rpmToRadPerSec(60) - Math.PI * 2) < 1e-9);
+  });
+
+  it('computes compound shaft total gear ratio i_total = prod(N_out_k / N_in_k)', () => {
+    // 6:1 speed reducer: (8 -> 24) coaxial (12 -> 24) => i = 3 * 2 = 6
+    const reducerRatio = computeCompoundRatio([
+      { nIn: 8, nOut: 24 },
+      { nIn: 12, nOut: 24 },
+    ]);
+    assert.equal(reducerRatio, 6);
+
+    // 1:6 speed accelerator: (24 -> 8) coaxial (24 -> 12) => i = (1/3) * (1/2) = 1/6
+    const accelRatio = computeCompoundRatio([
+      { nIn: 24, nOut: 8 },
+      { nIn: 24, nOut: 12 },
+    ]);
+    assert.ok(Math.abs(accelRatio - 1 / 6) < 1e-9);
+  });
+
+  it('solves belt drive same-direction transmission between non-touching shafts', () => {
+    const pegs = [
+      { id: 'm', x: 120, y: 200, isMotor: true, motorDir: 1 },
+      { id: 'p2', x: 340, y: 200, isOutput: true },
+    ];
+    const result = solveGears(
+      pegs,
+      { m: 'L', p2: 'S' }, // 24T -> 12T over belt
+      { motorRpm: 60, belts: [{ from: 'm', to: 'p2' }] },
+    );
+    assert.equal(result.jammed, false);
+    assert.equal(result.gearStates.p2.dir, 1); // SAME direction as motor!
+    assert.ok(Math.abs(result.gearStates.p2.rpm - 120) < 1e-6);
+    assert.ok(Math.abs(result.gearStates.p2.gearRatio - 0.5) < 1e-6);
+    assert.ok(Math.abs(result.gearStates.p2.torqueMultiplier - 0.5) < 1e-6);
+    assert.equal(result.summary.dirRelation, '同向');
+    assert.equal(result.summary.hasBelt, true);
+
+    // External belt tangents should compute cleanly
+    const tangents = computeBeltTangents(pegs[0], GEAR_TYPES.L.radius, pegs[1], GEAR_TYPES.S.radius);
+    assert.ok(tangents && tangents.top && tangents.bottom);
+  });
+
+  it('detects kinematic jam when direct mesh and open belt connect the same two gears', () => {
+    const pegs = [
+      { id: 'm', x: 100, y: 200, isMotor: true, motorDir: 1 },
+      { id: 'b', x: 190, y: 200 }, // dist = 90 = L(60) + S(30) => direct mesh (opposite dir)
+    ];
+    const result = solveGears(
+      pegs,
+      { m: 'L', b: 'S' },
+      { motorRpm: 60, belts: [{ from: 'm', to: 'b' }] }, // open belt demands same dir!
+    );
+    assert.equal(result.jammed, true);
+    assert.match(result.jamReason, /皮带/);
+  });
+
+  it('solves 2-plane coaxial compound gear train for 6:1 reducer and 1:6 accelerator', () => {
+    const accelPreset = SANDBOX_PRESETS.find((p) => p.id === 'accelerator');
+    const accelRes = solveGears(accelPreset.pegs, accelPreset.placedGears, {
+      motorRpm: accelPreset.motorRpm,
+      compoundGears: accelPreset.compoundGears,
+      gearLayers: accelPreset.gearLayers,
+      belts: accelPreset.belts,
+    });
+    assert.equal(accelRes.jammed, false);
+    assert.equal(accelRes.summary.hasCompound, true);
+    assert.equal(accelRes.summary.dirRelation, '同向');
+    assert.ok(Math.abs(accelRes.summary.outputRpm - accelPreset.motorRpm * 6) < 1e-6);
+    assert.ok(Math.abs(accelRes.summary.totalRatio - 1 / 6) < 1e-6);
+    assert.ok(Math.abs(accelRes.summary.torqueMultiplier - 1 / 6) < 1e-6);
+
+    const reducerPreset = SANDBOX_PRESETS.find((p) => p.id === 'reducer');
+    const reducerRes = solveGears(reducerPreset.pegs, reducerPreset.placedGears, {
+      motorRpm: reducerPreset.motorRpm,
+      compoundGears: reducerPreset.compoundGears,
+      gearLayers: reducerPreset.gearLayers,
+      belts: reducerPreset.belts,
+    });
+    assert.equal(reducerRes.jammed, false);
+    assert.equal(reducerRes.summary.hasCompound, true);
+    assert.equal(reducerRes.summary.dirRelation, '同向');
+    assert.ok(Math.abs(reducerRes.summary.outputRpm - reducerPreset.motorRpm / 6) < 1e-6);
+    assert.ok(Math.abs(reducerRes.summary.totalRatio - 6) < 1e-6);
+    assert.ok(Math.abs(reducerRes.summary.torqueMultiplier - 6) < 1e-6);
+
+    const beltPreset = SANDBOX_PRESETS.find((p) => p.id === 'belt');
+    const beltRes = solveGears(beltPreset.pegs, beltPreset.placedGears, {
+      motorRpm: beltPreset.motorRpm,
+      compoundGears: beltPreset.compoundGears,
+      gearLayers: beltPreset.gearLayers,
+      belts: beltPreset.belts,
+    });
+    assert.equal(beltRes.jammed, false);
+    assert.equal(beltRes.summary.hasBelt, true);
+    assert.equal(beltRes.summary.dirRelation, '同向');
+    // 24T -> 12T (120 RPM) -> 16T (90 RPM)
+    assert.ok(Math.abs(beltRes.gearStates.sb_2.rpm - 120) < 1e-6);
+    assert.ok(Math.abs(beltRes.gearStates.sb_3.rpm - 90) < 1e-6);
+  });
+
+  it('verifies chapters cover all 12 levels and every level has a POE prediction prompt', () => {
+    const covered = CHAPTERS.flatMap((c) => c.levelIndices);
+    assert.equal(covered.length, 12);
+    assert.equal(new Set(covered).size, 12);
+    for (const lvl of LEVELS) {
+      const poe = LEVEL_POE[lvl.id];
+      assert.ok(poe && poe.prompt && poe.options.length >= 2 && poe.correctId, `Level ${lvl.id} POE`);
+    }
+  });
 });

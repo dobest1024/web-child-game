@@ -402,24 +402,109 @@ export function tempBellCurve(tempC = 25) {
   return roundTo(0.04 + eased * 0.91, 3);
 }
 
+export const LIGHT_SPECTRUMS = {
+  white: {
+    id: 'white',
+    label: '全光谱白光',
+    shortLabel: '白光 全谱',
+    emoji: '☀️',
+    wavelengthNm: 550,
+    wavelengthLabel: '400–700nm',
+    ratePct: 100,
+    efficiency: 1.0,
+    absorbedPct: 86,
+    reflectedPct: 14,
+    color: '#f59e0b',
+    barColor: '#eab308',
+    beamRgb: '253, 224, 71',
+    note: '太阳白光包含红光与蓝紫光等全波段光能，叶绿素吸收最充分，光合效率 100%！',
+  },
+  red: {
+    id: 'red',
+    label: '红光补光灯',
+    shortLabel: '红光 660nm',
+    emoji: '🔴',
+    wavelengthNm: 660,
+    wavelengthLabel: '660nm',
+    ratePct: 92,
+    efficiency: 0.92,
+    absorbedPct: 92,
+    reflectedPct: 8,
+    color: '#ef4444',
+    barColor: '#ef4444',
+    beamRgb: '248, 113, 113',
+    note: '叶绿素 a/b 对 660nm 红光强烈吸收，光合作用效率高达约 92%！',
+  },
+  blue: {
+    id: 'blue',
+    label: '蓝光补光灯',
+    shortLabel: '蓝光 450nm',
+    emoji: '🔵',
+    wavelengthNm: 450,
+    wavelengthLabel: '450nm',
+    ratePct: 88,
+    efficiency: 0.88,
+    absorbedPct: 88,
+    reflectedPct: 12,
+    color: '#2563eb',
+    barColor: '#3b82f6',
+    beamRgb: '96, 165, 250',
+    note: '叶绿素和类胡萝卜素高效吸收 450nm 蓝紫光，光合作用效率高达约 88%！',
+  },
+  green: {
+    id: 'green',
+    label: '绿光补光灯',
+    shortLabel: '绿光 530nm',
+    emoji: '🟢',
+    wavelengthNm: 530,
+    wavelengthLabel: '530nm',
+    ratePct: 18,
+    efficiency: 0.18,
+    absorbedPct: 18,
+    reflectedPct: 82,
+    color: '#16a34a',
+    barColor: '#22c55e',
+    beamRgb: '74, 222, 128',
+    note: '植物叶片呈绿色正是因为叶绿素大量反射 530nm 绿光，几乎不吸收它，光合效率仅约 18%！',
+  },
+};
+
+/**
+ * 计算不同单色/白光波长的光合作用光谱效率：
+ * - 白光 100%，红光 ~92%，蓝光 ~88%，绿光 ~18%（叶绿素反射绿光！）
+ */
+export function computeActionSpectrumRate(wavelengthColor = 'white') {
+  const key = typeof wavelengthColor === 'string' ? wavelengthColor.trim().toLowerCase() : 'white';
+  const entry = LIGHT_SPECTRUMS[key] || LIGHT_SPECTRUMS.white;
+  return { ...entry };
+}
+
 /**
  * 光合作用真实限制因子模型：
- * rate = min(lightFactor, waterFactor, co2Factor) * tempBellCurve(tempC)
- * 返回：{ ratePct, o2BubblesPerSec, glucoseRate, status, limitingFactor, growthStage, factors }
+ * rate = min(lightFactor, waterFactor, co2Factor) * tempBellCurve(tempC) * spectrum.efficiency
+ * 返回：{ ratePct, o2BubblesPerSec, glucoseRate, status, limitingFactor, growthStage, factors, spectrum }
  */
-export function computePhotosynthesis({ lightPct = 0, waterPct = 0, co2Pct = 0, tempC = 25 } = {}) {
+export function computePhotosynthesis({
+  lightPct = 0,
+  waterPct = 0,
+  co2Pct = 0,
+  tempC = 25,
+  lightColor = 'white',
+} = {}) {
   const light = clamp(Number.isFinite(Number(lightPct)) ? Number(lightPct) : 0, 0, 100);
   const water = clamp(Number.isFinite(Number(waterPct)) ? Number(waterPct) : 0, 0, 100);
   const co2 = clamp(Number.isFinite(Number(co2Pct)) ? Number(co2Pct) : 0, 0, 100);
   const temp = Number.isFinite(Number(tempC)) ? Number(tempC) : 25;
+  const spectrum = computeActionSpectrumRate(lightColor);
 
   const lightFactor = roundTo(light / 100, 3);
   const waterFactor = roundTo(water / 100, 3);
   const co2Factor = roundTo(co2 / 100, 3);
   const tempFactor = tempBellCurve(temp);
 
+  const effectiveLightFactor = roundTo(lightFactor * spectrum.efficiency, 3);
   const resourceMin = Math.min(lightFactor, waterFactor, co2Factor);
-  const rawRate = clamp(resourceMin * tempFactor, 0, 1);
+  const rawRate = clamp(resourceMin * tempFactor * spectrum.efficiency, 0, 1);
 
   const ratePct = Math.round(rawRate * 100);
   const o2BubblesPerSec = roundTo(rawRate * 12, 1);
@@ -427,15 +512,18 @@ export function computePhotosynthesis({ lightPct = 0, waterPct = 0, co2Pct = 0, 
 
   // 识别限制因子（木桶最短木板）
   let limitingFactor = 'none';
-  if (ratePct < 75 || Math.min(resourceMin, tempFactor) < 0.75) {
+  if (ratePct < 75 || Math.min(effectiveLightFactor, waterFactor, co2Factor, tempFactor) < 0.75) {
     const entries = [
-      ['light', lightFactor],
+      ['light', effectiveLightFactor],
       ['water', waterFactor],
       ['co2', co2Factor],
       ['temperature', tempFactor],
     ];
     entries.sort((a, b) => a[1] - b[1]);
     limitingFactor = entries[0][0];
+    if (limitingFactor === 'light' && spectrum.id === 'green' && light >= 40) {
+      limitingFactor = 'spectrum';
+    }
   }
 
   let status = 'moderate';
@@ -468,12 +556,210 @@ export function computePhotosynthesis({ lightPct = 0, waterPct = 0, co2Pct = 0, 
     status,
     limitingFactor,
     growthStage,
+    spectrum,
     factors: {
       light: lightFactor,
+      effectiveLight: effectiveLightFactor,
       water: waterFactor,
       co2: co2Factor,
       temperature: tempFactor,
+      spectrum: spectrum.efficiency,
     },
+  };
+}
+
+/**
+ * 计算 24 小时昼夜循环气体收支平衡：
+ * - 白天（约 05:30–19:30）：光合作用 > 呼吸作用，净释放 O₂、净吸收 CO₂
+ * - 黎明 / 黄昏光补偿点：光合速率 ≈ 呼吸速率，净气体交换接近 0
+ * - 夜晚：光合停止，仅有呼吸作用，净消耗 O₂、净释放 CO₂
+ */
+export function computeDiurnalGasBalance(
+  hourOfDay = 12,
+  tempC = 25,
+  waterPct = 80,
+  lightColor = 'white',
+  co2Pct = 85,
+) {
+  const rawH = Number(hourOfDay);
+  const wrapped = Number.isFinite(rawH) ? (((rawH % 24) + 24) % 24) : 12;
+  const temp = clamp(Number.isFinite(Number(tempC)) ? Number(tempC) : 25, 0, 50);
+  const water = clamp(Number.isFinite(Number(waterPct)) ? Number(waterPct) : 80, 0, 100);
+  const co2 = clamp(Number.isFinite(Number(co2Pct)) ? Number(co2Pct) : 85, 0, 100);
+  const spectrum = computeActionSpectrumRate(lightColor);
+
+  // 自然太阳光照曲线（05:30 日出，12:30 峰值 100%，19:30 日落）
+  let solarPct = 0;
+  if (wrapped > 5.5 && wrapped < 19.5) {
+    const phase = (wrapped - 5.5) / 14;
+    solarPct = Math.round(Math.pow(Math.sin(Math.PI * phase), 1.2) * 100);
+  }
+
+  // 呼吸作用全天 24h 持续进行，随温度升高而增强（35℃ 达峰，极端高温酶钝化回落）
+  let tempRespFactor = 1.0;
+  if (temp <= 2) {
+    tempRespFactor = 0.22;
+  } else if (temp <= 35) {
+    tempRespFactor = 0.22 + ((temp - 2) / 33) * 1.12;
+  } else {
+    tempRespFactor = Math.max(0.28, 1.34 - ((temp - 35) / 15) * 1.04);
+  }
+  const respirationO2Consumed = roundTo(2.2 * tempRespFactor, 2);
+  const respirationCO2Released = respirationO2Consumed;
+
+  // 总光合作用（受太阳光强、光色光谱、水分、CO₂、温度共同限制）
+  const photo = computePhotosynthesis({
+    lightPct: solarPct,
+    waterPct: water,
+    co2Pct: co2,
+    tempC: temp,
+    lightColor: spectrum.id,
+  });
+  const grossO2Produced = roundTo((photo.ratePct / 100) * 12.0, 2);
+  const grossCO2Absorbed = grossO2Produced;
+
+  // 净气体收支（正值=净释氧/净吸CO₂，负值=净耗氧/净排CO₂）
+  const netO2Release = roundTo(grossO2Produced - respirationO2Consumed, 2);
+  const netCO2Absorption = roundTo(grossCO2Absorbed - respirationCO2Released, 2);
+  const netCO2Release = roundTo(-netCO2Absorption, 2);
+
+  const isDaytime = solarPct > 0;
+  const isCompensationPoint = isDaytime && Math.abs(netO2Release) <= 0.65;
+
+  let phase = 'night_respiration';
+  let phaseLabel = '🌙 夜晚 · 仅呼吸作用（消耗 O₂、释放 CO₂）';
+  if (netO2Release > 0.65) {
+    phase = 'day_photosynthesis';
+    phaseLabel = '☀️ 白天 · 光合 > 呼吸（净释放 O₂、吸收 CO₂）';
+  } else if (isCompensationPoint) {
+    phase = 'compensation_point';
+    phaseLabel = '🌅 光补偿点 · 光合 ≈ 呼吸（气体收支平衡）';
+  } else if (isDaytime) {
+    phase = 'weak_light_respiration';
+    phaseLabel = '🌥️ 微光/受限 · 呼吸 > 光合（净消耗 O₂）';
+  }
+
+  const wholeH = Math.floor(wrapped);
+  const mins = Math.round((wrapped - wholeH) * 60);
+  const adjH = mins === 60 ? (wholeH + 1) % 24 : wholeH;
+  const adjM = mins === 60 ? 0 : mins;
+  const timeLabel = `${String(adjH).padStart(2, '0')}:${String(adjM).padStart(2, '0')}`;
+
+  // 温室局部气体浓度估算（ppm 与 O₂ 体积分数 %）
+  const co2Ppm = Math.round(clamp(420 - netCO2Absorption * 16 + (co2 - 80) * 1.4, 210, 880));
+  const o2Pct = roundTo(clamp(20.95 + netO2Release * 0.045, 20.4, 21.8), 2);
+
+  return {
+    hourOfDay: roundTo(wrapped, 2),
+    timeLabel,
+    solarPct,
+    spectrum,
+    photoRatePct: photo.ratePct,
+    grossO2Produced,
+    respirationO2Consumed,
+    respirationCO2Released,
+    netO2Release,
+    netCO2Absorption,
+    netCO2Release,
+    co2Ppm,
+    o2Pct,
+    isDaytime,
+    isCompensationPoint,
+    phase,
+    phaseLabel,
+  };
+}
+
+/**
+ * 生成 24 小时完整气体收支采样曲线，用于 LiveChart 绘制 O₂ 净释放与 CO₂ 净吸收曲线。
+ */
+export function computeDiurnalCurveSeries(tempC = 25, waterPct = 80, lightColor = 'white', co2Pct = 85) {
+  const o2Points = [];
+  const co2Points = [];
+  const respPoints = [];
+  for (let h = 0; h <= 24; h += 0.5) {
+    const sample = computeDiurnalGasBalance(h === 24 ? 23.99 : h, tempC, waterPct, lightColor, co2Pct);
+    o2Points.push({ x: h, y: sample.netO2Release });
+    co2Points.push({ x: h, y: sample.netCO2Release });
+    respPoints.push({ x: h, y: 0 });
+  }
+  return { o2Points, co2Points, zeroLine: respPoints };
+}
+
+/**
+ * 计算叶片保卫细胞气孔开合度与蒸腾速率：
+ * - 明亮湿润白天：保卫细胞吸水膨胀，气孔大开（70%–95%），蒸腾旺盛并高效换气
+ * - 干旱缺水（waterPct 低）：保卫细胞失水萎蔫，气孔紧急闭合（<= 18%）以保水自救
+ * - 黑暗无光（lightPct 低）：气孔自然闭合（<= 14%），减少夜间水分流失
+ */
+export function computeTranspirationState(lightPct = 80, waterPct = 80, tempC = 25) {
+  const light = clamp(Number.isFinite(Number(lightPct)) ? Number(lightPct) : 0, 0, 100);
+  const water = clamp(Number.isFinite(Number(waterPct)) ? Number(waterPct) : 0, 0, 100);
+  const temp = clamp(Number.isFinite(Number(tempC)) ? Number(tempC) : 25, 0, 50);
+
+  // 光照诱导保卫细胞钾离子内流开启气孔；黑暗中降至约 7%
+  const lightDriver = 0.07 + 0.93 * Math.pow(light / 100, 0.72);
+
+  // 土壤水分决定保卫细胞膨压：缺水 (<20%) 触发脱落酸闭合保水
+  let waterDriver;
+  if (water <= 5) {
+    waterDriver = 0.04;
+  } else if (water < 25) {
+    waterDriver = 0.04 + ((water - 5) / 20) * 0.36;
+  } else {
+    waterDriver = 0.4 + ((water - 25) / 75) * 0.6;
+  }
+
+  // 极冷或酷热胁迫部分关孔
+  let tempMod = 1;
+  if (temp < 8) {
+    tempMod = clamp(0.28 + (temp / 8) * 0.72, 0.28, 1);
+  } else if (temp > 39) {
+    tempMod = clamp(1 - (temp - 39) * 0.068, 0.22, 1);
+  }
+
+  const aperturePct = Math.round(clamp(lightDriver * waterDriver * tempMod * 100, 0, 100));
+  const apertureNorm = roundTo(aperturePct / 100, 3);
+  const turgorPct = Math.round(clamp(waterDriver * 95 + (light > 15 ? 5 : 0), 4, 100));
+
+  // 蒸腾速率 (mL/h)：受气孔开度与气温蒸汽压差 (VPD) 共同驱动
+  const vpdFactor = clamp(0.32 + (temp / 32) * 1.15, 0.2, 1.95);
+  const transpirationMlPerHr = roundTo(apertureNorm * 18.0 * vpdFactor, 2);
+  const vaporParticlesPerSec = roundTo(apertureNorm * 9.5 * clamp(vpdFactor, 0.4, 1.6), 1);
+
+  let status = 'half_open';
+  let statusLabel = '气孔半开 · 温和蒸腾';
+  let guardCellNote = '保卫细胞适度膨压，气孔半开平衡着 CO₂ 吸收与水分散失。';
+
+  if (water < 20) {
+    status = 'closed_drought';
+    statusLabel = '干旱闭孔 · 保水自救';
+    guardCellNote = '土壤缺水！保卫细胞失水皱缩变直，气孔紧急闭合锁住体内水分。';
+  } else if (light <= 8) {
+    status = 'closed_dark';
+    statusLabel = '夜间闭孔 · 减少失水';
+    guardCellNote = '夜晚或无光环境下不需要大量吸收 CO₂，保卫细胞放松并闭合气孔保水。';
+  } else if (temp > 42 || temp < 5) {
+    status = 'closed_stress';
+    statusLabel = '极端温度 · 保护性收缩';
+    guardCellNote = temp > 42
+      ? '高温酷热触发午休闭孔保护，防止叶片失水过快萎蔫！'
+      : '严寒低温使保卫细胞活性下降，气孔收缩减少蒸腾。';
+  } else if (aperturePct >= 65) {
+    status = 'wide_open';
+    statusLabel = '气孔大开 · 旺盛蒸腾';
+    guardCellNote = '阳光充足且水分充沛！一对肾形保卫细胞吸水膨胀弯曲，张开气孔吐出水蒸气与 O₂、吸入 CO₂！';
+  }
+
+  return {
+    aperturePct,
+    apertureNorm,
+    turgorPct,
+    transpirationMlPerHr,
+    vaporParticlesPerSec,
+    status,
+    statusLabel,
+    guardCellNote,
   };
 }
 

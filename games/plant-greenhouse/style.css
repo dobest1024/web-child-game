@@ -329,6 +329,34 @@ input:focus-visible {
   height: 100%;
   display: block;
   cursor: pointer;
+  touch-action: none;
+}
+
+.canvas-hint-chip {
+  position: absolute;
+  left: 10px;
+  bottom: 8px;
+  z-index: 3;
+  pointer-events: none;
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 800;
+  background: rgba(15, 28, 46, 0.84);
+  color: #e0f2fe;
+  border: 1px solid rgba(125, 211, 252, 0.45);
+  box-shadow: 0 2px 8px rgba(15, 28, 46, 0.25);
+  max-width: calc(100% - 20px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stage-tool-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .stage-tools {
@@ -1214,5 +1242,361 @@ input:focus-visible {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ==========================================================================
+   Pro Smart-Greenhouse Workbench Additions (BIO-01 · data-lab-theme="bench")
+   ========================================================================== */
+html[data-lab-theme="bench"] .top-bar {
+  border-bottom: 1px solid var(--lk-border, #cfdbe8);
+}
+
+html[data-lab-theme="bench"] .game-title {
+  color: #0f3d2e;
+}
+
+.seg-group.bench-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.seg-group.four-spec {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (min-width: 1220px) {
+  .seg-group.bench-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.spec-btn[data-color="red"].active {
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+  border-color: #b91c1c;
+  color: #ffffff;
+}
+
+.spec-btn[data-color="blue"].active {
+  background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
+  border-color: #1e40af;
+  color: #ffffff;
+}
+
+.spec-btn[data-color="green"].active {
+  background: linear-gradient(135deg, #22c55e 0%, #15803d 100%);
+  border-color: #166534;
+  color: #ffffff;
+}
+
+.spec-btn[data-color="white"].active {
+  background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+  border-color: #b45309;
+  color: #ffffff;
+}
+
+.diurnal-quick-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.tele-grid.six {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+html[data-lab-theme="bench"] .tele-item {
+  padding: 6px 8px;
+}
+
+html[data-lab-theme="bench"] .tele-v {
+  font-size: 12.5px;
+  letter-spacing: -0.2px;
+}
+
+/* Data Tab: Chart Switcher + Spectrum Pills */
+.chart-mode-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--lk-surface-alt, #f1f5f9);
+  border: 1px solid var(--lk-border, #cfdbe8);
+}
+
+.chart-mode-btn {
+  min-height: 40px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--lk-muted, #475569);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  line-height: 1.25;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.chart-mode-btn:hover {
+  background: var(--lk-surface-elev, #e2e8f0);
+  color: var(--lk-ink, #0f1c2e);
+}
+
+.chart-mode-btn.active {
+  background: var(--lk-surface, #ffffff);
+  color: #0f766e;
+  border-color: #99f6e4;
+  box-shadow: 0 2px 6px rgba(15, 28, 46, 0.08);
+}
+
+.chart-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.spectrum-pill-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.spec-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 38px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: transform 0.1s, border-color 0.14s, background 0.14s;
+}
+
+.spec-pill:hover {
+  transform: translateY(-1px);
+}
+
+.spec-pill.blue { border-color: #93c5fd; background: #eff6ff; color: #1e40af; }
+.spec-pill.green { border-color: #86efac; background: #f0fdf4; color: #166534; }
+.spec-pill.red { border-color: #fca5a5; background: #fef2f2; color: #b91c1c; }
+.spec-pill.white { border-color: #fcd34d; background: #fffbeb; color: #92400e; }
+
+.spec-pill.active {
+  box-shadow: 0 0 0 2px #0f172a;
+}
+
+/* Guide Tab: Stomata OLED Card, Formulas & Unlocked Science Cards */
+.guide-oled-card {
+  background: #0f1c2e;
+  border: 1.5px solid #263c59;
+  border-radius: 12px;
+  padding: 11px;
+  color: #eef6ff;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guide-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.guide-card-title {
+  font-size: 13px;
+  font-weight: 900;
+  color: #5eead4;
+}
+
+.mini-ghost-btn {
+  min-height: 32px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid #38bdf8;
+  background: rgba(56, 189, 248, 0.16);
+  color: #e0f2fe;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mini-ghost-btn:hover {
+  background: rgba(56, 189, 248, 0.28);
+}
+
+.guide-stomata-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.gsm-cell {
+  background: rgba(2, 6, 23, 0.55);
+  border: 1px solid rgba(94, 234, 212, 0.28);
+  border-radius: 8px;
+  padding: 6px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gsm-cell span {
+  font-size: 10.5px;
+  color: #94a3b8;
+  font-weight: 700;
+}
+
+.gsm-cell strong {
+  font-family: var(--lk-mono, monospace);
+  font-size: 13px;
+  color: #4ade80;
+}
+
+.guide-stomata-desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #cbd5e1;
+  background: rgba(15, 118, 110, 0.22);
+  border: 1px solid rgba(45, 212, 191, 0.3);
+  border-radius: 8px;
+  padding: 7px 9px;
+}
+
+.guide-ref-card {
+  background: var(--lk-surface-alt, #f8fafc);
+  border: 1px solid var(--lk-border, #cfdbe8);
+  border-radius: 12px;
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guide-ref-title {
+  font-size: 13px;
+  font-weight: 900;
+  color: var(--lk-ink, #0f1c2e);
+}
+
+.guide-formula-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.guide-formula-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #dbe5f0;
+}
+
+.gf-name {
+  font-size: 11px;
+  font-weight: 900;
+  color: #0f766e;
+}
+
+.gf-eq {
+  font-family: var(--lk-mono, monospace);
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #0f172a;
+  word-break: break-word;
+}
+
+.guide-science-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.guide-empty {
+  font-size: 12px;
+  color: var(--lk-muted, #5c738f);
+  line-height: 1.5;
+  text-align: center;
+  padding: 10px 6px;
+}
+
+.guide-unlocked-card {
+  background: #ffffff;
+  border: 1px solid #bbf7d0;
+  border-left: 3px solid #16a34a;
+  border-radius: 9px;
+  padding: 8px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.guide-unlocked-head {
+  font-size: 12px;
+  font-weight: 900;
+  color: #14532d;
+}
+
+.guide-unlocked-body {
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: #334155;
+}
+
+.guide-unlocked-formula {
+  font-family: var(--lk-mono, monospace);
+  font-size: 11px;
+  font-weight: 800;
+  color: #0f766e;
+  background: #f0fdfa;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+
+@media (max-width: 640px) {
+  .chart-mode-btn,
+  .spec-pill,
+  .mini-btn,
+  .seg-btn,
+  .step-btn {
+    min-height: 42px;
+  }
+
+  .guide-stomata-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .gsm-cell strong {
+    font-size: 12px;
+  }
+
+  .canvas-hint-chip {
+    font-size: 10px;
+    padding: 2px 7px;
+    bottom: 6px;
+    left: 6px;
+  }
+
+  .tele-grid.six {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

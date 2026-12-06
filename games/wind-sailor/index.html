@@ -1,72 +1,318 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-lab-theme="bench">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>风力帆船航海记 - 物理流体与导航力学小游戏</title>
+  <title>风力帆船航海记 - 流体与帆船空气动力学实验台</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/portal/lab-kit/lab-kit.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="top-bar">
     <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
     <h1 class="game-title">风力帆船航海记 ⛵</h1>
-    <div class="stats">
-      <span id="total-stars" class="stat-item">⭐ 0</span>
-      <button id="mute-btn" class="icon-btn" aria-label="声音开关">🔊 声音</button>
-      <select id="level-select" class="icon-btn" aria-label="选择关卡"></select>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge">⭐ 0 / 36</span>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
     </div>
   </header>
 
   <main class="container">
-    <!-- 航海任务简报 -->
-    <section class="marine-card">
-      <div class="marine-info">
-        <h2 id="marine-title" class="marine-title">启航初试</h2>
-        <p id="marine-desc" class="marine-desc">顺风扬帆，注意避开顶风禁航区。</p>
-      </div>
-      <div id="wind-vane-badge" class="wind-vane-badge">💨 西风 1.5 节</div>
-    </section>
+    <!-- 3 大航海篇章 + 帆船风洞自由实验台 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="海域篇章与风洞实验室导航"></nav>
+    <!-- 当前篇章 4 关直选 / 风洞工况预设 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡与风洞预设直选"></nav>
 
-    <!-- 海图主 Canvas -->
-    <section class="chart-card">
-      <canvas id="marine-canvas"></canvas>
+    <section class="workspace">
+      <!-- 左侧实验舞台 -->
+      <div class="stage-card">
+        <div class="question-bar">
+          <div class="mission-copy">
+            <div class="mission-title-row">
+              <h2 id="marine-title" class="marine-title">启航初试：顺风杨帆</h2>
+              <span id="level-tag" class="level-tag">第 1 / 12 关</span>
+            </div>
+            <p id="marine-desc" class="question-text">正顺风航行！帆面鼓满风力，一路向前即可抵达终点海港！</p>
+          </div>
+          <div id="wind-vane-badge" class="wind-vane-badge">💨 西风 · 12.0 kt</div>
+        </div>
 
-      <!-- 实时 HUD 仪表 -->
-      <div class="marine-hud">
-        <span class="hud-item">航速: <span id="hud-speed" class="hud-val">0.0 节</span></span>
-        <span class="hud-item">航向: <span id="hud-heading" class="hud-val">90°</span></span>
-        <span class="hud-item">航时: <span id="hud-time" class="hud-val">0.0s</span></span>
-        <span id="hud-warning" class="hud-warning" style="display: none;">⚠️ 顶风失速！请转舵</span>
-      </div>
-    </section>
+        <div class="canvas-frame">
+          <canvas id="marine-canvas" width="800" height="420" role="img" aria-label="风力帆船航海图与流体风洞实验画布"></canvas>
+          <div class="canvas-hud-overlay">
+            <span id="hud-time-chip" class="canvas-chip">⏱ 0.0s</span>
+            <span id="hud-snapshot-chip" class="canvas-chip snapshot-chip" hidden>📌 已定格对比航态</span>
+            <span id="hud-warning" class="canvas-chip warning-chip" hidden>⚠️ 顶风禁航失速！请转舵</span>
+          </div>
+          <span id="canvas-hint-chip" class="canvas-hint-chip">⌨️ A/D 或 ←/→ 控舵 · W/S 调帆 · 开启探针可测伯努利流速</span>
+        </div>
 
-    <!-- 驾驶台与舵盘控制台 -->
-    <section class="helm-console">
-      <div class="rudder-controls">
-        <span>舵角操控:</span>
-        <button id="steer-left-btn" class="helm-btn">◀ 满左舵 [A/←]</button>
-        <button id="steer-right-btn" class="helm-btn">满右舵 ▶ [D/→]</button>
+        <div class="stage-tools">
+          <button id="vector-toggle-btn" class="pill-btn active" type="button" aria-pressed="true">➡️ 受力矢量分解：开</button>
+          <div class="status-pills">
+            <span id="hud-regime-pill" class="status-pill state-ok">🎈 正顺风</span>
+            <span id="hud-heading-pill" class="status-pill">航向 90°</span>
+            <span id="hud-speed-pill" class="status-pill">0.0 kt</span>
+          </div>
+          <button id="stage-reset-btn" class="pill-btn" type="button" aria-label="重置当前实验">↺ 重置</button>
+        </div>
+
+        <!-- 仿真时间控制、定格对比航态与风速流场探针工具栏 -->
+        <div id="timebar-mount"></div>
+
+        <!-- 非阻塞 POE 先猜一猜假设验证条 -->
+        <div id="predict-mount"></div>
       </div>
 
-      <div class="sail-controls">
-        <span>主帆张角:</span>
-        <button id="trim-in-btn" class="icon-btn">收帆 [+]</button>
-        <button id="trim-out-btn" class="icon-btn">放帆 [-]</button>
-        <span id="sail-trim-val" class="sail-trim-badge">100%</span>
-      </div>
+      <!-- 右侧三标签精密空气动力学实验控制台 -->
+      <aside class="control-card">
+        <div id="rail-tabs-mount"></div>
+
+        <!-- 标签页 1：🎛️ 航海操控 -->
+        <div id="rail-pane-control" class="lk-rail-pane">
+          <!-- 高对比度 OLED 实时数字空气动力学遥测仪 -->
+          <div class="sandbox-telemetry" aria-label="实时帆船空气动力学遥测仪">
+            <div class="tele-grid">
+              <div class="tele-item">
+                <span class="tele-k">🧭 真风角 TWA</span>
+                <strong id="tele-twa" class="tele-v blue">180°</strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">📐 帆面迎角 α</span>
+                <strong id="tele-aoa" class="tele-v cyan">90°</strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">⛵ 船速 (节 kt)</span>
+                <strong id="tele-speed" class="tele-v green">0.0 kt</strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">⬆️ 升力 / 推力</span>
+                <strong id="tele-lift-thrust" class="tele-v amber">0 / 0 N</strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">🛡️ 龙骨侧向反力</span>
+                <strong id="tele-keel" class="tele-v purple">0 N</strong>
+              </div>
+              <div class="tele-item">
+                <span class="tele-k">🌊 航行态</span>
+                <strong id="tele-regime" class="tele-v teal">正顺风</strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- 航海关卡操控台 (12 关模式) -->
+          <div id="ctrl-nav-helm" class="controls-stack">
+            <div class="control-group">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">☸️ 舵盘航向操控（支持长按与方向键）</span>
+                <span id="nav-heading-val" class="ctrl-val">航向 90°</span>
+              </div>
+              <div class="rudder-grid">
+                <button id="steer-left-btn" class="helm-btn" type="button">◀ 满左舵 [A/←]</button>
+                <button id="steer-right-btn" class="helm-btn" type="button">满右舵 ▶ [D/→]</button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <div class="ctrl-label-row">
+                <label for="nav-trim-slider" class="ctrl-label">⛵ 主帆张角与迎角微调</label>
+                <span id="sail-trim-val" class="ctrl-val teal-val">100% · 最佳配帆</span>
+              </div>
+              <div class="slider-row">
+                <button id="trim-out-btn" class="step-btn" type="button" aria-label="放帆减小张角">-10%</button>
+                <input id="nav-trim-slider" class="lab-slider" type="range" min="40" max="100" step="5" value="100">
+                <button id="trim-in-btn" class="step-btn" type="button" aria-label="收帆增大张角">+10%</button>
+              </div>
+              <div class="trim-helper-row">
+                <span class="mini-note">帆角随风向自动协同，收放可调节受风效能</span>
+                <button id="nav-auto-trim-btn" class="mini-inline-btn" type="button">✨ 满帆配平</button>
+              </div>
+            </div>
+
+            <div class="helper-row">
+              <button id="nav-record-btn" class="primary-action-btn" type="button">＋ 记录本组航海数据</button>
+              <button id="hint-btn" class="hint-btn" type="button">💡 航行提示</button>
+              <button id="reset-btn" class="reset-btn" type="button">↺ 重新起航</button>
+            </div>
+          </div>
+
+          <!-- 帆船风洞自由实验台控制台 (风洞沙盒模式) -->
+          <div id="ctrl-wind-tunnel" class="controls-stack" hidden>
+            <div class="control-group">
+              <div class="ctrl-label-row">
+                <label for="wt-twa-slider" class="ctrl-label">💨 真风向角 TWA（0°顶风 ↔ 180°顺风）</label>
+                <span id="wt-twa-val" class="ctrl-val">95°</span>
+              </div>
+              <div class="slider-row">
+                <button id="wt-twa-dec" class="step-btn" type="button" aria-label="减小风向角">-5°</button>
+                <input id="wt-twa-slider" class="lab-slider" type="range" min="0" max="180" step="1" value="95">
+                <button id="wt-twa-inc" class="step-btn" type="button" aria-label="增大风向角">+5°</button>
+              </div>
+              <div class="scale-labels">
+                <span>0° 顶风</span>
+                <span>45° 抢风线</span>
+                <span>100° 极速</span>
+                <span>180° 顺风</span>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <div class="ctrl-label-row">
+                <label for="wt-sail-slider" class="ctrl-label">⛵ 帆面调角（也可直接拖动风洞帆桁）</label>
+                <span id="wt-sail-val" class="ctrl-val teal-val">39° (推荐 39°)</span>
+              </div>
+              <div class="slider-row">
+                <button id="wt-sail-dec" class="step-btn" type="button" aria-label="收紧帆面">-5°</button>
+                <input id="wt-sail-slider" class="lab-slider teal-slider" type="range" min="0" max="90" step="1" value="39">
+                <button id="wt-sail-inc" class="step-btn" type="button" aria-label="放松帆面">+5°</button>
+              </div>
+              <div class="trim-helper-row">
+                <span id="wt-aoa-hint" class="mini-note">最佳伯努利迎角 α ≈ 18°~20°</span>
+                <button id="wt-optimal-sail-btn" class="mini-inline-btn" type="button">✨ 一键调至最佳迎角</button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <div class="ctrl-label-row">
+                <label for="wt-wind-slider" class="ctrl-label">🌪️ 风洞来流风速</label>
+                <span id="wt-wind-val" class="ctrl-val warm-val">16 kt</span>
+              </div>
+              <div class="slider-row">
+                <button id="wt-wind-dec" class="step-btn" type="button" aria-label="降低风速">-2</button>
+                <input id="wt-wind-slider" class="lab-slider warm-slider" type="range" min="5" max="30" step="1" value="16">
+                <button id="wt-wind-inc" class="step-btn" type="button" aria-label="提高风速">+2</button>
+              </div>
+              <div class="scale-labels">
+                <span>5 kt 微风</span>
+                <span>15 kt 清劲风</span>
+                <span>30 kt 强阵风</span>
+              </div>
+            </div>
+
+            <div class="control-group keel-group">
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🛡️ 水下龙骨 (Keel) 侧向抗漂装置</span>
+                <span id="wt-keel-badge" class="ctrl-val purple-val">开启 · 侧漂 5°</span>
+              </div>
+              <button id="wt-keel-toggle" class="keel-toggle-btn active" type="button" aria-pressed="true">
+                🛡️ 船底龙骨：开启（点击关闭观察横向漂移）
+              </button>
+            </div>
+
+            <div class="helper-row">
+              <button id="wt-record-btn" class="primary-action-btn" type="button">＋ 记录本组风洞数据</button>
+              <button id="wt-verify-poe-btn" class="hint-btn" type="button">🔎 验证当前猜想</button>
+            </div>
+          </div>
+
+          <!-- 实时五矢量受力分解图例与力值条 -->
+          <div class="control-group vector-legend-box">
+            <div class="ctrl-label-row">
+              <span class="ctrl-label">➡️ 实时气动五矢量分解图例</span>
+              <span id="vector-leeway-readout" class="mini-mono">侧漂角 0.0°</span>
+            </div>
+            <div class="vector-chip-grid">
+              <div class="v-chip"><span class="v-dot sky"></span><span>视风</span><strong id="v-appwind">12.0 kt</strong></div>
+              <div class="v-chip"><span class="v-dot emerald"></span><span>伯努利升力</span><strong id="v-lift">0 N</strong></div>
+              <div class="v-chip"><span class="v-dot coral"></span><span>气动阻力</span><strong id="v-drag">0 N</strong></div>
+              <div class="v-chip"><span class="v-dot indigo"></span><span>龙骨反力</span><strong id="v-keel">0 N</strong></div>
+              <div class="v-chip full"><span class="v-dot gold"></span><span>净前进推力</span><strong id="v-thrust">0 N</strong></div>
+            </div>
+          </div>
+
+          <div id="feedback-box" class="feedback-box" aria-live="polite">
+            操控舵盘与帆面，观察海面上五个受力矢量箭头如何共同推动帆船前行！点击上方「🌬️ 帆船风洞实验室」还可进入流体风洞自由探究。
+          </div>
+        </div>
+
+        <!-- 标签页 2：📊 极速曲线与记录 -->
+        <div id="rail-pane-data" class="lk-rail-pane lk-pane-hidden">
+          <div class="polar-callout-bar">
+            <span class="polar-pill nogo">🚫 0°–40° 禁航区</span>
+            <span id="polar-peak-pill" class="polar-pill peak">🚀 极速峰 95° · 10.8 kt</span>
+            <span id="polar-live-pill" class="polar-pill live">📍 当前 180° · 6.6 kt</span>
+          </div>
+          <div id="polar-chart-mount"></div>
+          <div id="notebook-mount"></div>
+        </div>
+
+        <!-- 标签页 3：📖 伯努利升力与风洞 -->
+        <div id="rail-pane-guide" class="lk-rail-pane lk-pane-hidden">
+          <div class="guide-oled-card">
+            <div class="guide-card-title">📐 伯努利原理与帆船空气动力学核心公式</div>
+            <div class="guide-formula-list">
+              <div class="guide-formula-row">
+                <span class="gf-name">伯努利方程</span>
+                <code class="gf-eq">P + ½ρv² = 常量 (流速快 → 压强低)</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">气动升力与阻力</span>
+                <code class="gf-eq">L = ½ρv²·S·C_L(α) · D = ½ρv²·S·C_D(α)</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">净前进推力分解</span>
+                <code class="gf-eq">F_推 = L·sin(AWA) - D·cos(AWA)</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">龙骨水下侧向反力</span>
+                <code class="gf-eq">F_侧 + F_龙骨 ≈ 0 (锁住侧滑，只留前进)</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">逆风抢风换舷</span>
+                <code class="gf-eq">TWA &lt; 45° 禁航失速 → “之”字折线前行</code>
+              </div>
+            </div>
+          </div>
+
+          <div class="guide-ref-card">
+            <div class="guide-ref-title">🧭 帆船五大航行风区速查 (真风角 TWA)</div>
+            <div class="guide-zones-list">
+              <div class="zone-row">
+                <span class="zone-deg nogo">0°–40°</span>
+                <div><strong>🚫 顶风禁航区 (No-Go Zone)</strong><p>气流从船头迎面灌入，弧形帆无法鼓起而剧烈抖动失速，必须偏舵离开。</p></div>
+              </div>
+              <div class="zone-row">
+                <span class="zone-deg close">45°–75°</span>
+                <div><strong>⛵ 迎风抢风 (Close-Hauled)</strong><p>收紧主帆保持 α≈18°，靠伯努利升力与龙骨侧向反力斜向逆风推进！</p></div>
+              </div>
+              <div class="zone-row">
+                <span class="zone-deg beam">80°–120°</span>
+                <div><strong>🚀 横风高速 (Beam Reach)</strong><p>船速叠加使视风增强、升力大角度朝前，通常是极速曲线的最高峰！</p></div>
+              </div>
+              <div class="zone-row">
+                <span class="zone-deg broad">125°–158°</span>
+                <div><strong>🌊 侧顺风 (Broad Reach)</strong><p>逐步放松帆角，气动升力与风阻共同驱动，操控最平稳。</p></div>
+              </div>
+              <div class="zone-row">
+                <span class="zone-deg run">160°–180°</span>
+                <div><strong>🎈 正顺风 (Running)</strong><p>帆面垂直张开 (~85°) 靠纯阻力推动；船越快相对风越弱，速度反低于横风。</p></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="guide-ref-card wind-tunnel-cta-card">
+            <div class="guide-ref-title">🌬️ 动手做风洞与伯努利流速探针实验</div>
+            <p class="guide-cta-text">
+              在<strong>帆船风洞实验室</strong>中，开启下方工具栏的 <strong>🔍 风速流场探针</strong>，把探针从帆的内凹迎风面（慢速琥珀流线）拖到外凸背风面（挤密高速青蓝流线），亲眼见证流速加快与静压下降！再试试关闭<strong>水下龙骨</strong>，看看船体为什么会横向漂移。
+            </p>
+            <button id="guide-open-wt-btn" class="primary-action-btn" type="button">🌬️ 打开帆船风洞实验室</button>
+          </div>
+        </div>
+      </aside>
     </section>
   </main>
 
   <!-- 通关结算弹窗 -->
-  <div id="win-modal" class="modal-overlay" style="display: none;">
-    <div class="modal-card">
+  <div id="win-modal" class="modal-overlay" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-label="航道通关结算">
       <div class="modal-icon">⚓🎉🌊</div>
       <h3 class="modal-title">顺利抵达目标海港！</h3>
       <div id="modal-stars" class="stars-row">⭐⭐⭐</div>
       <p id="modal-msg" class="modal-msg">太棒啦！你展现了出色的大航海家控帆技巧，乘风破浪安全靠泊！</p>
       <div class="modal-btns">
-        <button id="retry-btn" class="secondary-btn">重新起航</button>
-        <button id="next-level-btn" class="primary-btn">下一海域</button>
+        <button id="retry-btn" class="reset-btn" type="button">↺ 重新起航</button>
+        <button id="next-level-btn" class="primary-action-btn" type="button">下一海域 ➔</button>
       </div>
     </div>
   </div>

@@ -996,3 +996,356 @@ export function sanitizeProgress(raw, totalLevels = 12) {
   }
   return clean;
 }
+
+// =========================================================================
+// 进阶专业光学引擎（零 DOM 依赖）：
+// 1) 斯涅尔折射定律、菲涅尔反射率与全反射 (Snell's Law & TIR)
+// 2) 薄凸透镜成像公式 1/u + 1/v = 1/f 与五段成像规律
+// 3) 人眼屈光与近视/远视眼镜矫正光学模型
+// =========================================================================
+
+export const OPTICAL_MEDIA = {
+  air: { key: 'air', name: '空气', n: 1.00, fill: 'rgba(15, 23, 42, 0.25)', accent: '#94a3b8' },
+  water: { key: 'water', name: '水', n: 1.33, fill: 'rgba(14, 165, 233, 0.24)', accent: '#38bdf8' },
+  glass: { key: 'glass', name: '玻璃', n: 1.52, fill: 'rgba(99, 102, 241, 0.28)', accent: '#818cf8' },
+  diamond: { key: 'diamond', name: '钻石', n: 2.42, fill: 'rgba(192, 132, 252, 0.28)', accent: '#c084fc' },
+};
+
+export const EYE_RETINA_MM = 20.0;
+export const EYE_NORMAL_POWER_D = 50.0; // 1000 / 20.0 mm = 50.0 D
+
+/**
+ * 计算全反射临界角 θc（仅当光从光密介质射向光疏介质 n1 > n2 时存在）
+ * @returns {number|null} 临界角（度），不存在时返回 null
+ */
+export function computeCriticalAngle(n1, n2) {
+  const a = Number(n1);
+  const b = Number(n2);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a <= 0 || b <= 0) return null;
+  if (a <= b + 1e-9) return null;
+  return Math.asin(clamp(b / a, 0, 1)) * RAD2DEG;
+}
+
+/**
+ * 斯涅尔折射定律 + 菲涅尔非偏振反射率 + 全反射精确解算
+ * n1 * sin(theta1) = n2 * sin(theta2)
+ */
+export function computeSnellRefraction(n1 = 1.0, n2 = 1.33, incidentDeg = 35) {
+  const safeN1 = Number.isFinite(Number(n1)) && Number(n1) > 0 ? Number(n1) : 1.0;
+  const safeN2 = Number.isFinite(Number(n2)) && Number(n2) > 0 ? Number(n2) : 1.33;
+  const theta1Deg = clamp(Number.isFinite(Number(incidentDeg)) ? Number(incidentDeg) : 0, 0, 89.5);
+  const theta1Rad = theta1Deg * DEG2RAD;
+  const sin1 = Math.sin(theta1Rad);
+  const cos1 = Math.cos(theta1Rad);
+  const criticalAngleDeg = computeCriticalAngle(safeN1, safeN2);
+
+  const sin2 = (safeN1 / safeN2) * sin1;
+  const isTotalInternalReflection = safeN1 > safeN2 && sin2 >= 1 - 1e-10;
+
+  const incidentDir = { x: sin1, y: cos1 };
+  const reflectedDir = { x: sin1, y: -cos1 };
+
+  if (isTotalInternalReflection) {
+    return {
+      n1: safeN1,
+      n2: safeN2,
+      incidentDeg: theta1Deg,
+      reflectedDeg: theta1Deg,
+      refractedDeg: null,
+      criticalAngleDeg,
+      isTotalInternalReflection: true,
+      reflectance: 1,
+      transmittance: 0,
+      deviationDeg: null,
+      phenomenon: '全反射',
+      incidentDir,
+      reflectedDir,
+      refractedDir: null,
+    };
+  }
+
+  const clampedSin2 = clamp(sin2, 0, 1);
+  const theta2Rad = Math.asin(clampedSin2);
+  const theta2Deg = theta2Rad * RAD2DEG;
+  const cos2 = Math.cos(theta2Rad);
+
+  // 菲涅尔方程（自然光取 s 偏振与 p 偏振反射率均值）
+  const rsDen = safeN1 * cos1 + safeN2 * cos2;
+  const rpDen = safeN1 * cos2 + safeN2 * cos1;
+  const rs = rsDen > 1e-12 ? (safeN1 * cos1 - safeN2 * cos2) / rsDen : 0;
+  const rp = rpDen > 1e-12 ? (safeN1 * cos2 - safeN2 * cos1) / rpDen : 0;
+  const reflectance = clamp(0.5 * (rs * rs + rp * rp), 0, 1);
+  const transmittance = clamp(1 - reflectance, 0, 1);
+
+  let phenomenon = '光的折射';
+  if (Math.abs(safeN1 - safeN2) < 1e-6 || theta1Deg < 0.05) {
+    phenomenon = '直线透射';
+  } else if (safeN2 > safeN1) {
+    phenomenon = '光的折射（偏向法线）';
+  } else {
+    phenomenon = '光的折射（远离法线）';
+  }
+
+  return {
+    n1: safeN1,
+    n2: safeN2,
+    incidentDeg: theta1Deg,
+    reflectedDeg: theta1Deg,
+    refractedDeg: theta2Deg,
+    criticalAngleDeg,
+    isTotalInternalReflection: false,
+    reflectance,
+    transmittance,
+    deviationDeg: Math.abs(theta1Deg - theta2Deg),
+    phenomenon,
+    incidentDir,
+    reflectedDir,
+    refractedDir: { x: clampedSin2, y: cos2 },
+  };
+}
+
+/**
+ * 生成斯涅尔折射曲线采样点 (入射角 θ1 -> 折射角 θ2)，便于 LiveChart 绘制
+ */
+export function generateSnellCurve(n1 = 1.0, n2 = 1.33, stepDeg = 2) {
+  const safeStep = Math.max(0.5, Number(stepDeg) || 2);
+  const crit = computeCriticalAngle(n1, n2);
+  const maxAngle = crit !== null ? Math.min(88, crit) : 88;
+  const points = [];
+  for (let deg = 0; deg <= maxAngle + 1e-6; deg += safeStep) {
+    const angle = Math.min(deg, maxAngle);
+    const res = computeSnellRefraction(n1, n2, angle);
+    if (!res.isTotalInternalReflection && res.refractedDeg !== null) {
+      points.push({ x: Number(angle.toFixed(2)), y: Number(res.refractedDeg.toFixed(2)) });
+    }
+  }
+  if (crit !== null && crit <= 88) {
+    const last = points[points.length - 1];
+    if (!last || Math.abs(last.x - crit) > 0.05) {
+      points.push({ x: Number(crit.toFixed(2)), y: 90 });
+    } else {
+      last.y = 90;
+    }
+  }
+  return points;
+}
+
+/**
+ * 薄凸透镜高斯成像公式：1/u + 1/v = 1/f，放大率 m = -v/u
+ * @param {number} u 物距 (cm, >0)
+ * @param {number} f 焦距 (cm, >0)
+ * @param {number} objectHeight 物体高度 (cm, >0)
+ */
+export function computeThinLensImage(u = 24, f = 10, objectHeight = 4) {
+  const safeU = clamp(Number.isFinite(Number(u)) ? Number(u) : 24, 1, 100);
+  const safeF = clamp(Number.isFinite(Number(f)) ? Number(f) : 10, 2, 40);
+  const safeH = clamp(Number.isFinite(Number(objectHeight)) ? Number(objectHeight) : 4, 0.5, 20);
+
+  const focusTol = 0.06;
+  if (Math.abs(safeU - safeF) < focusTol) {
+    return {
+      u: safeU,
+      f: safeF,
+      objectHeight: safeH,
+      v: Infinity,
+      magnification: Infinity,
+      absMagnification: Infinity,
+      imageHeight: Infinity,
+      isReal: false,
+      isAtFocus: true,
+      imageType: 'none',
+      orientation: '无像',
+      sizeRelation: '平行光',
+      regime: 'u=f',
+      description: '光线平行射出，不成像',
+      application: '探照灯 / 平行光源',
+      formulaCheck: {
+        invU: 1 / safeU,
+        invV: 0,
+        invF: 1 / safeF,
+        sum: 1 / safeU,
+      },
+    };
+  }
+
+  const invU = 1 / safeU;
+  const invF = 1 / safeF;
+  const invV = invF - invU;
+  const v = 1 / invV;
+  const magnification = -v / safeU;
+  const absMagnification = Math.abs(magnification);
+  const imageHeight = safeH * magnification;
+  const isReal = v > 0;
+  const orientation = magnification < 0 ? '倒立' : '正立';
+
+  let sizeRelation = '等大';
+  if (Math.abs(absMagnification - 1) <= 0.04) {
+    sizeRelation = '等大';
+  } else if (absMagnification > 1) {
+    sizeRelation = '放大';
+  } else {
+    sizeRelation = '缩小';
+  }
+
+  let regime = 'u>2f';
+  let application = '照相机 / 眼球';
+  if (!isReal) {
+    regime = 'u<f';
+    application = '放大镜';
+  } else if (Math.abs(safeU - 2 * safeF) <= 0.2) {
+    regime = 'u=2f';
+    application = '测焦距基准点 (u = v = 2f)';
+  } else if (safeU > 2 * safeF) {
+    regime = 'u>2f';
+    application = '照相机';
+  } else {
+    regime = 'f<u<2f';
+    application = '投影仪 / 幻灯机';
+  }
+
+  const kindLabel = isReal ? '实像' : '虚像';
+  return {
+    u: safeU,
+    f: safeF,
+    objectHeight: safeH,
+    v,
+    magnification,
+    absMagnification,
+    imageHeight,
+    isReal,
+    isAtFocus: false,
+    imageType: isReal ? 'real' : 'virtual',
+    orientation,
+    sizeRelation,
+    regime,
+    description: `${orientation}、${sizeRelation}的${kindLabel}`,
+    application,
+    formulaCheck: {
+      invU,
+      invV,
+      invF,
+      sum: invU + invV,
+    },
+  };
+}
+
+/**
+ * 生成薄凸透镜实像区 (u > f) 的物距-像距双曲线，便于 LiveChart 展示
+ */
+export function generateThinLensCurve(f = 10, maxU = 40) {
+  const safeF = clamp(Number(f) || 10, 2, 40);
+  const points = [];
+  const startU = safeF + Math.max(1.5, safeF * 0.22);
+  for (let u = startU; u <= maxU + 1e-6; u += 1) {
+    const res = computeThinLensImage(u, safeF, 4);
+    if (res.isReal && Number.isFinite(res.v) && res.v <= 60) {
+      points.push({ x: Number(u.toFixed(1)), y: Number(res.v.toFixed(2)) });
+    }
+  }
+  return points;
+}
+
+/**
+ * 人眼屈光成像与近视/远视眼镜矫正光学模型
+ * - 正常眼：平行光聚焦在视网膜上 (20.0 mm, 50.0 D)
+ * - 近视眼：晶状体过凸/眼轴过长 (+4.0 D 过强会聚)，焦点落在视网膜前，需配凹透镜 (-4.0 D) 发散矫正
+ * - 远视眼：晶状体过平/眼轴过短 (-3.5 D 会聚不足)，焦点落在视网膜后，需配凸透镜 (+3.5 D) 会聚矫正
+ */
+export function computeEyeOptics(options = {}) {
+  const eyeType = ['normal', 'myopia', 'hyperopia'].includes(options.eyeType)
+    ? options.eyeType
+    : 'normal';
+  const lensType = ['none', 'concave', 'convex'].includes(options.lensType)
+    ? options.lensType
+    : 'none';
+  const objectMode = options.objectMode === 'near' ? 'near' : 'far';
+
+  const rawDiopter = Number.isFinite(Number(options.lensDiopter)) ? Number(options.lensDiopter) : 0;
+  let glassesDiopter = 0;
+  if (lensType === 'concave') {
+    glassesDiopter = -clamp(Math.abs(rawDiopter), 0.5, 8.0);
+  } else if (lensType === 'convex') {
+    glassesDiopter = clamp(Math.abs(rawDiopter), 0.5, 8.0);
+  }
+
+  const eyeProfiles = {
+    normal: {
+      name: '正常眼',
+      basePowerD: EYE_NORMAL_POWER_D,
+      recommendedLens: 'none',
+      recommendedDiopter: 0,
+      nearAccommodationD: 2.5,
+    },
+    myopia: {
+      name: '近视眼',
+      basePowerD: EYE_NORMAL_POWER_D + 4.0,
+      recommendedLens: 'concave',
+      recommendedDiopter: -4.0,
+      nearAccommodationD: 0,
+    },
+    hyperopia: {
+      name: '远视眼',
+      basePowerD: EYE_NORMAL_POWER_D - 3.5,
+      recommendedLens: 'convex',
+      recommendedDiopter: 3.5,
+      nearAccommodationD: 1.5,
+    },
+  };
+
+  const profile = eyeProfiles[eyeType];
+  // 远处物体光线平行（0 D 聚散度）；近处书本（约 40 cm）对应 -2.5 D 发散度，眼球自动调节部分抵消
+  const objectVergenceD = objectMode === 'near' ? -2.5 : 0;
+  const accommodationD = objectMode === 'near' ? profile.nearAccommodationD : 0;
+
+  const totalPowerD = clamp(profile.basePowerD + glassesDiopter + objectVergenceD + accommodationD, 32, 72);
+  const focalLengthMm = 1000 / totalPowerD;
+  const focusErrorMm = focalLengthMm - EYE_RETINA_MM; // <0 视网膜前，>0 视网膜后，0 正好在视网膜上
+  const absErr = Math.abs(focusErrorMm);
+  const focused = absErr <= 0.25;
+  const blurRadiusMm = Number((absErr * 0.28).toFixed(3));
+  const clarityPct = Math.round(clamp(100 - absErr * 34, 8, 100));
+
+  let focusZone = 'onRetina';
+  let focusLabel = '正好落在视网膜上（清晰成像）';
+  if (!focused && focusErrorMm < 0) {
+    focusZone = 'beforeRetina';
+    focusLabel = '焦点落在视网膜前方（看远模糊）';
+  } else if (!focused && focusErrorMm > 0) {
+    focusZone = 'afterRetina';
+    focusLabel = '焦点落在视网膜后方（成像模糊）';
+  }
+
+  let statusText = '视力清晰！光线准确聚焦在视网膜上。';
+  if (!focused) {
+    if (focusZone === 'beforeRetina') {
+      statusText = lensType === 'convex'
+        ? '凸透镜让光线会聚得更靠前了！近视眼需要用凹透镜（发散镜）把焦点向后推回视网膜。'
+        : '焦点落在视网膜前！试试戴上凹透镜并调节度数，让光线略微发散后再会聚到视网膜上。';
+    } else {
+      statusText = lensType === 'concave'
+        ? '凹透镜让光线更发散、焦点更靠后了！远视眼需要用凸透镜（会聚镜）把焦点提前拉回视网膜。'
+        : '焦点落在视网膜后！试试戴上凸透镜并调节度数，帮晶状体提前会聚光线到视网膜上。';
+    }
+  }
+
+  return {
+    eyeType,
+    eyeName: profile.name,
+    lensType,
+    glassesDiopter: Number(glassesDiopter.toFixed(1)),
+    objectMode,
+    retinaMm: EYE_RETINA_MM,
+    eyeBasePowerD: profile.basePowerD,
+    totalPowerD: Number(totalPowerD.toFixed(2)),
+    focalLengthMm: Number(focalLengthMm.toFixed(2)),
+    focusErrorMm: Number(focusErrorMm.toFixed(2)),
+    blurRadiusMm,
+    clarityPct,
+    focused,
+    focusZone,
+    focusLabel,
+    statusText,
+    recommendedLens: profile.recommendedLens,
+    recommendedDiopter: profile.recommendedDiopter,
+  };
+}

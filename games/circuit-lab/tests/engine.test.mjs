@@ -4,13 +4,23 @@ import {
   SPECIMENS,
   SPECIMEN_LIST,
   BULB_R,
+  BOARD_METRICS,
   solveCircuit,
   analyzeBulbTopology,
+  computeEquivalentResistance,
+  computeOhmCurvePoints,
+  sampleCircuitAtPoint,
   evaluateMission,
   calculateStars,
   sanitizeProgress,
 } from '../engine.js';
-import { CHAPTERS, LEVELS, SANDBOX_MODE } from '../levels.js';
+import {
+  CHAPTERS,
+  LEVELS,
+  SANDBOX_MODE,
+  CLASSIC_CIRCUITS,
+  PREDICT_PROMPTS,
+} from '../levels.js';
 import { VOICE_MAP, VOICE_SCRIPTS } from '../voice-map.js';
 
 function makeSingleBulbCircuit(extra = []) {
@@ -376,5 +386,149 @@ test('Circuit Lab Real Nodal Physics & Mission Engine', async (t) => {
       assert.ok(typeof item.key === 'string' && item.key.length > 0);
       assert.ok(typeof item.text === 'string' && item.text.length >= 10);
     }
+  });
+
+  await t.test('sliding rheostat (0–20Ω) smoothly controls current and bulb brightness per Ohm law', () => {
+    const dimmerPreset = CLASSIC_CIRCUITS.find((c) => c.id === 'dimmer_rheostat');
+    assert.ok(dimmerPreset, 'dimmer_rheostat preset must exist in CLASSIC_CIRCUITS');
+
+    const readings = [0, 5, 10, 15, 20].map((ohms) => {
+      const state = {
+        fuseTripped: false,
+        components: dimmerPreset.state.components.map((c) => (
+          c.type === 'rheostat' ? { ...c, resistance: ohms } : { ...c }
+        )),
+      };
+      const res = solveCircuit(state);
+      assert.equal(res.shortCircuit, false);
+      assert.equal(res.poweredBulbCount, 1);
+      return {
+        ohms,
+        amps: res.branches.cg_d_bulb.amps,
+        brightness: res.branches.cg_d_bulb.brightness,
+        rEq: computeEquivalentResistance(res).rEq,
+      };
+    });
+
+    // 随阻值单调增加：电流与亮度严格单调递减，等效电阻严格递增
+    for (let i = 1; i < readings.length; i++) {
+      assert.ok(readings[i].amps < readings[i - 1].amps, `Current must drop from ${readings[i - 1].ohms}Ω to ${readings[i].ohms}Ω`);
+      assert.ok(readings[i].brightness < readings[i - 1].brightness, `Brightness must drop from ${readings[i - 1].ohms}Ω to ${readings[i].ohms}Ω`);
+      assert.ok(readings[i].rEq > readings[i - 1].rEq, `Equivalent R must rise from ${readings[i - 1].ohms}Ω to ${readings[i].ohms}Ω`);
+    }
+    assert.ok(readings[0].brightness >= 1.6, '0Ω at 3V should be super bright');
+    assert.ok(readings[4].brightness <= 0.78 && readings[4].brightness >= 0.55, '20Ω at 3V should dim visibly while staying lit');
+
+    // 0Ω 变阻器直接跨接电源无负载时应安全触发短路保护
+    const bareShort = solveCircuit({
+      fuseTripped: false,
+      components: [
+        { id: 'b', type: 'battery', a: '0,2', b: '0,1', voltage: 1.5 },
+        { id: 'r', type: 'rheostat', a: '0,1', b: '0,2', resistance: 0 },
+      ],
+    });
+    assert.equal(bareShort.shortCircuit, true);
+    assert.equal(bareShort.fuseTripped, true);
+  });
+
+  await t.test('staircase SPDT two-way switch obeys exact 4-state XOR/XNOR lighting truth table', () => {
+    const stairPreset = CLASSIC_CIRCUITS.find((c) => c.id === 'staircase_spdt');
+    assert.ok(stairPreset, 'staircase_spdt preset must exist in CLASSIC_CIRCUITS');
+
+    const runPair = (t1, t2) => {
+      const state = {
+        fuseTripped: false,
+        components: stairPreset.state.components.map((c) => {
+          if (c.id === 'cg_st_sw1') return { ...c, throwIndex: t1 };
+          if (c.id === 'cg_st_sw2') return { ...c, throwIndex: t2 };
+          return { ...c };
+        }),
+      };
+      return solveCircuit(state);
+    };
+
+    // 同向上路 (0,0) -> 亮，且下联线电流严格为 0
+    const r00 = runPair(0, 0);
+    assert.equal(r00.shortCircuit, false);
+    assert.equal(r00.branches.cg_st_bulb.lit, true);
+    assert.equal(r00.branches.cg_st_t1.energized, true);
+    assert.equal(r00.branches.cg_st_b1.amps, 0);
+
+    // 拨动楼下开关 (1,0) -> 灭
+    const r10 = runPair(1, 0);
+    assert.equal(r10.branches.cg_st_bulb.lit, false);
+    assert.equal(r10.totalCurrent, 0);
+
+    // 再拨动楼上开关 (1,1) -> 亮，且上联线电流严格为 0
+    const r11 = runPair(1, 1);
+    assert.equal(r11.branches.cg_st_bulb.lit, true);
+    assert.equal(r11.branches.cg_st_b1.energized, true);
+    assert.equal(r11.branches.cg_st_t1.amps, 0);
+
+    // 再拨回楼下开关 (0,1) -> 灭
+    const r01 = runPair(0, 1);
+    assert.equal(r01.branches.cg_st_bulb.lit, false);
+    assert.equal(r01.totalCurrent, 0);
+  });
+
+  await t.test('CLASSIC_CIRCUITS (5 presets) and PREDICT_PROMPTS (all 12 levels + sandbox) are valid', () => {
+    assert.equal(CLASSIC_CIRCUITS.length, 5);
+    const ids = CLASSIC_CIRCUITS.map((c) => c.id);
+    for (const reqId of ['series_double', 'parallel_double', 'dimmer_rheostat', 'staircase_spdt', 'short_fuse_guard']) {
+      assert.ok(ids.includes(reqId), `Missing classic circuit preset: ${reqId}`);
+    }
+    for (const preset of CLASSIC_CIRCUITS) {
+      const res = solveCircuit(preset.state);
+      assert.equal(res.shortCircuit, false, `Classic circuit ${preset.id} must start safe without short`);
+      assert.ok(res.poweredBulbCount >= 1, `Classic circuit ${preset.id} should illuminate at least 1 bulb initially`);
+    }
+
+    for (let id = 1; id <= 12; id++) {
+      const p = PREDICT_PROMPTS[id];
+      assert.ok(p && p.prompt && Array.isArray(p.options) && p.options.length >= 2, `Missing POE prompt for level ${id}`);
+      assert.ok(p.options.some((o) => o.id === p.correctId), `Level ${id} POE correctId must match an option`);
+    }
+    assert.ok(PREDICT_PROMPTS.sandbox && PREDICT_PROMPTS.dimmer_rheostat && PREDICT_PROMPTS.staircase_spdt);
+  });
+
+  await t.test('computeOhmCurvePoints, computeEquivalentResistance, and multimeter sampleCircuitAtPoint are accurate', () => {
+    // 理论欧姆斜率 I = U / R
+    const pts = computeOhmCurvePoints(10, 4.0, 4);
+    assert.equal(pts.length, 5);
+    assert.deepEqual(pts[0], { x: 0, y: 0 });
+    assert.deepEqual(pts[4], { x: 4, y: 0.4 });
+    assert.deepEqual(computeOhmCurvePoints(0, 4.0, 4), []);
+    assert.deepEqual(computeOhmCurvePoints(Number.POSITIVE_INFINITY, 4.0, 4), []);
+
+    // 串联双灯分压测试：万用表测节点电位与元件压降/电流/电阻/功率
+    const seriesPreset = CLASSIC_CIRCUITS.find((c) => c.id === 'series_double').state;
+    const solved = solveCircuit(seriesPreset);
+    const eq = computeEquivalentResistance(solved);
+    assert.ok(eq.rEq > 19.5 && eq.rEq < 21.5, `Expected ~20.4Ω series R_eq, got ${eq.rEq}`);
+
+    // 节点 (2,1) 位于两盏串联灯泡正中间，节点电位应约为总电压的一半 (~0.75 V)
+    const midNodeX = BOARD_METRICS.originX + 2 * BOARD_METRICS.stepX;
+    const midNodeY = BOARD_METRICS.originY + 1 * BOARD_METRICS.stepY;
+    const nodeSample = sampleCircuitAtPoint(seriesPreset, solved, midNodeX, midNodeY);
+    assert.equal(nodeSample.kind, 'node');
+    assert.equal(nodeSample.nodeId, '2,1');
+    assert.ok(nodeSample.voltage > 0.65 && nodeSample.voltage < 0.85, `Midpoint node V should be ~0.75V, got ${nodeSample.voltage}`);
+
+    // 灯泡1 位于 (1,1)-(2,1) 中点：压降 ~0.73V, 电流 ~0.073A, 电阻 10Ω, 功率 ~0.053W
+    const bulb1X = BOARD_METRICS.originX + 1.5 * BOARD_METRICS.stepX;
+    const bulb1Y = BOARD_METRICS.originY + 1 * BOARD_METRICS.stepY;
+    const bulbSample = sampleCircuitAtPoint(seriesPreset, solved, bulb1X, bulb1Y);
+    assert.equal(bulbSample.kind, 'component');
+    assert.equal(bulbSample.type, 'bulb');
+    assert.equal(bulbSample.resistance, BULB_R);
+    assert.ok(bulbSample.voltage > 0.65 && bulbSample.voltage < 0.82);
+    assert.ok(bulbSample.amps > 0.065 && bulbSample.amps < 0.082);
+    assert.ok(bulbSample.power > 0.04 && bulbSample.power < 0.07);
+
+    // 空白区域返回整机电路摘要
+    const boardSample = sampleCircuitAtPoint(seriesPreset, solved, 610, 385);
+    assert.equal(boardSample.kind, 'board');
+    assert.ok(boardSample.voltage >= 1.4 && boardSample.voltage <= 1.6);
+    assert.ok(boardSample.amps > 0.06);
   });
 });

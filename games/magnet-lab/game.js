@@ -1,4 +1,4 @@
-// 磁铁与电磁铁实验室 (magnet-lab) - Canvas 交互物理舞台、2D 磁场渲染与关卡控制
+// 磁铁与电磁铁实验室 (magnet-lab) - Pro 暗室电磁工作台、法拉第电磁感应、铁屑/磁畴与关卡引擎
 import {
   MATERIALS,
   BARRIERS,
@@ -13,9 +13,23 @@ import {
   evaluateMission,
   calculateStars,
   sanitizeProgress,
+  computeMagneticFieldMT,
+  computeDipoleDecayCurve,
+  computeFaradayInduction,
+  computeIronFilingAlignment,
+  computeDomainAlignment,
+  computeDomainAngles,
 } from './engine.js';
-import { CHAPTERS, LEVELS, SANDBOX_MODE } from './levels.js';
+import { CHAPTERS, LEVELS, SANDBOX_MODE, POE_QUESTIONS } from './levels.js';
 import { sound } from './audio.js';
+import {
+  initLabWorkbench,
+  createTimeController,
+  createLiveChart,
+  createDataNotebook,
+  createPredictGate,
+  createCanvasProbe,
+} from '/portal/lab-kit/lab-kit.js';
 
 const STORAGE_KEY = 'lpi:magnet-lab';
 const W = 640;
@@ -28,6 +42,12 @@ function clamp(val, min, max) {
 function lerpAngle(current, target, alpha) {
   let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
   if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
+
+function lerpAxisAngle(current, target, alpha) {
+  let diff = ((target - current + Math.PI / 2) % Math.PI) - Math.PI / 2;
+  if (diff < -Math.PI / 2) diff += Math.PI;
   return current + diff * alpha;
 }
 
@@ -44,6 +64,41 @@ function roundRectPath(ctx, x, y, w, h, r) {
 
 function cloneState(obj) {
   return JSON.parse(JSON.stringify(obj));
+}
+
+function createIronFilingsField() {
+  const filings = [];
+  const cols = 20;
+  const rows = 13;
+  for (let r = 0; r < rows; r += 1) {
+    for (let c = 0; c < cols; c += 1) {
+      const seed = (r * 37 + c * 17 + 11) % 97;
+      const jx = ((seed % 13) - 6) * 1.85;
+      const jy = (((seed * 7) % 13) - 6) * 1.75;
+      const x = 30 + c * ((W - 60) / (cols - 1)) + jx;
+      const y = 26 + r * ((H - 52) / (rows - 1)) + jy;
+      const baseAngle = ((seed * 1.17) % Math.PI);
+      const len = 7.5 + (seed % 5) * 0.9;
+      filings.push({
+        x: clamp(x, 18, W - 18),
+        y: clamp(y, 18, H - 18),
+        len,
+        baseAngle,
+        angle: baseAngle,
+      });
+    }
+  }
+  return filings;
+}
+
+function createDomainSeeds(count = 18) {
+  const seeds = [];
+  for (let i = 0; i < count; i += 1) {
+    const hash = Math.sin((i + 1) * 12.9898) * 43758.5453;
+    const frac = hash - Math.floor(hash);
+    seeds.push((frac * 2 - 1) * Math.PI);
+  }
+  return seeds;
 }
 
 class MagnetLabGame {
@@ -69,7 +124,45 @@ class MagnetLabGame {
       matY: 190,
       matMagX: 165,
       matMagY: 190,
+      domainMatId: 'ironNail',
+      domainMagX: 150,
+      domainMagAngle: 0,
+      domainScrambleBoost: 0,
     };
+
+    // 法拉第电磁感应实验台实时物理状态
+    this.faraday = {
+      magnetX: 165,
+      prevMagnetX: 165,
+      velX: 0,
+      emfMv: 0,
+      currentMa: 0,
+      galvAngle: 0,
+      galvVel: 0,
+      bulbGlow: 0,
+      peakEmfMv: 0,
+      peakCurrentMa: 0,
+      electronPhase: 0,
+      traceTime: 0,
+      lastTracePush: 0,
+      lastPulseSfx: 0,
+      observedPos: false,
+      observedNeg: false,
+      autoMotion: null, // { targetX, speedPx }
+    };
+
+    // 铁屑与磁畴可视化数据
+    this.ironFilings = createIronFilingsField();
+    this.domainSeeds = createDomainSeeds(18);
+    this.domainSmoothAngles = [...this.domainSeeds];
+    this.domainObservedAligned = false;
+
+    // 探针与图表状态
+    this.chartMode = 'decay'; // 'decay' | 'electromagnet' | 'faraday'
+    this.probeSample = null;
+    this.probeDecaySamples = [];
+    this.lastProbePlotDist = -99;
+    this.ghostActive = false;
 
     // 动态物理动画状态
     this.anim = {
@@ -93,12 +186,14 @@ class MagnetLabGame {
       dropping: false,
       lastSnapId: null,
       lastRepelSfx: 0,
-      feedbackPulse: 0,
       callout: null,
+      filingsScatterPulse: 0,
+      lastTeleUpdate: 0,
     };
 
     this.drag = null;
     this.bindDOM();
+    this.initProToolkit();
     this.bindEvents();
     this.loadLevel(0);
     this.startLoop();
@@ -142,11 +237,24 @@ class MagnetLabGame {
     this.canvas = document.getElementById('stage-canvas');
     this.ctx = this.canvas.getContext('2d');
 
+    this.elTimeMount = document.getElementById('time-controller-mount');
+    this.elPredictMount = document.getElementById('predict-gate-mount');
+    this.elNotebookMount = document.getElementById('notebook-mount');
+
     this.elFieldToggle = document.getElementById('field-toggle-btn');
     this.elLinesToggle = document.getElementById('lines-toggle-btn');
+    this.elFilingsToggle = document.getElementById('filings-toggle-btn');
+    this.elDomainsToggle = document.getElementById('domains-toggle-btn');
     this.elStatusPrimary = document.getElementById('status-primary');
     this.elStatusSecondary = document.getElementById('status-secondary');
+    this.elGhostBadge = document.getElementById('ghost-badge');
     this.elPanelTitle = document.getElementById('panel-title');
+
+    // OLED Telemetry readouts
+    this.elTeleB = document.getElementById('tele-b-val');
+    this.elTeleAngle = document.getElementById('tele-angle-val');
+    this.elTeleClips = document.getElementById('tele-clips-val');
+    this.elTeleCurrent = document.getElementById('tele-current-val');
 
     // Control groups
     this.elCtrlSort = document.getElementById('ctrl-material-sort');
@@ -195,6 +303,34 @@ class MagnetLabGame {
     this.elSandboxMatVal = document.getElementById('sandbox-mat-val');
     this.elSandboxMatGrid = document.getElementById('sandbox-mat-grid');
 
+    // Pro Feature 1: Faraday Induction Bench controls
+    this.elCtrlFaraday = document.getElementById('ctrl-faraday');
+    this.elFaradayPeakVal = document.getElementById('faraday-peak-val');
+    this.elFaradayTurnsVal = document.getElementById('faraday-turns-val');
+    this.elFaradayTurnsBtns = document.getElementById('faraday-turns-btns');
+    this.elFaradayFlipBtn = document.getElementById('faraday-flip-btn');
+    this.elFaradayVelVal = document.getElementById('faraday-vel-val');
+    this.elFaradaySlider = document.getElementById('faraday-x-slider');
+    this.elFaradaySlowBtn = document.getElementById('faraday-slow-btn');
+    this.elFaradayFastBtn = document.getElementById('faraday-fast-btn');
+    this.elFaradayPushBtn = document.getElementById('faraday-push-btn');
+    this.elFaradayPullBtn = document.getElementById('faraday-pull-btn');
+    this.elFaradayReadout = document.getElementById('faraday-readout');
+
+    // Pro Feature 2: Domain Microscope controls
+    this.elCtrlDomains = document.getElementById('ctrl-domains');
+    this.elDomainAlignVal = document.getElementById('domain-align-val');
+    this.elDomainMatVal = document.getElementById('domain-mat-val');
+    this.elDomainMatBtns = document.getElementById('domain-mat-btns');
+    this.elDomainBVal = document.getElementById('domain-b-val');
+    this.elDomainSlider = document.getElementById('domain-x-slider');
+    this.elDomainDemagBtn = document.getElementById('domain-demag-btn');
+    this.elDomainMagBtn = document.getElementById('domain-mag-btn');
+    this.elDomainFlipBtn = document.getElementById('domain-flip-btn');
+    this.elDomainScrambleBtn = document.getElementById('domain-scramble-btn');
+    this.elDomainReadout = document.getElementById('domain-readout');
+
+    // Electromagnet controls
     this.elCtrlEm = document.getElementById('ctrl-electromagnet');
     this.elEmClipsVal = document.getElementById('em-clips-val');
     this.elEmSwitchWrap = document.getElementById('em-switch-wrap');
@@ -232,10 +368,431 @@ class MagnetLabGame {
     this.elScienceFormula = document.getElementById('science-formula');
     this.elNextBtn = document.getElementById('next-btn');
 
+    // Tab 2: Chart switcher & mounts
+    this.elChartModeTag = document.getElementById('chart-mode-tag');
+    this.elChartModeBtns = document.getElementById('chart-mode-btns');
+    this.elChartDecayMount = document.getElementById('chart-decay-mount');
+    this.elChartEmMount = document.getElementById('chart-em-mount');
+    this.elChartFaradayMount = document.getElementById('chart-faraday-mount');
+    this.elChartNote = document.getElementById('chart-note');
+
+    // Tab 3: Pro launchers & unlocked cards
+    this.elLaunchFaradayBtn = document.getElementById('launch-faraday-btn');
+    this.elLaunchDomainsBtn = document.getElementById('launch-domains-btn');
+    this.elLaunchFilingsBtn = document.getElementById('launch-filings-btn');
+    this.elReturnMissionBtn = document.getElementById('return-mission-btn');
+    this.elUnlockedCountVal = document.getElementById('unlocked-count-val');
+    this.elUnlockedCardsList = document.getElementById('unlocked-cards-list');
+
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     this.canvas.width = W * dpr;
     this.canvas.height = H * dpr;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  initProToolkit() {
+    // 1. 暗室电磁精密工作台 + 3 标签右侧仪器坞
+    this.workbench = initLabWorkbench({
+      theme: 'dark',
+      labCode: 'PHY-08',
+      discipline: '磁场与电磁感应',
+      mountRoot: '#rail-tabs-mount',
+      tabs: {
+        controlEl: '#pane-control',
+        dataEl: '#pane-data',
+        guideEl: '#pane-guide',
+        defaultTab: 'control',
+        labels: {
+          control: '🎛️ 电磁操控',
+          data: '📊 磁场曲线与记录',
+          guide: '📖 法拉第感应与磁畴',
+        },
+        onTabChange: (tabId) => {
+          if (tabId === 'data') {
+            this.refreshCharts();
+          } else if (tabId === 'guide') {
+            this.renderUnlockedCards();
+          }
+        },
+      },
+    });
+
+    // 2. 仿真时间控制栏（暂停 / 慢放 / 单步 / 定格对照 / 霍尔高斯计）
+    this.timeCtrl = createTimeController(this.elTimeMount, {
+      speeds: [0.25, 0.5, 1, 2],
+      defaultSpeed: 1,
+      stepDt: 1 / 60,
+      allowSnapshot: true,
+      snapshotLabel: '定格对照',
+      allowProbeToggle: true,
+      probeLabel: '霍尔高斯计',
+      keyboardShortcuts: true,
+      spaceKey: false,
+      onStep: (dt) => {
+        this.stepSimulation(dt);
+        this.renderCanvas();
+        this.updateTelemetry();
+      },
+      onSnapshot: (active) => {
+        this.toggleChartGhost(active);
+        sound.playClick();
+      },
+      onProbeToggle: (active) => {
+        this.probe.setEnabled(active);
+        sound.playClick();
+        if (active) {
+          this.probe.refresh();
+          this.showCallout('🔍 拖动霍尔高斯计测量 B(mT) 与 1/r³ 衰减！', W / 2, 42);
+        }
+        this.updateTelemetry();
+      },
+    });
+
+    // 3. 可拖动霍尔效应高斯计探针（style: 'gauss'）
+    this.probe = createCanvasProbe(this.canvas, {
+      style: 'gauss',
+      label: '霍尔高斯计',
+      unit: 'mT',
+      enabled: false,
+      defaultPos: { nx: 0.72, ny: 0.34 },
+      onSample: (nx, ny) => this.sampleHallProbe(nx, ny),
+    });
+
+    // 4. 三模式实时电磁数据图表（B(r)衰减 / 电磁铁柱状图 / 法拉第感应脉冲）
+    this.decayChart = createLiveChart(this.elChartDecayMount, {
+      title: '磁场距离衰减 B(r) ∝ 1/r³',
+      type: 'line',
+      xLabel: '距离 r',
+      xUnit: 'cm',
+      yLabel: '磁感应强度 B',
+      yUnit: 'mT',
+      xRange: [2, 14],
+      height: 184,
+      theme: 'dark',
+      series: [
+        { id: 'theory', label: '轴线理论 B(r)', color: '#38bdf8' },
+        { id: 'probe', label: '霍尔探针实测', color: '#34d399' },
+      ],
+      onClear: () => {
+        this.probeDecaySamples = [];
+        this.lastProbePlotDist = -99;
+        this.refreshDecayChart();
+      },
+    });
+
+    this.emChart = createLiveChart(this.elChartEmMount, {
+      title: '线圈匝数/电池 vs 吸起回形针',
+      type: 'bar',
+      xLabel: '线圈匝数',
+      xUnit: '匝',
+      yLabel: '吸起回形针',
+      yUnit: '枚',
+      xRange: [5, 85],
+      yRange: [0, 26],
+      height: 184,
+      theme: 'dark',
+      series: [
+        { id: 'current', label: '当前电池配置', color: '#fbbf24' },
+        { id: 'base', label: '1节电池基准', color: '#38bdf8' },
+      ],
+    });
+
+    this.faradayChart = createLiveChart(this.elChartFaradayMount, {
+      title: '法拉第感应电动势 E(t) 示波',
+      type: 'line',
+      xLabel: '时间 t',
+      xUnit: 's',
+      yLabel: '感应电动势 E',
+      yUnit: 'mV',
+      yRange: [-280, 280],
+      height: 184,
+      maxPoints: 90,
+      theme: 'dark',
+      series: [
+        { id: 'emf', label: '感应电动势 E', color: '#34d399' },
+      ],
+    });
+
+    // 5. 电磁实验数据记录本 + 报告卡
+    this.notebook = createDataNotebook(this.elNotebookMount, {
+      title: '电磁实验数据记录本',
+      labTitle: '磁铁与电磁铁实验室 (PHY-08)',
+      columns: [
+        { key: 'setup', label: '场景/装置' },
+        { key: 'param', label: '距离/匝数' },
+        { key: 'reading', label: '实测 B/电流' },
+        { key: 'effect', label: '吸附/偏转' },
+        { key: 'conclusion', label: '结论' },
+      ],
+      onRecord: () => {
+        sound.playClick();
+        const row = this.buildNotebookRecord();
+        // 行数更新在 addRow 后同步徽标
+        setTimeout(() => {
+          this.workbench?.setDataBadge(this.notebook.getRows().length);
+        }, 0);
+        return row;
+      },
+      onClear: () => {
+        this.workbench?.setDataBadge(0);
+      },
+      summaryBuilder: (rows) => {
+        if (!rows.length) return '暂未采集电磁实验数据，请先记录至少 1 组数据后再生成报告。';
+        const setups = [...new Set(rows.map((r) => r.setup))];
+        return `共记录 ${rows.length} 组电磁实验数据，覆盖「${setups.join('、')}」。实验数据验证了偶极磁场 1/r³ 距离衰减、厚铁板磁屏蔽、电磁铁磁力与匝数×电流正比，以及法拉第磁通量变化产生感应电流的规律。`;
+      },
+    });
+    const recBtn = this.notebook.element?.querySelector('.lk-nb-btn.primary');
+    if (recBtn) recBtn.textContent = '＋ 记录本组电磁数据';
+
+    // 6. 非阻塞 POE 猜想条
+    this.predictGate = createPredictGate(this.elPredictMount, {
+      onLock: () => sound.playClick(),
+    });
+
+    this.renderUnlockedCards();
+  }
+
+  sampleHallProbe(nx, ny) {
+    const lx = nx * W;
+    const ly = ny * H;
+    const sources = this.getActiveFieldSources();
+    const res = computeMagneticFieldMT(lx, ly, sources.magnets, {
+      barriers: sources.barriers,
+      ambientField: sources.ambientField,
+    });
+    this.probeSample = { x: lx, y: ly, ...res };
+
+    if (
+      this.probe?.isEnabled()
+      && sources.magnets.length > 0
+      && res.distanceCm >= 1.5
+      && res.distanceCm <= 14.5
+      && Math.abs(res.distanceCm - this.lastProbePlotDist) >= 0.35
+    ) {
+      this.lastProbePlotDist = res.distanceCm;
+      const existing = this.probeDecaySamples.findIndex((p) => Math.abs(p.x - res.distanceCm) < 0.25);
+      const pt = { x: Number(res.distanceCm.toFixed(2)), y: Number(res.bMT.toFixed(2)) };
+      if (existing >= 0) {
+        this.probeDecaySamples[existing] = pt;
+      } else {
+        this.probeDecaySamples.push(pt);
+        if (this.probeDecaySamples.length > 36) this.probeDecaySamples.shift();
+      }
+      const sorted = [...this.probeDecaySamples].sort((a, b) => a.x - b.x);
+      this.decayChart?.setSeriesData('probe', sorted);
+    }
+
+    let accent = '#94a3b8';
+    if (res.polarityZone === 'N') accent = '#fb7185';
+    else if (res.polarityZone === 'S') accent = '#38bdf8';
+
+    return {
+      valueText: `${res.bMT.toFixed(2)} mT`,
+      subText: `θ ${res.angleDeg}° · ${res.polarityLabel} · r=${res.distanceCm.toFixed(1)}cm`,
+      accent,
+    };
+  }
+
+  getActiveChart() {
+    if (this.chartMode === 'electromagnet') return this.emChart;
+    if (this.chartMode === 'faraday') return this.faradayChart;
+    return this.decayChart;
+  }
+
+  setChartMode(mode, userTriggered = false) {
+    if (!['decay', 'electromagnet', 'faraday'].includes(mode)) return;
+    this.chartMode = mode;
+    this.elChartDecayMount.hidden = mode !== 'decay';
+    this.elChartEmMount.hidden = mode !== 'electromagnet';
+    this.elChartFaradayMount.hidden = mode !== 'faraday';
+
+    const tagMap = {
+      decay: 'B(r) 1/r³ 衰减',
+      electromagnet: '匝数/电池柱状图',
+      faraday: '法拉第 E(t) 脉冲',
+    };
+    const noteMap = {
+      decay: '打开舞台下方「🔍 霍尔高斯计」并拖动测量，实测点将自动落到 1/r³ 理论衰减曲线上！',
+      electromagnet: '对比当前电池配置（金色）与 1 节基准（青色），点击「📌 定格对照」可锁定空心/铁芯或不同配置对照！',
+      faraday: '左右拖动条形磁铁穿过铜线圈：推入产生正向脉冲 (+mV)，静止归零，拔出产生反向脉冲 (-mV)！',
+    };
+    this.elChartModeTag.textContent = tagMap[mode];
+    this.elChartNote.textContent = noteMap[mode];
+    for (const btn of this.elChartModeBtns.querySelectorAll('[data-chart-mode]')) {
+      btn.classList.toggle('active', btn.dataset.chartMode === mode);
+    }
+    this.refreshCharts();
+    if (userTriggered) sound.playClick();
+  }
+
+  toggleChartGhost(active) {
+    this.ghostActive = Boolean(active);
+    const chart = this.getActiveChart();
+    if (this.ghostActive) {
+      const ok = chart?.pinGhost(undefined, 'A组定格参考');
+      if (!ok) {
+        this.ghostActive = false;
+        this.timeCtrl?.setSnapshotActive(false);
+        this.showCallout('当前图表暂无数据可定格，先操作实验装置吧！', W / 2, 42);
+      } else {
+        this.showCallout('📌 已定格当前曲线为 A 组虚线对照！', W / 2, 42);
+      }
+    } else {
+      chart?.clearGhost();
+    }
+    this.elGhostBadge.hidden = !this.ghostActive;
+  }
+
+  refreshDecayChart() {
+    const sources = this.getActiveFieldSources();
+    const curve = computeDipoleDecayCurve(sources, { maxCm: 14, stepCm: 0.5 });
+    this.decayChart?.setSeriesData('theory', curve);
+    const sorted = [...this.probeDecaySamples].sort((a, b) => a.x - b.x);
+    this.decayChart?.setSeriesData('probe', sorted);
+  }
+
+  refreshElectromagnetChart() {
+    const st = this.activeState();
+    const bats = st.batteries ?? 1;
+    const hasCore = st.hasIronCore ?? true;
+    const closed = st.switchClosed ?? true;
+    const turnsPoints = [10, 20, 30, 40, 50, 60, 80];
+    const currentPts = turnsPoints.map((t) => ({
+      x: t,
+      y: computeElectromagnetStrength({
+        coilTurns: t,
+        batteries: bats,
+        hasIronCore: hasCore,
+        switchClosed: closed,
+        polarity: st.polarity ?? 1,
+      }).liftedClips,
+    }));
+    const basePts = turnsPoints.map((t) => ({
+      x: t,
+      y: computeElectromagnetStrength({
+        coilTurns: t,
+        batteries: 1,
+        hasIronCore: true,
+        switchClosed: true,
+        polarity: 1,
+      }).liftedClips,
+    }));
+    this.emChart?.setSeriesData('current', currentPts);
+    this.emChart?.setSeriesData('base', basePts);
+  }
+
+  refreshCharts() {
+    if (this.chartMode === 'decay') {
+      this.refreshDecayChart();
+      this.decayChart?.render();
+    } else if (this.chartMode === 'electromagnet') {
+      this.refreshElectromagnetChart();
+      this.emChart?.render();
+    } else {
+      this.faradayChart?.render();
+    }
+  }
+
+  buildNotebookRecord() {
+    if (this.mode === 'sandbox' && this.sandbox.preset === 'faraday') {
+      const turns = this.sandbox.faradayTurns ?? 50;
+      const polLabel = (this.sandbox.faradayPolarity ?? 1) > 0 ? '右N左S' : '左N右S';
+      const emf = Math.abs(this.faraday.emfMv) >= 1 ? this.faraday.emfMv : this.faraday.peakEmfMv;
+      const cur = Math.abs(this.faraday.currentMa) >= 0.1 ? this.faraday.currentMa : this.faraday.peakCurrentMa;
+      return {
+        setup: '法拉第感应台',
+        param: `${turns}匝/${polLabel}`,
+        reading: `${emf >= 0 ? '+' : ''}${emf.toFixed(1)}mV / ${cur.toFixed(1)}mA`,
+        effect: `偏转 ${Math.round(this.faraday.galvAngle)}° · 灯${Math.round(this.faraday.bulbGlow * 100)}%`,
+        conclusion: Math.abs(emf) > 1 ? '磁通变化产生感应电流' : '磁铁静止时电流为 0',
+      };
+    }
+
+    if (this.mode === 'sandbox' && this.sandbox.preset === 'domains') {
+      const mat = MATERIALS[this.sandboxExtra.domainMatId];
+      const field = this.computeDomainStageField();
+      const dom = computeDomainAlignment(field.bMT, this.sandboxExtra.domainMatId);
+      return {
+        setup: `磁畴-${mat.name}`,
+        param: `间距 ${Math.round(455 - this.sandboxExtra.domainMagX)}px`,
+        reading: `${field.bMT.toFixed(1)} mT`,
+        effect: `整齐度 ${Math.round(dom.alignmentFactor * 100)}%`,
+        conclusion: dom.stateLabel.split('（')[0],
+      };
+    }
+
+    const st = this.activeState();
+    const isEmScene = (this.mode === 'sandbox' && this.sandbox.preset === 'electromagnet')
+      || (this.mode === 'level' && ['electromagnet', 'emCar', 'emCrane'].includes(this.currentLevel().scene));
+
+    if (isEmScene) {
+      const em = computeElectromagnetStrength(st);
+      const bVal = this.probeSample ? `${this.probeSample.bMT.toFixed(1)} mT` : `磁势 ${em.strengthScore}`;
+      return {
+        setup: st.hasIronCore ? '电磁铁(含铁芯)' : '电磁铁(空心)',
+        param: `${st.coilTurns ?? 20}匝/${st.batteries ?? 1}节`,
+        reading: st.switchClosed ? bVal : '断电 0 mT',
+        effect: `吸起 ${em.liftedClips} 枚`,
+        conclusion: !st.switchClosed ? '断电消磁' : (em.liftedClips >= 10 ? '多匝高电流强磁' : '通电生磁'),
+      };
+    }
+
+    const sources = this.getActiveFieldSources();
+    const sample = this.probeSample || computeMagneticFieldMT(W * 0.65, H * 0.4, sources.magnets, {
+      barriers: sources.barriers,
+      ambientField: sources.ambientField,
+    });
+    const label = this.mode === 'sandbox'
+      ? (this.sandbox.preset === 'materials' ? `隔板-${BARRIERS[this.sandbox.barrierType]?.shortName}` : '双磁铁磁场')
+      : `L${this.currentLevel().id} ${this.currentLevel().title.slice(0, 6)}`;
+    return {
+      setup: label,
+      param: `r = ${sample.distanceCm.toFixed(1)} cm`,
+      reading: `${sample.bMT.toFixed(2)} mT`,
+      effect: `θ=${sample.angleDeg}° (${sample.polarityLabel})`,
+      conclusion: sample.bMT > 20 ? '近极区强磁场' : (sample.bMT > 3 ? '中距衰减区' : '远场/屏蔽弱区'),
+    };
+  }
+
+  updatePoeQuestion() {
+    if (!this.predictGate) return;
+    if (this.mode === 'sandbox') {
+      const q = POE_QUESTIONS[`sandbox_${this.sandbox.preset}`] || POE_QUESTIONS.sandbox_barField;
+      this.predictGate.setQuestion(q);
+    } else {
+      const level = this.currentLevel();
+      const q = POE_QUESTIONS[level.id];
+      if (q) this.predictGate.setQuestion(q);
+    }
+  }
+
+  renderUnlockedCards() {
+    if (!this.elUnlockedCardsList || !this.elUnlockedCountVal) return;
+    const unlockedLevels = LEVELS.filter((lv) => (this.progress[lv.id] || 0) > 0);
+    this.elUnlockedCountVal.textContent = `${unlockedLevels.length} / ${LEVELS.length}`;
+    this.workbench?.setGuideBadge(unlockedLevels.length);
+
+    if (unlockedLevels.length === 0) {
+      this.elUnlockedCardsList.innerHTML = '<div class="mini-readout">完成闯关任务后，每关对应的电磁学原理卡都会收录在这里随时复习！</div>';
+      return;
+    }
+
+    this.elUnlockedCardsList.innerHTML = '';
+    for (const lv of unlockedLevels) {
+      const stars = this.progress[lv.id] || 0;
+      const item = document.createElement('div');
+      item.className = 'unlocked-card-item';
+      item.innerHTML = `
+        <div class="unlocked-card-head">
+          <span>第 ${lv.id} 关 · ${lv.scienceCard.title}</span>
+          <span>${'⭐'.repeat(stars)}</span>
+        </div>
+        <div class="unlocked-card-body">${lv.scienceCard.body}</div>
+        <div class="unlocked-card-formula">${lv.scienceCard.formula}</div>
+      `;
+      this.elUnlockedCardsList.appendChild(item);
+    }
   }
 
   bindEvents() {
@@ -269,6 +826,146 @@ class MagnetLabGame {
       this.syncUI();
     });
 
+    this.elFilingsToggle.addEventListener('click', () => {
+      const state = this.activeState();
+      state.showFilings = !state.showFilings;
+      if (state.showFilings) {
+        this.anim.filingsScatterPulse = 1;
+        sound.playFilingsScatter();
+        this.showCallout('✨ 铁屑已撒落！它们正沿偶极磁感线切线对齐', W / 2, 42);
+      } else {
+        sound.playClick();
+      }
+      this.syncUI();
+    });
+
+    this.elDomainsToggle.addEventListener('click', () => {
+      sound.playClick();
+      const state = this.activeState();
+      state.showDomains = !state.showDomains;
+      if (state.showDomains) {
+        this.showCallout('🔬 磁畴放大镜已开启：观察磁铁与铁芯内部分子磁针！', W / 2, 42);
+      }
+      this.syncUI();
+    });
+
+    // Tab 2 chart mode selector
+    this.elChartModeBtns.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-chart-mode]');
+      if (!btn) return;
+      this.setChartMode(btn.dataset.chartMode, true);
+    });
+
+    // Tab 3 quick launchers
+    this.elLaunchFaradayBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.enterSandbox('faraday');
+      this.workbench?.setTab('control');
+    });
+    this.elLaunchDomainsBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.enterSandbox('domains');
+      this.workbench?.setTab('control');
+    });
+    this.elLaunchFilingsBtn.addEventListener('click', () => {
+      sound.playFilingsScatter();
+      this.sandbox.showFilings = true;
+      this.sandbox.showField = true;
+      this.enterSandbox('barField');
+      this.workbench?.setTab('control');
+    });
+    this.elReturnMissionBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.loadLevel(this.levelIdx);
+      this.workbench?.setTab('control');
+    });
+
+    // Pro Feature 1: Faraday controls
+    this.elFaradayTurnsBtns.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-fturns]');
+      if (!btn) return;
+      sound.playClick();
+      this.sandbox.faradayTurns = Number(btn.dataset.fturns);
+      this.syncUI();
+    });
+    this.elFaradayFlipBtn.addEventListener('click', () => {
+      sound.playSwitchClick(true);
+      this.sandbox.faradayPolarity = (this.sandbox.faradayPolarity ?? 1) < 0 ? 1 : -1;
+      this.showCallout(
+        this.sandbox.faradayPolarity > 0 ? '🔄 磁极翻转：右侧为红 N 极' : '🔄 磁极翻转：右侧为蓝 S 极',
+        this.faraday.magnetX,
+        142,
+      );
+      this.syncUI();
+    });
+    this.elFaradaySlider.addEventListener('input', () => {
+      this.faraday.autoMotion = null;
+      this.faraday.magnetX = clamp(Number(this.elFaradaySlider.value), 110, 530);
+      this.sandbox.faradayMagnetX = this.faraday.magnetX;
+    });
+    this.elFaradaySlowBtn.addEventListener('click', () => {
+      sound.playClick();
+      const target = this.faraday.magnetX < 320 ? 485 : 145;
+      this.faraday.autoMotion = { targetX: target, speedPx: 115 };
+    });
+    this.elFaradayFastBtn.addEventListener('click', () => {
+      sound.playClick();
+      const target = this.faraday.magnetX < 320 ? 500 : 135;
+      this.faraday.autoMotion = { targetX: target, speedPx: 360 };
+    });
+    this.elFaradayPushBtn.addEventListener('click', () => {
+      sound.playClick();
+      if (this.faraday.magnetX > 260) {
+        this.faraday.magnetX = 145;
+        this.faraday.prevMagnetX = 145;
+      }
+      this.faraday.autoMotion = { targetX: 300, speedPx: 250 };
+    });
+    this.elFaradayPullBtn.addEventListener('click', () => {
+      sound.playClick();
+      if (this.faraday.magnetX < 240) {
+        this.faraday.magnetX = 300;
+        this.faraday.prevMagnetX = 300;
+      }
+      this.faraday.autoMotion = { targetX: 145, speedPx: 250 };
+    });
+
+    // Pro Feature 2: Domain Microscope controls
+    this.elDomainMatBtns.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-dmat]');
+      if (!btn) return;
+      sound.playClick();
+      this.sandboxExtra.domainMatId = btn.dataset.dmat;
+      this.syncUI();
+    });
+    this.elDomainSlider.addEventListener('input', () => {
+      this.sandboxExtra.domainMagX = clamp(Number(this.elDomainSlider.value), 115, 310);
+      this.syncUI();
+    });
+    this.elDomainDemagBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.sandboxExtra.domainMagX = 125;
+      this.syncUI();
+    });
+    this.elDomainMagBtn.addEventListener('click', () => {
+      sound.playSnapClack();
+      this.sandboxExtra.domainMagX = 308;
+      this.syncUI();
+    });
+    this.elDomainFlipBtn.addEventListener('click', () => {
+      sound.playSwitchClick(true);
+      this.sandboxExtra.domainMagAngle = this.sandboxExtra.domainMagAngle === 0 ? Math.PI : 0;
+      this.syncUI();
+    });
+    this.elDomainScrambleBtn.addEventListener('click', () => {
+      sound.playPinClink(2);
+      this.sandboxExtra.domainMagX = 120;
+      this.sandboxExtra.domainScrambleBoost = 1;
+      this.domainSeeds = this.domainSeeds.map((a, idx) => (((a + 1.37 + idx * 0.43 + Math.PI) % (Math.PI * 2)) - Math.PI));
+      this.showCallout('🔨 远离敲击退磁：软铁内部磁畴重新恢复杂乱无序！', 455, 76);
+      this.syncUI();
+    });
+
     // L2 zones
     this.elCtrlBarZones.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-zone]');
@@ -277,9 +974,7 @@ class MagnetLabGame {
     });
 
     // L3 hand magnet
-    this.elFlipHandBtn.addEventListener('click', () => {
-      this.flipHandMagnet();
-    });
+    this.elFlipHandBtn.addEventListener('click', () => this.flipHandMagnet());
     this.elHandSlider.addEventListener('input', () => {
       this.setHandX(Number(this.elHandSlider.value));
     });
@@ -302,9 +997,7 @@ class MagnetLabGame {
       this.anim.clipOffset = 0;
       this.syncUI();
     });
-    this.elTestPassBtn.addEventListener('click', () => {
-      this.triggerBarrierPassTest();
-    });
+    this.elTestPassBtn.addEventListener('click', () => this.triggerBarrierPassTest());
 
     // L5/L7/Sandbox transform
     this.elMagRotLeft.addEventListener('click', () => this.rotatePrimaryMagnet(-Math.PI / 6));
@@ -435,7 +1128,7 @@ class MagnetLabGame {
       if (this.levelIdx < LEVELS.length - 1) {
         this.loadLevel(this.levelIdx + 1);
       } else {
-        this.enterSandbox();
+        this.enterSandbox('faraday');
       }
     });
 
@@ -454,7 +1147,7 @@ class MagnetLabGame {
   }
 
   showCallout(text, x, y) {
-    this.anim.callout = { text, x: clamp(x, 95, W - 95), y: clamp(y, 35, H - 35), ttl: 2.2 };
+    this.anim.callout = { text, x: clamp(x, 105, W - 105), y: clamp(y, 32, H - 32), ttl: 2.2 };
   }
 
   setFeedback(text, kind = '') {
@@ -463,11 +1156,9 @@ class MagnetLabGame {
   }
 
   renderNav() {
-    // Total stars
     const earned = Object.values(this.progress).reduce((sum, s) => sum + s, 0);
     this.elTotalStars.textContent = `⭐ ${earned} / ${LEVELS.length * 3}`;
 
-    // Chapter strip + Sandbox tab
     const activeChap = this.mode === 'level' ? this.currentLevel().chapter : -1;
     this.elChapterStrip.innerHTML = '';
 
@@ -495,22 +1186,17 @@ class MagnetLabGame {
     });
     this.elChapterStrip.appendChild(sbBtn);
 
-    // Level strip (or Sandbox presets)
     this.elLevelStrip.innerHTML = '';
     if (this.mode === 'sandbox') {
       for (const preset of SANDBOX_MODE.presets) {
         const pill = document.createElement('button');
         pill.type = 'button';
         pill.className = `lv-pill${this.sandbox.preset === preset.id ? ' active' : ''}`;
-        pill.innerHTML = `<span class="lv-num">${preset.label}</span><span class="lv-stars">自由探究</span>`;
+        const tag = preset.id === 'faraday' ? '法拉第定律' : (preset.id === 'domains' ? '微观磁畴' : '自由探究');
+        pill.innerHTML = `<span class="lv-num">${preset.label}</span><span class="lv-stars">${tag}</span>`;
         pill.addEventListener('click', () => {
           sound.playClick();
-          this.sandbox.preset = preset.id;
-          if (preset.id === 'barField') {
-            this.sandbox.showField = true;
-            this.sandbox.showLines = true;
-          }
-          this.syncUI();
+          this.selectSandboxPreset(preset.id);
         });
         this.elLevelStrip.appendChild(pill);
       }
@@ -534,19 +1220,59 @@ class MagnetLabGame {
     }
   }
 
+  selectSandboxPreset(presetId) {
+    this.sandbox.preset = presetId;
+    this.probeDecaySamples = [];
+    this.lastProbePlotDist = -99;
+
+    if (presetId === 'barField') {
+      this.sandbox.showField = true;
+      this.sandbox.showLines = true;
+      this.setChartMode('decay');
+    } else if (presetId === 'faraday') {
+      this.faraday.magnetX = 165;
+      this.faraday.prevMagnetX = 165;
+      this.faraday.velX = 0;
+      this.faraday.autoMotion = null;
+      this.faraday.peakEmfMv = 0;
+      this.faraday.peakCurrentMa = 0;
+      this.faraday.observedPos = false;
+      this.faraday.observedNeg = false;
+      this.setChartMode('faraday');
+      this.setFeedback('⚡ 法拉第电磁感应实验台：拖动左侧红蓝条形磁铁穿过铜线圈，观察灵敏电流计双向偏转与灯泡闪亮！');
+    } else if (presetId === 'domains') {
+      this.sandbox.showDomains = true;
+      this.domainObservedAligned = false;
+      this.setChartMode('decay');
+      this.setFeedback('🔬 磁畴微观放大镜：拖动条形磁铁靠近右侧软铁钉或钢尺，观察内部微磁针从杂乱瞬间对齐！');
+    } else if (presetId === 'electromagnet') {
+      this.setChartMode('electromagnet');
+      this.setFeedback('🏗️ 自制电磁铁工作台：自由调节线圈匝数、电池节数与铁芯，打开「📊 磁场曲线与记录」对比柱状图！');
+    } else {
+      this.setChartMode('decay');
+      this.setFeedback('🛡️ 材质与磁屏蔽工作台：自由测试 9 种材质与隔板厚度，用霍尔高斯计测隔板后的 B(mT)！');
+    }
+
+    this.updatePoeQuestion();
+    this.syncUI();
+  }
+
   loadLevel(index) {
     this.mode = 'level';
     this.levelIdx = clamp(index, 0, LEVELS.length - 1);
     const level = this.currentLevel();
 
     this.lab = cloneState(level.initialState);
-    if (this.lab.showLines === undefined) {
-      this.lab.showLines = true;
-    }
+    if (this.lab.showLines === undefined) this.lab.showLines = true;
+    if (this.lab.showFilings === undefined) this.lab.showFilings = false;
+    if (this.lab.showDomains === undefined) this.lab.showDomains = false;
+
     this.wrongAttempts = 0;
     this.hintsUsed = 0;
     this.solved = false;
     this.drag = null;
+    this.probeDecaySamples = [];
+    this.lastProbePlotDist = -99;
 
     // Reset scene-specific animation states
     this.anim.carVx = 0;
@@ -579,25 +1305,38 @@ class MagnetLabGame {
     this.elScienceCard.hidden = true;
     this.elSubmitBtn.hidden = false;
     this.elHintBtn.hidden = false;
+    this.elReturnMissionBtn.hidden = true;
     this.setFeedback('动手操作实验台，观察真实物理现象后再验证结果！');
     this.renderChoices(level);
+
+    // 自动匹配最适合当前关卡的数据曲线模式
+    if (['electromagnet', 'emCar', 'emCrane'].includes(level.scene)) {
+      this.setChartMode('electromagnet');
+    } else {
+      this.setChartMode('decay');
+    }
+
+    this.updatePoeQuestion();
     this.syncUI();
   }
 
-  enterSandbox() {
+  enterSandbox(presetOverride = null) {
     this.mode = 'sandbox';
     this.solved = false;
     this.drag = null;
     this.elScienceCard.hidden = true;
     this.elSubmitBtn.hidden = true;
     this.elHintBtn.hidden = true;
+    this.elReturnMissionBtn.hidden = false;
     this.renderSandboxMaterials();
-    this.setFeedback('🧪 自由实验台：拖动磁铁、切换小磁针阵与磁感线、测试材质与屏蔽铁板，或自由调试电磁铁！');
-    this.syncUI();
+    const targetPreset = presetOverride || this.sandbox.preset || 'barField';
+    this.selectSandboxPreset(targetPreset);
   }
 
   resetSandbox() {
+    const keepPreset = this.sandbox.preset || 'barField';
     this.sandbox = cloneState(SANDBOX_MODE.initialState);
+    this.sandbox.preset = keepPreset;
     this.sandboxExtra = {
       mag1: { x: 220, y: 190, angle: 0 },
       mag2: { x: 430, y: 190, angle: Math.PI },
@@ -606,8 +1345,25 @@ class MagnetLabGame {
       matY: 190,
       matMagX: 165,
       matMagY: 190,
+      domainMatId: 'ironNail',
+      domainMagX: 150,
+      domainMagAngle: 0,
+      domainScrambleBoost: 0,
     };
-    this.syncUI();
+    this.faraday.magnetX = 165;
+    this.faraday.prevMagnetX = 165;
+    this.faraday.velX = 0;
+    this.faraday.emfMv = 0;
+    this.faraday.currentMa = 0;
+    this.faraday.galvAngle = 0;
+    this.faraday.bulbGlow = 0;
+    this.faraday.peakEmfMv = 0;
+    this.faraday.peakCurrentMa = 0;
+    this.faraday.autoMotion = null;
+    this.faradayChart?.clear();
+    this.probeDecaySamples = [];
+    this.lastProbePlotDist = -99;
+    this.selectSandboxPreset(keepPreset);
   }
 
   renderChoices(level) {
@@ -781,7 +1537,6 @@ class MagnetLabGame {
   flipHandMagnet() {
     sound.playClick();
     this.lab.handFacingPole = this.lab.handFacingPole === 'N' ? 'S' : 'N';
-    // 重置紧贴在一起的小车与手控磁铁，避免重叠便于再次推车
     if (!this.lab.carCrossedFinish && (this.lab.carX - (this.lab.handX || 110)) < 135) {
       this.lab.handX = 110;
       this.lab.carX = 255;
@@ -841,7 +1596,6 @@ class MagnetLabGame {
       sound.playPinClink(2);
     }
 
-    // L12 crane pickup / release handling
     if (this.mode === 'level' && this.currentLevel().scene === 'emCrane') {
       this.handleCranePowerChange();
     }
@@ -937,7 +1691,6 @@ class MagnetLabGame {
         }
       }
     } else if (this.lab.craneStage === 'carrying') {
-      // 断电释放货物！
       this.lab.craneStage = 'dropping';
       this.anim.dropping = true;
       this.anim.cargoVy = 0;
@@ -950,10 +1703,79 @@ class MagnetLabGame {
     }
   }
 
+  computeDomainStageField() {
+    const mag = {
+      x: this.sandboxExtra.domainMagX,
+      y: 205,
+      angle: this.sandboxExtra.domainMagAngle,
+      halfLength: 56,
+      strength: 2.2,
+    };
+    return computeMagneticFieldMT(398, 205, [mag]);
+  }
+
+  updateTelemetry() {
+    const sources = this.getActiveFieldSources();
+    let sample = null;
+
+    if (this.probe?.isEnabled()) {
+      this.probe.refresh();
+      sample = this.probeSample;
+    } else if (this.mode === 'sandbox' && this.sandbox.preset === 'domains') {
+      sample = this.computeDomainStageField();
+    } else if (sources.magnets.length > 0) {
+      const m0 = sources.magnets[0];
+      const poles = getMagnetPoles(m0);
+      const axis = Math.atan2(poles.ny - poles.sy, poles.nx - poles.sx);
+      sample = computeMagneticFieldMT(
+        poles.nx + Math.cos(axis) * 34,
+        poles.ny + Math.sin(axis) * 34,
+        sources.magnets,
+        { barriers: sources.barriers, ambientField: sources.ambientField },
+      );
+    } else {
+      sample = { bMT: 0, angleDeg: 0, polarityLabel: '中性区' };
+    }
+
+    this.elTeleB.textContent = `${sample.bMT.toFixed(2)} mT`;
+    this.elTeleAngle.textContent = `${sample.angleDeg}° · ${sample.polarityLabel}`;
+
+    // 吸起大头针/回形针计数
+    let clipsText = '—';
+    const st = this.activeState();
+    const isEm = (this.mode === 'sandbox' && this.sandbox.preset === 'electromagnet')
+      || (this.mode === 'level' && ['electromagnet', 'emCar', 'emCrane'].includes(this.currentLevel().scene));
+    if (isEm) {
+      const em = computeElectromagnetStrength(st);
+      clipsText = `${em.liftedClips} 枚`;
+    } else if (this.mode === 'level' && this.currentLevel().scene === 'barStrength') {
+      const activeZ = this.anim.activeZone;
+      const zc = activeZ ? (this.lab.zoneResults[activeZ] ?? 0) : 0;
+      clipsText = `${zc} 枚`;
+    } else if (this.mode === 'sandbox' && this.sandbox.preset === 'domains') {
+      const dom = computeDomainAlignment(sample.bMT, this.sandboxExtra.domainMatId);
+      clipsText = `磁畴 ${Math.round(dom.alignmentFactor * 100)}%`;
+    } else {
+      clipsText = `${Math.min(18, Math.round(sample.bMT / 5.5))} 枚(估)`;
+    }
+    this.elTeleClips.textContent = clipsText;
+
+    // 感应电流 / 线圈电流
+    if (this.mode === 'sandbox' && this.sandbox.preset === 'faraday') {
+      const iVal = this.faraday.currentMa;
+      const sign = iVal > 0.05 ? '+' : '';
+      this.elTeleCurrent.textContent = `${sign}${iVal.toFixed(1)} mA`;
+    } else if (isEm) {
+      const emCurrent = st.switchClosed ? (st.batteries ?? 1) * 150 : 0;
+      this.elTeleCurrent.textContent = `${emCurrent} mA(直流)`;
+    } else {
+      this.elTeleCurrent.textContent = '0.0 mA';
+    }
+  }
+
   syncUI() {
     this.renderNav();
 
-    // Hide all modular controls first
     const allGroups = [
       this.elCtrlSort,
       this.elCtrlBarZones,
@@ -963,6 +1785,8 @@ class MagnetLabGame {
       this.elCtrlMystery,
       this.elCtrlShield,
       this.elCtrlSandboxMats,
+      this.elCtrlFaraday,
+      this.elCtrlDomains,
       this.elCtrlEm,
       this.elCtrlChoice,
     ];
@@ -971,6 +1795,8 @@ class MagnetLabGame {
     const st = this.activeState();
     const showField = Boolean(st.showField);
     const showLines = st.showLines !== false;
+    const showFilings = Boolean(st.showFilings);
+    const showDomains = Boolean(st.showDomains);
 
     this.elFieldToggle.classList.toggle('active', showField);
     this.elFieldToggle.setAttribute('aria-pressed', String(showField));
@@ -978,15 +1804,25 @@ class MagnetLabGame {
 
     this.elLinesToggle.classList.toggle('active', showLines && showField);
     this.elLinesToggle.setAttribute('aria-pressed', String(showLines));
-    this.elLinesToggle.textContent = showLines ? '✨ 磁感线：开' : '✨ 磁感线：关';
+    this.elLinesToggle.textContent = showLines ? '➰ 磁感线：开' : '➰ 磁感线：关';
     this.elLinesToggle.hidden = !showField;
 
+    this.elFilingsToggle.classList.toggle('active', showFilings);
+    this.elFilingsToggle.setAttribute('aria-pressed', String(showFilings));
+    this.elFilingsToggle.textContent = showFilings ? '✨ 撒铁屑：开' : '✨ 撒铁屑：关';
+
+    this.elDomainsToggle.classList.toggle('active', showDomains);
+    this.elDomainsToggle.setAttribute('aria-pressed', String(showDomains));
+    this.elDomainsToggle.textContent = showDomains ? '🔬 磁畴视角：开' : '🔬 磁畴视角：关';
+
     if (this.mode === 'sandbox') {
-      this.elQuestion.textContent = SANDBOX_MODE.description;
+      this.elQuestion.textContent = this.getSandboxBannerText();
       this.elLevelTag.textContent = '🧪 自由沙盒';
       this.elLevelTag.className = 'level-tag sandbox';
-      this.elPanelTitle.textContent = '🧪 自由沙盒控制台';
+      this.elPanelTitle.textContent = '🧪 专业电磁沙盒台';
       this.syncSandboxControls();
+      this.refreshCharts();
+      this.updateTelemetry();
       return;
     }
 
@@ -994,14 +1830,13 @@ class MagnetLabGame {
     this.elQuestion.textContent = level.question;
     this.elLevelTag.textContent = `第 ${level.id} / ${LEVELS.length} 关`;
     this.elLevelTag.className = 'level-tag';
-    this.elPanelTitle.textContent = '🎛️ 实验控制台';
+    this.elPanelTitle.textContent = '🎛️ 电磁操控台';
 
-    // Show scene-specific controls & update readouts
     switch (level.scene) {
       case 'materials': {
         this.elCtrlSort.hidden = false;
         this.renderMaterialSortUI();
-        this.elCanvasHint.textContent = '拖动上方红蓝磁铁靠近台面物品测试，再分类';
+        this.elCanvasHint.textContent = '拖动上方红蓝磁铁靠近台面物品测试，开启「🔬 磁畴视角」可看铁钉被磁化瞬间！';
         this.elStatusPrimary.className = 'status-pill primary-pill';
         this.elStatusPrimary.textContent = `🧪 已测 ${this.lab.testedIds.length} / ${level.items.length}`;
         const sortedCount = this.lab.sortedMagnetic.length + this.lab.sortedNonMagnetic.length;
@@ -1011,7 +1846,7 @@ class MagnetLabGame {
       case 'barStrength': {
         this.elCtrlBarZones.hidden = false;
         this.elCtrlChoice.hidden = false;
-        this.elCanvasHint.textContent = '点击或拖动回形针盒测试 A 左端 / B 中间 / C 右端';
+        this.elCanvasHint.textContent = '点击或拖动回形针盒测试 A 左端 / B 中间 / C 右端，或用「🔍 霍尔高斯计」实测 B(mT)！';
         this.elZoneProgress.textContent = `已测 ${this.lab.testedZones.length} / 3`;
         const zBtns = this.elCtrlBarZones.querySelectorAll('[data-zone]');
         for (const b of zBtns) {
@@ -1067,7 +1902,7 @@ class MagnetLabGame {
         this.elCtrlTransform.hidden = false;
         this.elSandboxMag2Row.hidden = true;
         this.elCtrlChoice.hidden = false;
-        this.elCanvasHint.textContent = '打开下方小磁针阵开关，拖动或旋转磁铁观察磁感线方向';
+        this.elCanvasHint.textContent = '打开「🧭 小磁针阵」与「✨ 撒铁屑」，拖动或旋转磁铁观察磁感线方向';
         const deg = ((Math.round(((this.lab.magnetAngle || 0) * 180) / Math.PI) % 360) + 360) % 360;
         this.elMagAngleVal.textContent = `${deg}°`;
         this.elStatusPrimary.className = `status-pill ${this.lab.showField ? 'ok-pill' : 'muted-pill'}`;
@@ -1103,7 +1938,7 @@ class MagnetLabGame {
       }
       case 'shielding': {
         this.elCtrlShield.hidden = false;
-        this.elCanvasHint.textContent = '切换塑料/玻璃/铝板/铁板并调节厚度，观察回形针何时掉落';
+        this.elCanvasHint.textContent = '切换塑料/玻璃/铝板/铁板并调节厚度，观察回形针与 B(mT) 何时骤降';
         this.syncShieldUI(this.lab, false);
         break;
       }
@@ -1117,7 +1952,6 @@ class MagnetLabGame {
         break;
     }
 
-    // Sync active choice radio states
     if (!this.elCtrlChoice.hidden) {
       const cBtns = this.elChoiceList.querySelectorAll('[data-choice]');
       for (const b of cBtns) {
@@ -1125,6 +1959,24 @@ class MagnetLabGame {
         b.classList.toggle('active', active);
         b.setAttribute('aria-checked', String(active));
       }
+    }
+
+    this.refreshCharts();
+    this.updateTelemetry();
+  }
+
+  getSandboxBannerText() {
+    switch (this.sandbox.preset) {
+      case 'faraday':
+        return '⚡ 法拉第电磁感应实验台：左右拖动条形磁铁直接穿过铜螺线管！试试切换 20/50/100 匝、翻转磁极或改变推拉速度，观察灵敏电流计指针偏转与灯泡亮度变化！';
+      case 'domains':
+        return '🔬 磁畴微观放大镜：对比永久磁铁内部整齐的磁畴与软铁钉杂乱无序的磁畴！把磁铁拖近铁钉或钢尺，亲眼看微观磁畴如何瞬间对齐！';
+      case 'materials':
+        return '🛡️ 材质与磁屏蔽自由台：自由组合 9 种材质与 5 种隔板厚度，开启「🔍 霍尔高斯计」定量对比屏蔽前后磁感应强度 B(mT)！';
+      case 'electromagnet':
+        return '🏗️ 自制电磁铁工程台：自由调节铁芯、10–80 匝铜线圈、1–3 节串联电池与电流方向，并在「📊 磁场曲线与记录」对比柱状图！';
+      default:
+        return SANDBOX_MODE.description;
     }
   }
 
@@ -1135,7 +1987,6 @@ class MagnetLabGame {
     this.elThicknessVal.textContent = `${st.thicknessMm ?? 4} mm`;
     this.elThicknessSlider.value = String(st.thicknessMm ?? 4);
 
-    // Build barrier buttons dynamically to support none in sandbox
     const types = includeNone
       ? ['none', 'paper', 'glass', 'aluminum', 'iron']
       : ['plastic', 'glass', 'aluminum', 'iron'];
@@ -1217,7 +2068,7 @@ class MagnetLabGame {
         : (inter === 'repel' ? '⚡ 右端 S 对小车 S：同极相斥！' : '🧲 右端 N 对小车 S：异极相吸');
       this.elStatusSecondary.textContent = st.carCrossedFinish ? '🏁 小车已冲过终点！' : '观察电流方向与磁极变化';
     } else {
-      this.elCanvasHint.textContent = '点击画布上的刀开关/铁钉，或在右侧调匝数与电池节数';
+      this.elCanvasHint.textContent = '点击画布上的刀开关/铁钉，或在右侧调匝数与电池节数，可开「🔬 磁畴视角」看铁芯磁化！';
       this.elStatusPrimary.className = `status-pill ${em.active ? 'em-pill' : 'muted-pill'}`;
       const poleDesc = em.active ? (em.northSide === 'right' ? '右 N / 左 S' : '左 N / 右 S') : '无磁性';
       this.elStatusPrimary.textContent = `⚡ 吸起 ${em.liftedClips} 枚 · ${poleDesc}`;
@@ -1236,10 +2087,54 @@ class MagnetLabGame {
       this.elToggleMag2Btn.textContent = this.sandbox.secondMagnet ? '🧲 第二块磁铁：开' : '🧲 第二块磁铁：关';
       const deg = ((Math.round((this.sandboxExtra.mag1.angle * 180) / Math.PI) % 360) + 360) % 360;
       this.elMagAngleVal.textContent = `${deg}°`;
-      this.elCanvasHint.textContent = '自由拖动两块条形磁铁，观察双偶极 2D 磁场线实时弯曲变形';
+      this.elCanvasHint.textContent = '拖动双磁铁，切换「✨ 撒铁屑」与「🔍 霍尔高斯计」验证 1/r³ 衰减曲线！';
       this.elStatusPrimary.className = 'status-pill primary-pill';
       this.elStatusPrimary.textContent = this.sandbox.secondMagnet ? '🧲 双磁铁实时叠加场' : '🧲 单磁铁偶极磁场';
-      this.elStatusSecondary.textContent = '24 枚小磁针实时指向';
+      this.elStatusSecondary.textContent = this.sandbox.showFilings ? '✨ 260 颗铁屑切线对齐' : '24 枚小磁针实时指向';
+    } else if (preset === 'faraday') {
+      this.elCtrlFaraday.hidden = false;
+      const turns = this.sandbox.faradayTurns ?? 50;
+      const pol = (this.sandbox.faradayPolarity ?? 1) > 0 ? 1 : -1;
+      this.elFaradayTurnsVal.textContent = `${turns} 匝`;
+      this.elFaradayPeakVal.textContent = `峰值 ${Math.abs(this.faraday.peakEmfMv).toFixed(1)} mV`;
+      for (const b of this.elFaradayTurnsBtns.querySelectorAll('[data-fturns]')) {
+        b.classList.toggle('active', Number(b.dataset.fturns) === turns);
+      }
+      this.elFaradayFlipBtn.textContent = pol > 0
+        ? '🔄 翻转磁铁磁极（当前：右 N 左 S）'
+        : '🔄 翻转磁铁磁极（当前：左 N 右 S）';
+      this.elFaradaySlider.value = String(Math.round(this.faraday.magnetX));
+      this.elCanvasHint.textContent = '在画布中直接左右拖动红蓝条形磁铁穿过铜螺线管，速度越快灯泡越亮！';
+      this.elStatusPrimary.className = `status-pill ${Math.abs(this.faraday.emfMv) > 8 ? 'ok-pill' : 'em-pill'}`;
+      this.elStatusPrimary.textContent = Math.abs(this.faraday.emfMv) > 2
+        ? `⚡ 感应电动势 ${this.faraday.emfMv > 0 ? '+' : ''}${this.faraday.emfMv.toFixed(1)} mV`
+        : '⚡ 法拉第实验台就绪（拖动磁铁）';
+      this.elStatusSecondary.textContent = `${turns} 匝螺线管 · 灵敏电流计`;
+    } else if (preset === 'domains') {
+      this.elCtrlDomains.hidden = false;
+      const matId = this.sandboxExtra.domainMatId;
+      const mat = MATERIALS[matId];
+      const field = this.computeDomainStageField();
+      const dom = computeDomainAlignment(field.bMT, matId);
+      const pct = Math.round(dom.alignmentFactor * 100);
+
+      this.elDomainMatVal.textContent = mat.name;
+      this.elDomainAlignVal.textContent = `整齐度 ${pct}%`;
+      this.elDomainBVal.textContent = `${field.bMT.toFixed(1)} mT`;
+      this.elDomainSlider.value = String(Math.round(this.sandboxExtra.domainMagX));
+      for (const b of this.elDomainMatBtns.querySelectorAll('[data-dmat]')) {
+        b.classList.toggle('active', b.dataset.dmat === matId);
+      }
+      this.elDomainReadout.textContent = `${mat.name}：${dom.stateLabel}（外场 ${field.bMT.toFixed(1)} mT）。${mat.ferromagnetic ? '拖近磁铁看所有小磁畴瞬间对齐！' : '铜不是铁磁性材料，无铁磁磁畴可定向排列。'}`;
+      this.elCanvasHint.textContent = '向左/向右拖动左侧条形磁铁，观察右侧放大镜中微观磁畴如何对齐！';
+      this.elStatusPrimary.className = `status-pill ${dom.isMagnetized ? 'ok-pill' : 'primary-pill'}`;
+      this.elStatusPrimary.textContent = `🔬 ${mat.name} · 整齐度 ${pct}%`;
+      this.elStatusSecondary.textContent = dom.stateLabel.split('（')[0];
+
+      if (mat.ferromagnetic && dom.alignmentFactor >= 0.75 && !this.domainObservedAligned) {
+        this.domainObservedAligned = true;
+        this.predictGate?.reveal('align_domains');
+      }
     } else if (preset === 'materials') {
       this.elCtrlSandboxMats.hidden = false;
       this.elCtrlShield.hidden = false;
@@ -1276,13 +2171,17 @@ class MagnetLabGame {
     this.saveProgress(level.id, stars);
     sound.playWin();
 
+    const poe = POE_QUESTIONS[level.id];
+    if (poe) this.predictGate?.reveal(poe.correctId, poe.explain);
+
     this.setFeedback(`🎉 ${res.feedback} 获得 ${'⭐'.repeat(stars)}！`, 'ok');
     this.elScienceTitle.textContent = level.scienceCard.title;
     this.elScienceBody.textContent = level.scienceCard.body;
     this.elScienceFormula.textContent = level.scienceCard.formula;
-    this.elNextBtn.textContent = this.levelIdx < LEVELS.length - 1 ? '下一关 ➔' : '进入自由实验台 🧪';
+    this.elNextBtn.textContent = this.levelIdx < LEVELS.length - 1 ? '下一关 ➔' : '进入法拉第自由实验台 ⚡';
     this.elScienceCard.hidden = false;
     this.renderNav();
+    this.renderUnlockedCards();
   }
 
   // ==================== Canvas Pointer & Keyboard ====================
@@ -1310,7 +2209,6 @@ class MagnetLabGame {
         if (Math.hypot(pt.x - this.anim.barMagX, pt.y - this.anim.barMagY) < 70) {
           this.beginDrag(e, 'l1mag', pt.x - this.anim.barMagX, pt.y - this.anim.barMagY);
         } else {
-          // Click on a specimen to auto-test it
           for (const spec of this.anim.specimens) {
             if (Math.hypot(pt.x - spec.homeX, pt.y - spec.homeY) < 38) {
               this.autoTestMaterial(spec.id);
@@ -1353,7 +2251,6 @@ class MagnetLabGame {
         break;
       }
       case 'electromagnet': {
-        // Click knife switch on canvas
         if (pt.x >= 95 && pt.x <= 205 && pt.y >= 240 && pt.y <= 320) {
           this.toggleEmSwitch();
         } else if (pt.x >= 320 && pt.x <= 515 && pt.y >= 115 && pt.y <= 215 && level.controls.includes('emCore')) {
@@ -1390,6 +2287,15 @@ class MagnetLabGame {
       } else if (this.sandbox.secondMagnet && Math.hypot(pt.x - m2.x, pt.y - m2.y) < 70) {
         this.beginDrag(e, 'sbMag2', pt.x - m2.x, pt.y - m2.y);
       }
+    } else if (preset === 'faraday') {
+      if (Math.abs(pt.x - this.faraday.magnetX) < 85 && Math.abs(pt.y - 234) < 62) {
+        this.faraday.autoMotion = null;
+        this.beginDrag(e, 'faradayMag', pt.x - this.faraday.magnetX, 0);
+      }
+    } else if (preset === 'domains') {
+      if (Math.abs(pt.x - this.sandboxExtra.domainMagX) < 84 && Math.abs(pt.y - 205) < 64) {
+        this.beginDrag(e, 'domainMag', pt.x - this.sandboxExtra.domainMagX, 0);
+      }
     } else if (preset === 'materials') {
       if (Math.hypot(pt.x - this.sandboxExtra.matMagX, pt.y - this.sandboxExtra.matMagY) < 75) {
         this.beginDrag(e, 'sbMatMag', pt.x - this.sandboxExtra.matMagX, pt.y - this.sandboxExtra.matMagY);
@@ -1409,7 +2315,7 @@ class MagnetLabGame {
     try {
       this.canvas.setPointerCapture(e.pointerId);
     } catch {
-      // 忽略不支持指针捕获环境
+      // ignore
     }
   }
 
@@ -1430,9 +2336,7 @@ class MagnetLabGame {
         this.anim.trayY = clamp(ny, 185, 305);
         if (this.anim.trayY < 245) {
           const z = this.anim.trayX < 255 ? 'left' : (this.anim.trayX > 385 ? 'right' : 'middle');
-          if (this.anim.activeZone !== z) {
-            this.testBarZone(z);
-          }
+          if (this.anim.activeZone !== z) this.testBarZone(z);
         }
         break;
       }
@@ -1458,7 +2362,6 @@ class MagnetLabGame {
         let x = clamp(nx, 78, W - 78);
         let y = clamp(ny, 55, H - 55);
         if (level.scene === 'compassDeflect') {
-          // 防止压住指南针表盘中心
           const dx = x - 210;
           const dy = y - 190;
           const dist = Math.hypot(dx, dy);
@@ -1481,14 +2384,25 @@ class MagnetLabGame {
       case 'sbMag1':
         this.sandboxExtra.mag1.x = clamp(nx, 70, W - 70);
         this.sandboxExtra.mag1.y = clamp(ny, 50, H - 50);
+        this.refreshDecayChart();
         break;
       case 'sbMag2':
         this.sandboxExtra.mag2.x = clamp(nx, 70, W - 70);
         this.sandboxExtra.mag2.y = clamp(ny, 50, H - 50);
+        this.refreshDecayChart();
         break;
       case 'sbMatMag':
         this.sandboxExtra.matMagX = clamp(nx, 90, 245);
         this.sandboxExtra.matMagY = clamp(ny, 95, 285);
+        break;
+      case 'faradayMag':
+        this.faraday.magnetX = clamp(nx, 110, 530);
+        this.sandbox.faradayMagnetX = this.faraday.magnetX;
+        this.elFaradaySlider.value = String(Math.round(this.faraday.magnetX));
+        break;
+      case 'domainMag':
+        this.sandboxExtra.domainMagX = clamp(nx, 115, 310);
+        this.syncUI();
         break;
       default:
         break;
@@ -1540,6 +2454,19 @@ class MagnetLabGame {
         this.rotatePrimaryMagnet(Math.PI / 6);
       } else if ((key === 'r' || key === 'R') && this.sandbox.preset === 'electromagnet') {
         this.flipEmPolarity();
+      } else if ((key === 'r' || key === 'R') && this.sandbox.preset === 'faraday') {
+        this.elFaradayFlipBtn.click();
+      } else if ((key === 'r' || key === 'R') && this.sandbox.preset === 'domains') {
+        this.elDomainFlipBtn.click();
+      } else if ((key === 'ArrowLeft' || key === 'ArrowRight') && this.sandbox.preset === 'faraday') {
+        e.preventDefault();
+        this.faraday.autoMotion = null;
+        this.faraday.magnetX = clamp(this.faraday.magnetX + (key === 'ArrowRight' ? 24 : -24), 110, 530);
+        this.elFaradaySlider.value = String(Math.round(this.faraday.magnetX));
+      } else if ((key === 'ArrowLeft' || key === 'ArrowRight') && this.sandbox.preset === 'domains') {
+        e.preventDefault();
+        this.sandboxExtra.domainMagX = clamp(this.sandboxExtra.domainMagX + (key === 'ArrowRight' ? 20 : -20), 115, 310);
+        this.syncUI();
       }
       return;
     }
@@ -1588,20 +2515,36 @@ class MagnetLabGame {
   startLoop() {
     const step = (ts) => {
       if (!this.anim.lastFrame) this.anim.lastFrame = ts;
-      const dt = Math.min(0.05, Math.max(0.001, (ts - this.anim.lastFrame) / 1000));
+      const rawDt = Math.min(0.05, Math.max(0.001, (ts - this.anim.lastFrame) / 1000));
       this.anim.lastFrame = ts;
-      this.anim.time += dt;
-      this.updatePhysics(dt);
+      const dt = this.timeCtrl ? this.timeCtrl.effectiveDt(rawDt) : rawDt;
+
+      if (dt > 0) {
+        this.stepSimulation(dt);
+      }
       this.renderCanvas();
+
+      if (ts - this.anim.lastTeleUpdate > 90) {
+        this.anim.lastTeleUpdate = ts;
+        this.updateTelemetry();
+      }
+
       this.rafId = requestAnimationFrame(step);
     };
     this.rafId = requestAnimationFrame(step);
   }
 
-  updatePhysics(dt) {
+  stepSimulation(dt) {
+    this.anim.time += dt;
     if (this.anim.callout) {
       this.anim.callout.ttl -= dt;
       if (this.anim.callout.ttl <= 0) this.anim.callout = null;
+    }
+    if (this.anim.filingsScatterPulse > 0) {
+      this.anim.filingsScatterPulse = Math.max(0, this.anim.filingsScatterPulse - dt * 2.5);
+    }
+    if (this.sandboxExtra.domainScrambleBoost > 0) {
+      this.sandboxExtra.domainScrambleBoost = Math.max(0, this.sandboxExtra.domainScrambleBoost - dt * 2.2);
     }
 
     if (this.mode === 'sandbox') {
@@ -1613,18 +2556,18 @@ class MagnetLabGame {
         const targetY = canPull ? this.sandboxExtra.matMagY : 190;
         this.sandboxExtra.matX += (targetX - this.sandboxExtra.matX) * Math.min(1, dt * 8);
         this.sandboxExtra.matY += (targetY - this.sandboxExtra.matY) * Math.min(1, dt * 8);
+      } else if (this.sandbox.preset === 'faraday') {
+        this.stepFaradayPhysics(dt);
       }
       return;
     }
 
     const level = this.currentLevel();
 
-    // L1 smooth spring
     if (level.scene === 'materials') {
       this.checkMaterialProximity();
     }
 
-    // L3 magnetic car physics
     if (level.scene === 'magCar') {
       const handRightX = (this.lab.handX || 110) + 52;
       const carLeftX = (this.lab.carX || 255) - 46;
@@ -1659,7 +2602,6 @@ class MagnetLabGame {
       }
     }
 
-    // L4 barrier pass clip attraction
     if (level.scene === 'barrierPass') {
       const trans = computeBarrierTransmission(this.lab.barrierType, 3);
       const near = this.anim.passMagX >= 210 && trans > 0.5;
@@ -1667,7 +2609,6 @@ class MagnetLabGame {
       this.anim.clipOffset += (target - this.anim.clipOffset) * Math.min(1, dt * 10);
     }
 
-    // L7 compass deflection physics
     if (level.scene === 'compassDeflect') {
       const mag = {
         x: this.lab.magnetX ?? 545,
@@ -1688,13 +2629,10 @@ class MagnetLabGame {
       if (defDeg > (this.lab.maxDeflectionDeg || 0)) {
         this.lab.maxDeflectionDeg = defDeg;
         this.elStatusPrimary.textContent = `🧭 最大偏转 ${this.lab.maxDeflectionDeg}°`;
-        if (defDeg >= 35) {
-          this.elStatusPrimary.className = 'status-pill ok-pill';
-        }
+        if (defDeg >= 35) this.elStatusPrimary.className = 'status-pill ok-pill';
       }
     }
 
-    // L11 electromagnet car push/pull
     if (level.scene === 'emCar') {
       const em = computeElectromagnetStrength(this.lab);
       const coilRightX = 216;
@@ -1730,7 +2668,6 @@ class MagnetLabGame {
       }
     }
 
-    // L12 crane gravity drop
     if (level.scene === 'emCrane' && this.anim.dropping) {
       this.anim.cargoVy += 680 * dt;
       this.anim.cargoY += this.anim.cargoVy * dt;
@@ -1758,6 +2695,98 @@ class MagnetLabGame {
     }
   }
 
+  stepFaradayPhysics(dt) {
+    const f = this.faraday;
+    // 快捷按钮自动推拉动画
+    if (f.autoMotion) {
+      const diff = f.autoMotion.targetX - f.magnetX;
+      const maxStep = f.autoMotion.speedPx * dt;
+      if (Math.abs(diff) <= maxStep) {
+        f.magnetX = f.autoMotion.targetX;
+        f.autoMotion = null;
+      } else {
+        f.magnetX += Math.sign(diff) * maxStep;
+      }
+      this.elFaradaySlider.value = String(Math.round(f.magnetX));
+    }
+
+    const instVel = (f.magnetX - f.prevMagnetX) / Math.max(0.004, dt);
+    f.prevMagnetX = f.magnetX;
+
+    // 速度平滑滤波（松手静止迅速归零）
+    const smoothAlpha = Math.abs(instVel) > 1 ? Math.min(1, dt * 18) : Math.min(1, dt * 14);
+    f.velX += (instVel - f.velX) * smoothAlpha;
+    if (Math.abs(f.velX) < 1.5 && Math.abs(instVel) < 0.5) f.velX = 0;
+
+    // 螺线管中心 x=320，左口 x=268，右口 x=372（穿过中心时楞次换向）
+    const coilX = 320;
+    const lenzFactor = Math.tanh((coilX - f.magnetX) / 28);
+    const distFromMouth = f.magnetX <= coilX
+      ? Math.abs(f.magnetX - 268)
+      : Math.abs(f.magnetX - 372);
+
+    const turns = this.sandbox.faradayTurns ?? 50;
+    const polarity = (this.sandbox.faradayPolarity ?? 1) < 0 ? -1 : 1;
+    const ind = computeFaradayInduction(f.velX, turns, distFromMouth, {
+      polarity,
+      lenzFactor,
+      sigma: 92,
+    });
+
+    f.emfMv = ind.emfMv;
+    f.currentMa = ind.currentMa;
+    if (Math.abs(f.emfMv) > Math.abs(f.peakEmfMv)) {
+      f.peakEmfMv = f.emfMv;
+      f.peakCurrentMa = f.currentMa;
+    }
+
+    // 灵敏电流计欠阻尼弹簧指针动力学
+    if (this.reducedMotion) {
+      f.galvAngle = ind.galvanometerDeg;
+      f.bulbGlow = ind.bulbBrightness;
+    } else {
+      const springK = 140;
+      const damp = 15;
+      const acc = (ind.galvanometerDeg - f.galvAngle) * springK - f.galvVel * damp;
+      f.galvVel += acc * dt;
+      f.galvAngle = clamp(f.galvAngle + f.galvVel * dt, -56, 56);
+      const glowRate = ind.bulbBrightness > f.bulbGlow ? 18 : 6.5;
+      f.bulbGlow += (ind.bulbBrightness - f.bulbGlow) * Math.min(1, dt * glowRate);
+    }
+
+    f.electronPhase = (f.electronPhase + f.currentMa * dt * 0.08) % 1;
+    f.traceTime += dt;
+
+    // 轻柔感应脉冲提示音 + POE 自动揭示
+    if (Math.abs(f.emfMv) > 22 && this.anim.time - f.lastPulseSfx > 0.35) {
+      f.lastPulseSfx = this.anim.time;
+      sound.playInductionPulse(ind.bulbBrightness, f.emfMv > 0);
+    }
+    if (f.emfMv > 25) f.observedPos = true;
+    if (f.emfMv < -25) f.observedNeg = true;
+    if (f.observedPos && f.observedNeg) {
+      const poe = POE_QUESTIONS.sandbox_faraday;
+      if (poe) this.predictGate?.reveal(poe.correctId, poe.explain);
+    }
+
+    // 推送实时法拉第感应电动势波形
+    if (f.traceTime - f.lastTracePush >= 0.05) {
+      f.lastTracePush = f.traceTime;
+      this.faradayChart?.pushPoint('emf', Number(f.traceTime.toFixed(2)), f.emfMv);
+      this.elFaradayPeakVal.textContent = `峰值 ${Math.abs(f.peakEmfMv).toFixed(1)} mV`;
+      const speedLabel = Math.abs(f.velX) < 3 ? '静止 (0)' : (f.velX > 0 ? `向右 ${Math.round(f.velX)} px/s` : `向左 ${Math.round(Math.abs(f.velX))} px/s`);
+      this.elFaradayVelVal.textContent = speedLabel;
+      this.elFaradayReadout.textContent = `实时 E = ${f.emfMv > 0 ? '+' : ''}${f.emfMv.toFixed(1)} mV · 电流 I = ${f.currentMa > 0 ? '+' : ''}${f.currentMa.toFixed(1)} mA · 灯泡亮度 ${Math.round(f.bulbGlow * 100)}%`;
+      if (Math.abs(f.emfMv) > 3) {
+        this.elStatusPrimary.className = 'status-pill ok-pill';
+        this.elStatusPrimary.textContent = `⚡ ${f.emfMv > 0 ? '正偏 +' : '负偏 '}${f.emfMv.toFixed(1)} mV`;
+      } else {
+        this.elStatusPrimary.className = 'status-pill muted-pill';
+        this.elStatusPrimary.textContent = '⏸ 磁铁静止 · 感应电流 0 mA';
+      }
+    }
+  }
+
   getActiveFieldSources() {
     if (this.mode === 'sandbox') {
       const p = this.sandbox.preset;
@@ -1767,6 +2796,31 @@ class MagnetLabGame {
           mags.push({ ...this.sandboxExtra.mag2, halfLength: 52, strength: 1.2 });
         }
         return { magnets: mags, barriers: [] };
+      }
+      if (p === 'faraday') {
+        const pol = (this.sandbox.faradayPolarity ?? 1) < 0 ? -1 : 1;
+        return {
+          magnets: [{
+            x: this.faraday.magnetX,
+            y: 234,
+            angle: pol > 0 ? 0 : Math.PI,
+            halfLength: 54,
+            strength: 1.25,
+          }],
+          barriers: [],
+        };
+      }
+      if (p === 'domains') {
+        return {
+          magnets: [{
+            x: this.sandboxExtra.domainMagX,
+            y: 205,
+            angle: this.sandboxExtra.domainMagAngle,
+            halfLength: 56,
+            strength: 2.2,
+          }],
+          barriers: [],
+        };
       }
       if (p === 'materials') {
         const mags = [{ x: this.sandboxExtra.matMagX, y: this.sandboxExtra.matMagY, angle: 0, halfLength: 52, strength: 1.2 }];
@@ -1862,14 +2916,14 @@ class MagnetLabGame {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, W, H);
 
-    // 实验室柔和背景与精密方格纸底纹
+    // 暗室电磁精密实验台深空蓝黑底纹 + 毫米坐标格
     const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
-    bgGrad.addColorStop(0, '#f8fafc');
-    bgGrad.addColorStop(1, '#eef2ff');
+    bgGrad.addColorStop(0, '#070f1d');
+    bgGrad.addColorStop(1, '#0d1a30');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
 
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
     ctx.lineWidth = 1;
     for (let x = 32; x < W; x += 32) {
       ctx.beginPath();
@@ -1884,14 +2938,20 @@ class MagnetLabGame {
       ctx.stroke();
     }
 
-    // 磁场线 + 24 枚小磁针底层渲染
+    // 磁感线 / 铁屑 / 24 枚小磁针底层渲染
     const st = this.activeState();
     const fieldSources = this.getActiveFieldSources();
-    if (st.showField && fieldSources.magnets.length > 0) {
+    const skipDefaultArray = this.mode === 'sandbox' && (this.sandbox.preset === 'faraday' || this.sandbox.preset === 'domains');
+
+    if (st.showField && fieldSources.magnets.length > 0 && !skipDefaultArray) {
       if (st.showLines !== false) {
         this.drawFieldLines(ctx, fieldSources);
       }
       this.drawCompassArray(ctx, fieldSources);
+    }
+
+    if (st.showFilings && fieldSources.magnets.length > 0) {
+      this.drawIronFilings(ctx, fieldSources);
     }
 
     // 按当前场景绘制实验器材
@@ -1915,17 +2975,22 @@ class MagnetLabGame {
       }
     }
 
+    // 霍尔高斯计磁场矢量指示箭头叠加层
+    if (this.probe?.isEnabled() && this.probeSample && this.probeSample.bMT >= 0.08) {
+      this.drawProbeVectorOverlay(ctx, this.probeSample);
+    }
+
     // 浮窗物理提示气泡
     if (this.anim.callout) {
       this.drawCallout(ctx, this.anim.callout);
     }
   }
 
-  // ==================== 2D 磁场线与小磁针阵 ====================
+  // ==================== 2D 磁场线、小磁针阵、铁屑撒播器与探针矢量 ====================
 
   drawFieldLines(ctx, { magnets, barriers, ambientField }) {
     ctx.save();
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.65;
     const shieldBar = barriers.find((b) => b.type === 'iron');
 
     const traceStream = (startX, startY, dirSign) => {
@@ -1935,7 +3000,7 @@ class MagnetLabGame {
       ctx.moveTo(x, y);
       const pts = [{ x, y }];
 
-      for (let step = 0; step < 58; step++) {
+      for (let step = 0; step < 58; step += 1) {
         const f1 = computeMagneticFieldAt(x, y, magnets, { barriers, ambientField });
         if (f1.magnitude < 0.035) break;
         const ds = 9;
@@ -1976,10 +3041,9 @@ class MagnetLabGame {
         if (reachedTarget) break;
       }
 
-      ctx.strokeStyle = 'rgba(37, 99, 235, 0.34)';
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.44)';
       ctx.stroke();
 
-      // 始终沿着实际磁场方向（N -> S）绘制箭头
       if (pts.length > 8) {
         const idx = Math.floor(pts.length * 0.46);
         const mid = pts[idx];
@@ -1988,11 +3052,11 @@ class MagnetLabGame {
         ctx.save();
         ctx.translate(mid.x, mid.y);
         ctx.rotate(ang);
-        ctx.fillStyle = 'rgba(225, 29, 72, 0.56)';
+        ctx.fillStyle = 'rgba(251, 113, 133, 0.82)';
         ctx.beginPath();
-        ctx.moveTo(5, 0);
-        ctx.lineTo(-4, -3.4);
-        ctx.lineTo(-4, 3.4);
+        ctx.moveTo(5.5, 0);
+        ctx.lineTo(-4, -3.5);
+        ctx.lineTo(-4, 3.5);
         ctx.closePath();
         ctx.fill();
         ctx.restore();
@@ -2009,11 +3073,66 @@ class MagnetLabGame {
         const ang = axis + rel;
         traceStream(nx + Math.cos(ang) * 16, ny + Math.sin(ang) * 16, 1);
       }
-      // 从 S 极对称反向追踪几条入极远场流线，使左右偶极图形完整对称
       for (const rel of sBackAngles) {
         const ang = axis + Math.PI + rel;
         traceStream(sx + Math.cos(ang) * 16, sy + Math.sin(ang) * 16, -1);
       }
+    }
+    ctx.restore();
+  }
+
+  drawIronFilings(ctx, fieldSources) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    const pulse = this.anim.filingsScatterPulse;
+    const { magnets, barriers } = fieldSources;
+
+    for (const f of this.ironFilings) {
+      let occluded = false;
+      for (const m of magnets) {
+        const dx = f.x - m.x;
+        const dy = f.y - m.y;
+        const ang = m.angle || 0;
+        const ca = Math.cos(ang);
+        const sa = Math.sin(ang);
+        const lx = dx * ca + dy * sa;
+        const ly = -dx * sa + dy * ca;
+        if (Math.abs(lx) < (m.halfLength || 52) + 8 && Math.abs(ly) < 25) {
+          occluded = true;
+          break;
+        }
+      }
+      if (!occluded) {
+        for (const b of barriers) {
+          if (Math.abs(f.x - b.x1) < 16 && f.y >= b.y1 && f.y <= b.y2) {
+            occluded = true;
+            break;
+          }
+        }
+      }
+      if (occluded) continue;
+
+      const align = computeIronFilingAlignment(f.x, f.y, fieldSources);
+      const targetAngle = align.aligned ? align.axisAngle : f.baseAngle;
+      f.angle = lerpAxisAngle(
+        f.angle,
+        targetAngle,
+        this.reducedMotion ? 1 : (0.28 + align.strength * 0.35),
+      );
+
+      const jitter = pulse > 0 ? (Math.sin(f.x + f.y) * pulse * 5) : 0;
+      const half = (f.len * (0.75 + align.strength * 0.4)) / 2;
+      const dx = Math.cos(f.angle) * half;
+      const dy = Math.sin(f.angle) * half;
+
+      ctx.strokeStyle = align.strength > 0.45
+        ? `rgba(226, 232, 240, ${align.opacity})`
+        : `rgba(148, 163, 184, ${align.opacity})`;
+      ctx.lineWidth = align.strength > 0.5 ? 2.1 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(f.x - dx, f.y - dy + jitter);
+      ctx.lineTo(f.x + dx, f.y + dy + jitter);
+      ctx.stroke();
     }
     ctx.restore();
   }
@@ -2023,13 +3142,12 @@ class MagnetLabGame {
     const rows = 4;
     let idx = 0;
 
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
         const cx = 74 + c * 98;
         const cy = 54 + r * 90;
         const i = idx++;
 
-        // 使用旋转矩形包围盒避让磁铁主体，保留磁铁上下紧邻的小磁针
         let occluded = false;
         for (const m of magnets) {
           const dx = cx - m.x;
@@ -2059,24 +3177,22 @@ class MagnetLabGame {
           targetAng,
           this.reducedMotion ? 1 : 0.24,
         );
-        const alpha = clamp(0.28 + Math.min(1, f.magnitude / 1.4) * 0.72, 0.28, 1);
+        const alpha = clamp(0.34 + Math.min(1, f.magnitude / 1.4) * 0.66, 0.34, 1);
 
         ctx.save();
         ctx.translate(cx, cy);
         ctx.globalAlpha = alpha;
 
-        // 迷你圆盘
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-        ctx.strokeStyle = '#94a3b8';
-        ctx.lineWidth = 1.2;
+        ctx.fillStyle = 'rgba(11, 22, 40, 0.92)';
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
+        ctx.lineWidth = 1.3;
         ctx.beginPath();
         ctx.arc(0, 0, 14, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
-        // 旋转磁针（红尖头 = N，蓝尾 = S）
         ctx.rotate(this.anim.needleAngles[i]);
-        ctx.fillStyle = '#e11d48';
+        ctx.fillStyle = '#fb7185';
         ctx.beginPath();
         ctx.moveTo(11, 0);
         ctx.lineTo(0, -3.6);
@@ -2084,7 +3200,7 @@ class MagnetLabGame {
         ctx.closePath();
         ctx.fill();
 
-        ctx.fillStyle = '#2563eb';
+        ctx.fillStyle = '#38bdf8';
         ctx.beginPath();
         ctx.moveTo(-11, 0);
         ctx.lineTo(0, -3.6);
@@ -2092,7 +3208,7 @@ class MagnetLabGame {
         ctx.closePath();
         ctx.fill();
 
-        ctx.fillStyle = '#f59e0b';
+        ctx.fillStyle = '#fbbf24';
         ctx.beginPath();
         ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
         ctx.fill();
@@ -2102,35 +3218,79 @@ class MagnetLabGame {
     }
   }
 
-  // ==================== 通用器材绘制 ====================
+  drawProbeVectorOverlay(ctx, sample) {
+    ctx.save();
+    ctx.translate(sample.x, sample.y);
+    ctx.rotate(sample.angleRad);
+    const len = clamp(18 + Math.log1p(sample.bMT) * 9, 18, 48);
+    ctx.strokeStyle = '#34d399';
+    ctx.fillStyle = '#34d399';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(len, 0);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(len + 6, 0);
+    ctx.lineTo(len - 3, -4.5);
+    ctx.lineTo(len - 3, 4.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // ==================== 通用暗室仪器绘制 ====================
 
   drawBench(ctx, y = 315) {
     const g = ctx.createLinearGradient(0, y, 0, H);
-    g.addColorStop(0, '#e2c9a6');
-    g.addColorStop(0.14, '#d4b483');
-    g.addColorStop(1, '#b8925e');
+    g.addColorStop(0, '#1a2c47');
+    g.addColorStop(0.18, '#132138');
+    g.addColorStop(1, '#0c1627');
     ctx.fillStyle = g;
     ctx.fillRect(0, y, W, H - y);
-    ctx.fillStyle = '#9c7848';
-    ctx.fillRect(0, y, W, 3);
+    ctx.fillStyle = '#38bdf8';
+    ctx.globalAlpha = 0.35;
+    ctx.fillRect(0, y, W, 2);
+    ctx.globalAlpha = 1;
+  }
+
+  drawMiniDomainArrow(ctx, x, y, angle, size = 7) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.fillStyle = '#fb7185';
+    ctx.beginPath();
+    ctx.moveTo(size, 0);
+    ctx.lineTo(0, -size * 0.42);
+    ctx.lineTo(0, size * 0.42);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.moveTo(-size, 0);
+    ctx.lineTo(0, -size * 0.42);
+    ctx.lineTo(0, size * 0.42);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 
   drawBarMagnet(ctx, { x, y, angle = 0, halfLength = 52, halfHeight = 18, mystery = false, draggable = false }) {
+    const showDomains = Boolean(this.activeState().showDomains) && !mystery;
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
 
-    // 阴影
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
-    roundRectPath(ctx, -halfLength + 3, -halfHeight + 5, halfLength * 2, halfHeight * 2, 7);
+    // 暗室底部柔和磁极辉光
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.5)';
+    roundRectPath(ctx, -halfLength + 3, -halfHeight + 6, halfLength * 2, halfHeight * 2, 7);
     ctx.fill();
 
     if (mystery) {
-      // 无字包裹神秘磁铁
-      ctx.fillStyle = '#94a3b8';
+      ctx.fillStyle = '#475569';
       roundRectPath(ctx, -halfLength, -halfHeight, halfLength * 2, halfHeight * 2, 7);
       ctx.fill();
-      ctx.strokeStyle = '#475569';
+      ctx.strokeStyle = '#94a3b8';
       ctx.lineWidth = 2;
       ctx.stroke();
 
@@ -2154,7 +3314,7 @@ class MagnetLabGame {
 
     // 左半 S 极（钴蓝）
     const sGrad = ctx.createLinearGradient(0, -halfHeight, 0, halfHeight);
-    sGrad.addColorStop(0, '#3b82f6');
+    sGrad.addColorStop(0, '#38bdf8');
     sGrad.addColorStop(1, '#1d4ed8');
     ctx.fillStyle = sGrad;
     ctx.beginPath();
@@ -2169,7 +3329,7 @@ class MagnetLabGame {
 
     // 右半 N 极（磁铁红）
     const nGrad = ctx.createLinearGradient(0, -halfHeight, 0, halfHeight);
-    nGrad.addColorStop(0, '#f43f5e');
+    nGrad.addColorStop(0, '#fb7185');
     nGrad.addColorStop(1, '#be123c');
     ctx.fillStyle = nGrad;
     ctx.beginPath();
@@ -2182,35 +3342,54 @@ class MagnetLabGame {
     ctx.closePath();
     ctx.fill();
 
-    // 高光条
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+    // 金属高光条
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
     ctx.fillRect(-halfLength + 5, -halfHeight + 3, halfLength * 2 - 10, 5);
 
-    // 边框
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)';
     ctx.lineWidth = 1.6;
     roundRectPath(ctx, -halfLength, -halfHeight, halfLength * 2, halfHeight * 2, 7);
     ctx.stroke();
 
-    // 正立文字 S / N
+    // 🔬 磁畴微观透视窗（永久磁铁内磁畴整齐沿 S→N 排列）
+    if (showDomains) {
+      ctx.fillStyle = 'rgba(7, 13, 24, 0.72)';
+      roundRectPath(ctx, -halfLength + 6, -halfHeight + 4, halfLength * 2 - 12, halfHeight * 2 - 8, 5);
+      ctx.fill();
+      const cols = Math.max(4, Math.floor((halfLength * 2 - 20) / 18));
+      const rows = halfHeight >= 20 ? 2 : 1;
+      for (let r = 0; r < rows; r += 1) {
+        const dy = rows === 1 ? 0 : (r === 0 ? -7 : 7);
+        for (let c = 0; c < cols; c += 1) {
+          const dx = -halfLength + 18 + (c / Math.max(1, cols - 1)) * (halfLength * 2 - 36);
+          this.drawMiniDomainArrow(ctx, dx, dy, 0, 6.2);
+        }
+      }
+    }
+
     const drawPoleLabel = (text, lx) => {
       ctx.save();
       ctx.translate(lx, 0);
       ctx.rotate(-angle);
       ctx.fillStyle = '#ffffff';
-      ctx.font = '900 16px sans-serif';
+      ctx.font = '900 15px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(text, 0, 1);
       ctx.restore();
     };
-    drawPoleLabel('S', -halfLength * 0.56);
-    drawPoleLabel('N', halfLength * 0.56);
+    if (!showDomains) {
+      drawPoleLabel('S', -halfLength * 0.56);
+      drawPoleLabel('N', halfLength * 0.56);
+    } else {
+      drawPoleLabel('S', -halfLength + 10);
+      drawPoleLabel('N', halfLength - 10);
+    }
 
-    if (draggable) {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+    if (draggable && !showDomains) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
       ctx.beginPath();
-      ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+      ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -2222,7 +3401,7 @@ class MagnetLabGame {
     ctx.translate(x, y);
     ctx.rotate(angle);
     ctx.scale(scale, scale);
-    ctx.strokeStyle = '#475569';
+    ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = 2.4;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -2242,9 +3421,9 @@ class MagnetLabGame {
 
     switch (id) {
       case 'ironNail':
-        ctx.fillStyle = '#64748b';
+        ctx.fillStyle = '#94a3b8';
         ctx.fillRect(-19, -4, 30, 8);
-        ctx.fillStyle = '#475569';
+        ctx.fillStyle = '#64748b';
         ctx.fillRect(-23, -10, 6, 20);
         ctx.beginPath();
         ctx.moveTo(11, -4);
@@ -2260,7 +3439,7 @@ class MagnetLabGame {
         roundRectPath(ctx, -26, -9, 52, 18, 3);
         ctx.fill();
         ctx.stroke();
-        ctx.strokeStyle = '#334155';
+        ctx.strokeStyle = '#1e293b';
         for (let t = -20; t <= 20; t += 8) {
           ctx.beginPath();
           ctx.moveTo(t, -9);
@@ -2270,13 +3449,13 @@ class MagnetLabGame {
         break;
       case 'nickelCoin':
         ctx.fillStyle = '#e2e8f0';
-        ctx.strokeStyle = '#64748b';
+        ctx.strokeStyle = '#94a3b8';
         ctx.lineWidth = 2.2;
         ctx.beginPath();
         ctx.arc(0, 0, 15, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = '#475569';
+        ctx.fillStyle = '#1e293b';
         ctx.font = 'bold 11px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -2290,20 +3469,20 @@ class MagnetLabGame {
         ctx.arc(0, 0, 15, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = '#78350f';
+        ctx.fillStyle = '#451a03';
         ctx.font = 'bold 11px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('铜', 0, 1);
         break;
       case 'aluminumCan':
-        ctx.fillStyle = '#e5e7eb';
+        ctx.fillStyle = '#e2e8f0';
         ctx.strokeStyle = '#94a3b8';
         ctx.lineWidth = 1.8;
         roundRectPath(ctx, -18, -12, 36, 24, 5);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = '#64748b';
+        ctx.fillStyle = '#334155';
         ctx.font = 'bold 11px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -2311,12 +3490,12 @@ class MagnetLabGame {
         break;
       case 'woodBlock':
         ctx.fillStyle = '#b45309';
-        ctx.strokeStyle = '#78350f';
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1.4;
         roundRectPath(ctx, -20, -13, 40, 26, 4);
         ctx.fill();
         ctx.stroke();
-        ctx.strokeStyle = 'rgba(254, 243, 199, 0.38)';
+        ctx.strokeStyle = 'rgba(254, 243, 199, 0.35)';
         ctx.beginPath();
         ctx.moveTo(-16, -4);
         ctx.lineTo(16, -4);
@@ -2325,8 +3504,8 @@ class MagnetLabGame {
         ctx.stroke();
         break;
       case 'plasticCup':
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.72)';
-        ctx.strokeStyle = '#0284c7';
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.78)';
+        ctx.strokeStyle = '#7dd3fc';
         ctx.lineWidth = 1.8;
         ctx.beginPath();
         ctx.moveTo(-14, -14);
@@ -2354,6 +3533,17 @@ class MagnetLabGame {
         break;
     }
 
+    // 🔬 磁畴视角下，在铁磁性物品上叠加微小磁畴箭头
+    if (this.activeState().showDomains && isFerromagnetic(id)) {
+      const sources = this.getActiveFieldSources();
+      const f = computeMagneticFieldMT(x, y, sources.magnets, { barriers: sources.barriers });
+      const dom = computeDomainAlignment(f.bMT, id);
+      const angles = computeDomainAngles(this.domainSeeds.slice(0, 3), f.angleRad, dom.alignmentFactor);
+      for (let i = 0; i < 3; i += 1) {
+        this.drawMiniDomainArrow(ctx, (i - 1) * 11, 0, angles[i], 4.6);
+      }
+    }
+
     ctx.restore();
   }
 
@@ -2365,14 +3555,13 @@ class MagnetLabGame {
 
     ctx.save();
     if (type === 'water') {
-      // 透明水槽 + 水波
       ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
       ctx.fillRect(left + 3, yTop + 16, w - 6, h - 19);
-      ctx.strokeStyle = '#0284c7';
+      ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 2.4;
       roundRectPath(ctx, left, yTop, w, h, 6);
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.8)';
       ctx.beginPath();
       const wave = this.reducedMotion ? 0 : Math.sin(this.anim.time * 3.2) * 3;
       ctx.moveTo(left + 4, yTop + 16 + wave);
@@ -2381,25 +3570,23 @@ class MagnetLabGame {
     } else if (type === 'iron') {
       const g = ctx.createLinearGradient(left, 0, left + w, 0);
       g.addColorStop(0, '#334155');
-      g.addColorStop(0.5, '#64748b');
+      g.addColorStop(0.5, '#94a3b8');
       g.addColorStop(1, '#1e293b');
       ctx.fillStyle = g;
       roundRectPath(ctx, left, yTop, w, h, 4);
       ctx.fill();
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1.6;
       ctx.stroke();
-      // 铆钉装饰
-      ctx.fillStyle = '#94a3b8';
+      ctx.fillStyle = '#e2e8f0';
       for (const ry of [yTop + 16, yBot - 16]) {
         ctx.beginPath();
         ctx.arc(x, ry, 3, 0, Math.PI * 2);
         ctx.fill();
       }
-      // 铁板导磁分流示意线
       if (computeBarrierTransmission('iron', thicknessMm) <= 0.2) {
-        ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+        ctx.lineWidth = 1.8;
         ctx.setLineDash([5, 4]);
         ctx.beginPath();
         ctx.moveTo(left + 4, yTop + 34);
@@ -2417,7 +3604,7 @@ class MagnetLabGame {
       ctx.stroke();
 
       if (type === 'glass') {
-        ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+        ctx.strokeStyle = 'rgba(255,255,255,0.7)';
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(left + 3, yTop + 40);
@@ -2428,8 +3615,7 @@ class MagnetLabGame {
       }
     }
 
-    // 底部标签
-    ctx.fillStyle = '#1e293b';
+    ctx.fillStyle = '#e2eefc';
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     const label = type === 'water'
@@ -2443,30 +3629,29 @@ class MagnetLabGame {
     ctx.save();
     ctx.translate(x, y);
 
-    // 车身底盘
-    ctx.fillStyle = '#fbbf24';
-    ctx.strokeStyle = '#b45309';
-    ctx.lineWidth = 2;
+    ctx.fillStyle = '#f59e0b';
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 1.8;
     roundRectPath(ctx, -46, 12, 92, 22, 8);
     ctx.fill();
     ctx.stroke();
 
-    // 车轮
     for (const wx of [-28, 28]) {
-      ctx.fillStyle = '#1e293b';
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(wx, 36, 12, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
       ctx.fillStyle = '#cbd5e1';
       ctx.beginPath();
       ctx.arc(wx, 36, 5, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // 车顶绑定的磁铁
     const angle = leftPole === 'N' ? Math.PI : 0;
     this.drawBarMagnet(ctx, { x: 0, y: 0, angle, halfLength: 44, halfHeight: 15 });
-
     ctx.restore();
   }
 
@@ -2474,10 +3659,10 @@ class MagnetLabGame {
     ctx.save();
     const mid = (x1 + x2) / 2;
     const pulse = this.reducedMotion ? 0.5 : (this.anim.time * 2.6) % 1;
-    ctx.strokeStyle = mode === 'repel' ? 'rgba(225, 29, 72, 0.72)' : 'rgba(37, 99, 235, 0.72)';
+    ctx.strokeStyle = mode === 'repel' ? 'rgba(251, 113, 133, 0.85)' : 'rgba(56, 189, 248, 0.85)';
     ctx.lineWidth = 2.4;
 
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 3; i += 1) {
       const t = (pulse + i * 0.33) % 1;
       const spread = 12 + t * 24;
       ctx.globalAlpha = 1 - t * 0.85;
@@ -2500,15 +3685,18 @@ class MagnetLabGame {
 
   drawCallout(ctx, callout) {
     ctx.save();
-    ctx.font = 'bold 13px sans-serif';
-    const w = Math.max(130, ctx.measureText(callout.text).width + 26);
+    ctx.font = 'bold 12.5px sans-serif';
+    const w = Math.max(140, ctx.measureText(callout.text).width + 26);
     const h = 30;
     const x = clamp(callout.x - w / 2, 10, W - w - 10);
     const y = clamp(callout.y - h / 2, 10, H - h - 10);
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+    ctx.fillStyle = 'rgba(7, 13, 24, 0.94)';
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.75)';
+    ctx.lineWidth = 1.5;
     roundRectPath(ctx, x, y, w, h, 99);
     ctx.fill();
+    ctx.stroke();
     ctx.fillStyle = '#fef08a';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -2516,33 +3704,33 @@ class MagnetLabGame {
     ctx.restore();
   }
 
-  // ==================== 11 关专用场景渲染 ====================
+  // ==================== 11 关专用场景渲染（暗室高对比度） ====================
 
   renderMaterialsScene(ctx) {
     this.drawBench(ctx, 296);
 
-    // 底部 6 个样品位置
     for (const spec of this.anim.specimens) {
       const mat = MATERIALS[spec.id];
       const tested = this.lab.testedIds.includes(spec.id);
       const inMag = this.lab.sortedMagnetic.includes(spec.id);
       const inNon = this.lab.sortedNonMagnetic.includes(spec.id);
 
-      // 托盘底垫
-      ctx.fillStyle = inMag ? '#ffe4e6' : (inNon ? '#e2e8f0' : 'rgba(255,255,255,0.75)');
-      ctx.strokeStyle = inMag ? '#e11d48' : (inNon ? '#475569' : '#cbd5e1');
-      ctx.lineWidth = 1.8;
+      ctx.fillStyle = inMag
+        ? 'rgba(225, 29, 72, 0.25)'
+        : (inNon ? 'rgba(100, 116, 139, 0.26)' : 'rgba(15, 28, 48, 0.85)');
+      ctx.strokeStyle = inMag ? '#fb7185' : (inNon ? '#94a3b8' : 'rgba(125, 211, 252, 0.35)');
+      ctx.lineWidth = 1.6;
       roundRectPath(ctx, spec.homeX - 38, spec.homeY + 18, 76, 36, 9);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = '#eaf2ff';
       ctx.font = 'bold 12px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(mat.name, spec.homeX, spec.homeY + 34);
 
       ctx.font = 'bold 10.5px sans-serif';
-      ctx.fillStyle = inMag ? '#be123c' : (inNon ? '#475569' : (tested ? '#0284c7' : '#94a3b8'));
+      ctx.fillStyle = inMag ? '#fda4af' : (inNon ? '#cbd5e1' : (tested ? '#38bdf8' : '#7b93b3'));
       ctx.fillText(
         inMag ? '🧲 能吸' : (inNon ? '🚫 不吸' : (tested ? '已测试' : '待测试')),
         spec.homeX,
@@ -2552,15 +3740,13 @@ class MagnetLabGame {
       this.drawSpecimen(ctx, spec.id, spec.x, spec.y);
     }
 
-    // 顶部可拖动条形磁铁
     this.drawBarMagnet(ctx, { x: this.anim.barMagX, y: this.anim.barMagY, angle: 0, halfLength: 54, draggable: true });
   }
 
   renderBarStrengthScene(ctx) {
     this.drawBench(ctx, 316);
 
-    // 铁架台支撑大号条形磁铁
-    ctx.fillStyle = '#64748b';
+    ctx.fillStyle = '#475569';
     ctx.fillRect(313, 30, 14, 78);
     ctx.fillStyle = '#334155';
     roundRectPath(ctx, 270, 22, 100, 14, 5);
@@ -2568,7 +3754,6 @@ class MagnetLabGame {
 
     this.drawBarMagnet(ctx, { x: 320, y: 128, angle: 0, halfLength: 152, halfHeight: 24 });
 
-    // A / B / C 三个测试区标牌 + 已挂回形针链
     const zones = [
       { id: 'left', x: 195, label: 'A 左端' },
       { id: 'middle', x: 320, label: 'B 正中间' },
@@ -2579,54 +3764,50 @@ class MagnetLabGame {
       const tested = this.lab.testedZones.includes(z.id);
       const clips = this.lab.zoneResults[z.id] ?? 0;
 
-      // 区域虚线框
       ctx.save();
-      ctx.strokeStyle = this.anim.activeZone === z.id ? '#f59e0b' : (tested ? '#16a34a' : '#94a3b8');
+      ctx.strokeStyle = this.anim.activeZone === z.id ? '#fbbf24' : (tested ? '#34d399' : 'rgba(148, 184, 232, 0.45)');
       ctx.lineWidth = 2;
       ctx.setLineDash([5, 4]);
       roundRectPath(ctx, z.x - 42, 155, 84, 118, 10);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // 标签徽章
-      ctx.fillStyle = tested ? '#dcfce7' : '#ffffff';
+      ctx.fillStyle = tested ? 'rgba(16, 185, 129, 0.25)' : 'rgba(15, 28, 48, 0.9)';
       roundRectPath(ctx, z.x - 36, 72, 72, 24, 99);
       ctx.fill();
-      ctx.strokeStyle = tested ? '#16a34a' : '#94a3b8';
+      ctx.strokeStyle = tested ? '#34d399' : '#64748b';
       ctx.lineWidth = 1.5;
       ctx.stroke();
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = '#eaf2ff';
       ctx.font = 'bold 12px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(z.label, z.x, 88);
 
-      // 挂起的回形针串
       if (tested) {
         const sway = this.reducedMotion ? 0 : Math.sin(this.anim.time * 3 + z.x) * 0.08;
-        for (let i = 0; i < clips; i++) {
+        for (let i = 0; i < clips; i += 1) {
           const col = (i % 3) - 1;
           const row = Math.floor(i / 3);
           this.drawPaperclip(ctx, z.x + col * 14, 168 + row * 19, sway, 0.95);
         }
-        ctx.fillStyle = clips > 0 ? '#be123c' : '#475569';
+        ctx.fillStyle = clips > 0 ? '#fda4af' : '#94a3b8';
         ctx.font = '900 13px sans-serif';
         ctx.fillText(`${clips} 枚`, z.x, 264);
       }
       ctx.restore();
     }
 
-    // 底部可拖动回形针盒
     ctx.save();
-    ctx.fillStyle = '#f8fafc';
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 2;
+    ctx.fillStyle = '#13233b';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.8;
     roundRectPath(ctx, this.anim.trayX - 54, this.anim.trayY - 14, 108, 34, 10);
     ctx.fill();
     ctx.stroke();
-    for (let i = -3; i <= 3; i++) {
+    for (let i = -3; i <= 3; i += 1) {
       this.drawPaperclip(ctx, this.anim.trayX + i * 13, this.anim.trayY + 2, 0.4 * i, 0.78);
     }
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = '#bae6fd';
     ctx.font = 'bold 11px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('回形针测试盒', this.anim.trayX, this.anim.trayY + 34);
@@ -2636,23 +3817,21 @@ class MagnetLabGame {
   renderMagCarScene(ctx, level) {
     this.drawBench(ctx, 286);
 
-    // 轨道刻度线
-    ctx.fillStyle = '#cbd5e1';
+    ctx.fillStyle = '#334e73';
     ctx.fillRect(36, 280, W - 72, 8);
     for (let tx = 60; tx <= 580; tx += 40) {
-      ctx.fillStyle = '#64748b';
+      ctx.fillStyle = '#7dd3fc';
       ctx.fillRect(tx, 280, 2, 10);
     }
 
-    // 终点旗帜
     const fx = level.finishX || 500;
-    ctx.strokeStyle = '#0f172a';
+    ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(fx, 142);
     ctx.lineTo(fx, 286);
     ctx.stroke();
-    ctx.fillStyle = this.lab.carCrossedFinish ? '#16a34a' : '#ef4444';
+    ctx.fillStyle = this.lab.carCrossedFinish ? '#10b981' : '#f43f5e';
     ctx.beginPath();
     ctx.moveTo(fx, 144);
     ctx.lineTo(fx + 48, 160);
@@ -2664,15 +3843,13 @@ class MagnetLabGame {
     ctx.textAlign = 'left';
     ctx.fillText('终点', fx + 8, 165);
 
-    // 手控磁铁
     const handAngle = this.lab.handFacingPole === 'N' ? 0 : Math.PI;
     this.drawBarMagnet(ctx, { x: this.lab.handX || 110, y: 235, angle: handAngle, halfLength: 52, draggable: true });
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = '#bae6fd';
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('手控磁铁（可拖动）', this.lab.handX || 110, 204);
 
-    // 磁力作用弧线
     const handRight = (this.lab.handX || 110) + 52;
     const carLeft = (this.lab.carX || 255) - 46;
     if (carLeft - handRight < 155) {
@@ -2680,25 +3857,20 @@ class MagnetLabGame {
       this.drawForceArcs(ctx, handRight, carLeft, 235, inter);
     }
 
-    // 磁力小车（左端 N 极，右端 S 极）
     this.drawMagCar(ctx, this.lab.carX || 255, 235, level.carFacingPole || 'N');
   }
 
   renderBarrierPassScene(ctx) {
     this.drawBench(ctx, 326);
 
-    // 中间隔板
     const type = this.lab.barrierType || 'paper';
     this.drawBarrier(ctx, 325, 68, 312, type, 3);
-
-    // 左侧可拖动磁铁
     this.drawBarMagnet(ctx, { x: this.anim.passMagX, y: this.anim.passMagY, angle: 0, halfLength: 54, draggable: true });
 
-    // 右侧被救回形针（靠近隔板时会“啪”地紧贴隔板另一面跟着上下移动）
     const clipX = 468 - this.anim.clipOffset * 104;
     const clipY = 190 + (this.anim.passMagY - 190) * this.anim.clipOffset;
     if (this.anim.clipOffset > 0.35) {
-      ctx.strokeStyle = 'rgba(225, 29, 72, 0.45)';
+      ctx.strokeStyle = 'rgba(251, 113, 133, 0.65)';
       ctx.setLineDash([5, 4]);
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -2709,7 +3881,7 @@ class MagnetLabGame {
     }
     this.drawPaperclip(ctx, clipX, clipY, Math.PI / 2 - 0.2 * this.anim.clipOffset, 1.8);
 
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = '#bae6fd';
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(this.anim.clipOffset > 0.5 ? '隔物吸住啦！' : '待测试回形针', clipX, clipY + 34);
@@ -2742,36 +3914,32 @@ class MagnetLabGame {
     const cx = 210;
     const cy = 190;
 
-    // 精密指南针大表盘
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.fillStyle = '#f59e0b';
+    ctx.fillStyle = '#d97706';
     ctx.beginPath();
     ctx.arc(0, 0, 74, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#b45309';
+    ctx.fillStyle = '#0f1c2e';
+    ctx.strokeStyle = '#fbbf24';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.arc(0, 0, 66, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // 刻度与方位字
-    ctx.fillStyle = '#475569';
     ctx.font = 'bold 13px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#e11d48';
+    ctx.fillStyle = '#fb7185';
     ctx.fillText('北 N', 0, -50);
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = '#cbd5e1';
     ctx.fillText('南 S', 0, 50);
     ctx.fillText('东 E', 50, 0);
     ctx.fillText('西 W', -50, 0);
 
-    // 旋转指南针大指针
     ctx.rotate(this.anim.compassAngle);
-    ctx.fillStyle = '#e11d48';
+    ctx.fillStyle = '#f43f5e';
     ctx.beginPath();
     ctx.moveTo(42, 0);
     ctx.lineTo(0, -9);
@@ -2779,7 +3947,7 @@ class MagnetLabGame {
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = '#2563eb';
+    ctx.fillStyle = '#38bdf8';
     ctx.beginPath();
     ctx.moveTo(-42, 0);
     ctx.lineTo(0, -9);
@@ -2787,20 +3955,18 @@ class MagnetLabGame {
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = '#f59e0b';
+    ctx.fillStyle = '#fbbf24';
     ctx.beginPath();
     ctx.arc(0, 0, 6, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
-    // 偏转角度标牌
     const curDeg = computeCompassDeflectionDeg(this.anim.compassAngle);
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = '#fde68a';
     ctx.font = 'bold 13px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(`当前偏转：${curDeg}°（记录最大 ${this.lab.maxDeflectionDeg}°）`, cx, 294);
 
-    // 可拖动条形磁铁
     this.drawBarMagnet(ctx, {
       x: this.lab.magnetX ?? 545,
       y: this.lab.magnetY ?? 190,
@@ -2812,33 +3978,29 @@ class MagnetLabGame {
 
   renderShieldingScene(ctx) {
     this.drawBench(ctx, 326);
-
-    // 左侧固定强磁铁
     this.drawBarMagnet(ctx, { x: 145, y: 190, angle: 0, halfLength: 56, halfHeight: 20 });
 
-    // 中间隔板
     const type = this.lab.barrierType || 'plastic';
     const thick = this.lab.thicknessMm ?? 2;
     this.drawBarrier(ctx, 310, 65, 315, type, thick);
 
-    // 右侧悬挂回形针摆（根据磁场透射率动态倾斜吸引或垂落！）
     const trans = computeBarrierTransmission(type, thick);
     const pivotX = 468;
     const pivotY = 104;
 
-    ctx.strokeStyle = '#475569';
+    ctx.strokeStyle = '#94a3b8';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(pivotX - 30, pivotY);
     ctx.lineTo(pivotX + 30, pivotY);
     ctx.stroke();
 
-    const pullAngle = trans * 1.15; // 透射率高 -> 大幅向左偏转吸向磁铁；铁板屏蔽 -> 几乎垂直掉下！
+    const pullAngle = trans * 1.15;
     const stringLen = 108;
     const bobX = pivotX - Math.sin(pullAngle) * stringLen;
     const bobY = pivotY + Math.cos(pullAngle) * stringLen;
 
-    ctx.strokeStyle = '#64748b';
+    ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(pivotX, pivotY);
@@ -2847,7 +4009,7 @@ class MagnetLabGame {
 
     this.drawPaperclip(ctx, bobX, bobY, pullAngle, 1.75);
 
-    ctx.fillStyle = trans <= 0.15 ? '#15803d' : '#be123c';
+    ctx.fillStyle = trans <= 0.15 ? '#4ade80' : '#fda4af';
     ctx.font = 'bold 13px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(
@@ -2863,7 +4025,6 @@ class MagnetLabGame {
     const closed = Boolean(st.switchClosed);
     const pol = (st.polarity ?? 1) < 0 ? -1 : 1;
 
-    // 1–3 节串联电池组坐标
     const bats = st.batteries ?? 1;
     const cellW = 46;
     const totalW = bats * cellW;
@@ -2871,8 +4032,8 @@ class MagnetLabGame {
     const leftTermX = pol === -1 ? startX - 5 : startX;
     const rightTermX = pol === 1 ? startX + totalW : startX + totalW - 4;
 
-    // 导线回路（直接闭合接到电池组左右极柱，无断点）
-    ctx.strokeStyle = closed ? '#ef4444' : '#64748b';
+    // 导线回路
+    ctx.strokeStyle = closed ? '#f97316' : '#475569';
     ctx.lineWidth = 4;
     ctx.lineJoin = 'round';
     ctx.beginPath();
@@ -2891,11 +4052,10 @@ class MagnetLabGame {
     ctx.lineTo(rightTermX, 124);
     ctx.stroke();
 
-    // 电流流动动态光点
     if (closed && !this.reducedMotion) {
       const speed = 1.1 + bats * 0.65;
       const offset = ((this.anim.time * speed * pol) % 1 + 1) % 1;
-      ctx.fillStyle = '#fbbf24';
+      ctx.fillStyle = '#fde047';
       const wirePts = [
         [76, 140 + offset * 130],
         [200 + offset * 140, 282],
@@ -2909,20 +4069,19 @@ class MagnetLabGame {
       }
     }
 
-    // 1–3 节串联电池组绘制
-    for (let i = 0; i < bats; i++) {
+    // 1–3 节串联电池组
+    for (let i = 0; i < bats; i += 1) {
       const bx = startX + i * cellW;
       const by = 108;
-      ctx.fillStyle = '#16a34a';
-      ctx.strokeStyle = '#14532d';
-      ctx.lineWidth = 2;
+      ctx.fillStyle = '#15803d';
+      ctx.strokeStyle = '#4ade80';
+      ctx.lineWidth = 1.6;
       roundRectPath(ctx, bx, by, cellW - 4, 32, 5);
       ctx.fill();
       ctx.stroke();
 
-      // 正极铜帽（随 polarity 翻转左右）
       const capX = pol === 1 ? bx + cellW - 4 : bx - 5;
-      ctx.fillStyle = '#f59e0b';
+      ctx.fillStyle = '#fbbf24';
       ctx.fillRect(capX, by + 9, 5, 14);
 
       ctx.fillStyle = '#ffffff';
@@ -2930,44 +4089,43 @@ class MagnetLabGame {
       ctx.textAlign = 'center';
       ctx.fillText(pol === 1 ? '-   +' : '+   -', bx + (cellW - 4) / 2, by + 20);
     }
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = '#bae6fd';
     ctx.font = 'bold 11.5px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(`电池组（${bats} 节）`, 164, 157);
 
-    // 刀开关（画布可点）
-    ctx.fillStyle = '#cbd5e1';
+    // 刀开关
+    ctx.fillStyle = '#1e324f';
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1.5;
     roundRectPath(ctx, 108, 270, 90, 24, 6);
     ctx.fill();
-    ctx.fillStyle = '#b45309';
+    ctx.stroke();
+    ctx.fillStyle = '#fbbf24';
     ctx.beginPath();
     ctx.arc(122, 282, 5, 0, Math.PI * 2);
     ctx.arc(184, 282, 5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = closed ? '#16a34a' : '#dc2626';
+    ctx.strokeStyle = closed ? '#34d399' : '#f87171';
     ctx.lineWidth = 5;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(122, 282);
-    if (closed) {
-      ctx.lineTo(184, 282);
-    } else {
-      ctx.lineTo(174, 250);
-    }
+    ctx.lineTo(closed ? 184 : 174, closed ? 282 : 250);
     ctx.stroke();
-    ctx.fillStyle = closed ? '#15803d' : '#b91c1c';
+    ctx.fillStyle = closed ? '#6ee7b7' : '#fca5a5';
     ctx.font = 'bold 11.5px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(closed ? '开关：闭合' : '开关：断开', 153, 308);
 
-    // 电磁铁主体（中心铁芯 + 铜线圈）
+    // 电磁铁主体
     const coilX = 352;
     const coilY = 162;
     const coilW = 134;
 
     if (em.active) {
       const glow = ctx.createRadialGradient(coilX + coilW / 2, coilY, 16, coilX + coilW / 2, coilY, 96);
-      glow.addColorStop(0, `rgba(251, 191, 36, ${Math.min(0.42, 0.14 + em.strengthScore / 260)})`);
+      glow.addColorStop(0, `rgba(251, 191, 36, ${Math.min(0.45, 0.16 + em.strengthScore / 240)})`);
       glow.addColorStop(1, 'rgba(251, 191, 36, 0)');
       ctx.fillStyle = glow;
       ctx.beginPath();
@@ -2975,7 +4133,6 @@ class MagnetLabGame {
       ctx.fill();
     }
 
-    // 铁芯（可插拔）
     if (st.hasIronCore) {
       const coreGrad = ctx.createLinearGradient(0, coilY - 12, 0, coilY + 12);
       coreGrad.addColorStop(0, '#cbd5e1');
@@ -2986,8 +4143,21 @@ class MagnetLabGame {
       ctx.fill();
       ctx.fillStyle = '#475569';
       ctx.fillRect(coilX - 30, coilY - 19, 9, 38);
+
+      // 🔬 磁畴视角下显示铁芯内部磁畴（断电杂乱 vs 通电瞬间对齐！）
+      if (st.showDomains) {
+        const alignFactor = em.active ? Math.min(0.96, 0.45 + em.strengthScore / 120) : 0;
+        const targetAng = em.northSide === 'left' ? Math.PI : 0;
+        const angles = computeDomainAngles(this.domainSeeds.slice(0, 7), targetAng, alignFactor);
+        ctx.fillStyle = 'rgba(7, 13, 24, 0.72)';
+        roundRectPath(ctx, coilX - 18, coilY - 9, coilW + 40, 18, 4);
+        ctx.fill();
+        for (let i = 0; i < 7; i += 1) {
+          this.drawMiniDomainArrow(ctx, coilX - 4 + i * 24, coilY, angles[i], 6);
+        }
+      }
     } else {
-      ctx.strokeStyle = '#94a3b8';
+      ctx.strokeStyle = '#64748b';
       ctx.lineWidth = 2;
       ctx.setLineDash([5, 4]);
       roundRectPath(ctx, coilX - 10, coilY - 11, coilW + 20, 22, 4);
@@ -2995,19 +4165,17 @@ class MagnetLabGame {
       ctx.setLineDash([]);
     }
 
-    // 绕制铜线圈匝数可视化
     const loops = clamp(Math.round((st.coilTurns ?? 20) / 3.2), 5, 22);
     const stepX = coilW / loops;
-    for (let i = 0; i < loops; i++) {
+    for (let i = 0; i < loops; i += 1) {
       const lx = coilX + i * stepX + stepX * 0.5;
-      ctx.strokeStyle = closed ? '#f59e0b' : '#b45309';
+      ctx.strokeStyle = closed ? '#fbbf24' : '#b45309';
       ctx.lineWidth = 4.2;
       ctx.beginPath();
       ctx.ellipse(lx, coilY, 4.5, 22, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // 通电时标注电磁铁 N / S 极
     if (em.active) {
       const drawBadge = (label, bx, color) => {
         ctx.fillStyle = color;
@@ -3027,11 +4195,10 @@ class MagnetLabGame {
       }
     }
 
-    // 回形针吸起链条与底部托盘
     const lifted = em.liftedClips;
     const totalClips = 20;
     const sway = this.reducedMotion ? 0 : Math.sin(this.anim.time * 3.5) * 0.08;
-    for (let i = 0; i < lifted; i++) {
+    for (let i = 0; i < lifted; i += 1) {
       const col = (i % 4) - 1.5;
       const row = Math.floor(i / 4);
       const px = coilX + coilW + 16 + col * 11;
@@ -3039,26 +4206,24 @@ class MagnetLabGame {
       this.drawPaperclip(ctx, px, py, sway, 0.9);
     }
 
-    // 底部剩余未吸起的回形针盘
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 2;
+    ctx.fillStyle = '#13233b';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.6;
     roundRectPath(ctx, 430, 300, 146, 28, 10);
     ctx.fill();
     ctx.stroke();
     const remain = Math.max(0, totalClips - lifted);
-    for (let i = 0; i < remain; i++) {
+    for (let i = 0; i < remain; i += 1) {
       const px = 446 + (i % 10) * 12;
       const py = 310 + Math.floor(i / 10) * 8;
       this.drawPaperclip(ctx, px, py, 0.8 + i * 0.2, 0.72);
     }
 
-    // 目标进度文字
     if (level && level.targetClips) {
-      ctx.fillStyle = lifted >= level.targetClips ? '#15803d' : '#1e293b';
+      ctx.fillStyle = lifted >= level.targetClips ? '#4ade80' : '#fde68a';
       ctx.font = 'bold 13px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(`已吸起 ${lifted} / 目标 ${level.targetClips} 枚回形针`, 503, 346);
+      ctx.fillText(`已吸起 ${lifted} / 目标 ${level.targetClips} 枚回形针`, 503, 348);
     }
   }
 
@@ -3068,17 +4233,16 @@ class MagnetLabGame {
     const closed = Boolean(this.lab.switchClosed);
     const pol = (this.lab.polarity ?? 1) < 0 ? -1 : 1;
 
-    // 轨道与终点旗
-    ctx.fillStyle = '#cbd5e1';
+    ctx.fillStyle = '#334e73';
     ctx.fillRect(210, 280, 395, 8);
     const fx = level.finishX || 500;
-    ctx.strokeStyle = '#0f172a';
+    ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(fx, 142);
     ctx.lineTo(fx, 286);
     ctx.stroke();
-    ctx.fillStyle = this.lab.carCrossedFinish ? '#16a34a' : '#ef4444';
+    ctx.fillStyle = this.lab.carCrossedFinish ? '#10b981' : '#f43f5e';
     ctx.beginPath();
     ctx.moveTo(fx, 144);
     ctx.lineTo(fx + 48, 160);
@@ -3090,8 +4254,7 @@ class MagnetLabGame {
     ctx.textAlign = 'left';
     ctx.fillText('终点', fx + 8, 165);
 
-    // 左侧固定电磁铁 + 顶部可切换正负极电池盒 + 底部开关
-    ctx.strokeStyle = closed ? '#ef4444' : '#64748b';
+    ctx.strokeStyle = closed ? '#f97316' : '#475569';
     ctx.lineWidth = 3.5;
     ctx.beginPath();
     ctx.moveTo(76, 112);
@@ -3106,41 +4269,40 @@ class MagnetLabGame {
     ctx.lineTo(192, 212);
     ctx.stroke();
 
-    // 电池盒（指示方向）
-    ctx.fillStyle = '#16a34a';
+    ctx.fillStyle = '#15803d';
+    ctx.strokeStyle = '#4ade80';
+    ctx.lineWidth = 1.6;
     roundRectPath(ctx, 76, 94, 90, 34, 6);
     ctx.fill();
-    ctx.fillStyle = '#f59e0b';
+    ctx.stroke();
+    ctx.fillStyle = '#fbbf24';
     ctx.fillRect(pol === 1 ? 166 : 70, 102, 6, 18);
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 14px sans-serif';
+    ctx.font = 'bold 13px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(pol === 1 ? '-   2节电池   +' : '+   2节电池   -', 121, 116);
+    ctx.fillText(pol === 1 ? '-  2节电池  +' : '+  2节电池  -', 121, 116);
 
-    // 电磁铁线圈与铁芯
     ctx.fillStyle = '#64748b';
     roundRectPath(ctx, 74, 223, 142, 24, 5);
     ctx.fill();
-    for (let i = 0; i < 12; i++) {
-      ctx.strokeStyle = closed ? '#f59e0b' : '#b45309';
+    for (let i = 0; i < 12; i += 1) {
+      ctx.strokeStyle = closed ? '#fbbf24' : '#b45309';
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.ellipse(90 + i * 9.5, 235, 4, 20, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // 开关
-    ctx.fillStyle = '#cbd5e1';
+    ctx.fillStyle = '#1e324f';
     roundRectPath(ctx, 78, 296, 82, 22, 6);
     ctx.fill();
-    ctx.strokeStyle = closed ? '#16a34a' : '#dc2626';
+    ctx.strokeStyle = closed ? '#34d399' : '#f87171';
     ctx.lineWidth = 5;
     ctx.beginPath();
     ctx.moveTo(90, 307);
     ctx.lineTo(closed ? 148 : 138, closed ? 307 : 278);
     ctx.stroke();
 
-    // 磁极徽章 + 斥力/引力弧
     if (em.active) {
       const rightPole = em.northSide === 'right' ? 'N' : 'S';
       const leftPole = rightPole === 'N' ? 'S' : 'N';
@@ -3162,18 +4324,15 @@ class MagnetLabGame {
       }
     }
 
-    // 小车（左 S 右 N）
     this.drawMagCar(ctx, this.lab.carX || 280, 235, level.carFacingPole || 'S');
   }
 
   renderEmCraneScene(ctx, level) {
-    // 地面
     this.drawBench(ctx, 314);
 
-    // 顶部龙门吊轨道梁（黄黑工业警示条）
     ctx.fillStyle = '#f59e0b';
     ctx.fillRect(28, 44, W - 56, 20);
-    ctx.fillStyle = '#1e293b';
+    ctx.fillStyle = '#0f172a';
     for (let sx = 34; sx < W - 50; sx += 28) {
       ctx.fillRect(sx, 44, 12, 20);
     }
@@ -3181,23 +4340,24 @@ class MagnetLabGame {
     ctx.fillRect(36, 64, 16, 250);
     ctx.fillRect(W - 52, 64, 16, 250);
 
-    // 左侧钢铁货场标牌
-    ctx.fillStyle = '#e2e8f0';
+    ctx.fillStyle = 'rgba(30, 48, 78, 0.9)';
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 1.5;
     roundRectPath(ctx, 112, 318, 108, 26, 6);
     ctx.fill();
-    ctx.fillStyle = '#334155';
+    ctx.stroke();
+    ctx.fillStyle = '#e2eefc';
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('钢铁货场（起点）', 166, 335);
 
-    // 右侧绿色卡车
     const tx = level.truckX || 485;
-    ctx.fillStyle = '#16a34a';
+    ctx.fillStyle = '#15803d';
     roundRectPath(ctx, tx - 66, 268, 118, 38, 6);
     ctx.fill();
-    ctx.fillStyle = '#dcfce7';
+    ctx.fillStyle = '#bbf7d0';
     ctx.fillRect(tx - 60, 274, 106, 24);
-    ctx.fillStyle = '#15803d';
+    ctx.fillStyle = '#16a34a';
     roundRectPath(ctx, tx + 52, 252, 42, 54, 7);
     ctx.fill();
     ctx.fillStyle = '#bae6fd';
@@ -3213,34 +4373,35 @@ class MagnetLabGame {
       ctx.arc(wx, 310, 5, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.fillStyle = '#15803d';
+    ctx.fillStyle = '#86efac';
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('目标卡车车厢', tx, 344);
 
-    // 行车与电磁吸盘
     const cx = this.lab.craneX ?? 165;
     const em = computeElectromagnetStrength(this.lab);
     ctx.fillStyle = '#334155';
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.5;
     roundRectPath(ctx, cx - 28, 36, 56, 32, 7);
     ctx.fill();
-    ctx.strokeStyle = '#475569';
+    ctx.stroke();
+    ctx.strokeStyle = '#94a3b8';
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.moveTo(cx, 68);
     ctx.lineTo(cx, 138);
     ctx.stroke();
 
-    // 电磁吸盘
     if (em.active) {
-      ctx.fillStyle = 'rgba(251, 191, 36, 0.35)';
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.34)';
       ctx.beginPath();
       ctx.arc(cx, 152, 52, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.fillStyle = em.active ? '#d97706' : '#64748b';
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 2.5;
+    ctx.fillStyle = em.active ? '#d97706' : '#475569';
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 2;
     roundRectPath(ctx, cx - 44, 136, 88, 28, 8);
     ctx.fill();
     ctx.stroke();
@@ -3249,16 +4410,15 @@ class MagnetLabGame {
     ctx.textAlign = 'center';
     ctx.fillText(em.active ? `⚡ 通电 (${em.liftedClips}档)` : '🔌 已断电', cx, 154);
 
-    // 重型钢铁捆货物
     const gx = this.anim.cargoX;
     const gy = this.anim.cargoY;
-    ctx.fillStyle = '#475569';
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 2;
+    ctx.fillStyle = '#64748b';
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.8;
     roundRectPath(ctx, gx - 36, gy - 16, 72, 30, 5);
     ctx.fill();
     ctx.stroke();
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = '#e2e8f0';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(gx - 28, gy - 6);
@@ -3272,6 +4432,437 @@ class MagnetLabGame {
     ctx.fillText('重型钢材', gx, gy + 4);
   }
 
+  // ==================== PRO 新增场景 ①：法拉第电磁感应实验台 ====================
+
+  renderFaradayScene(ctx) {
+    this.drawBench(ctx, 322);
+    const f = this.faraday;
+    const turns = this.sandbox.faradayTurns ?? 50;
+    const pol = (this.sandbox.faradayPolarity ?? 1) < 0 ? -1 : 1;
+    const coilX = 320;
+    const coilY = 234;
+    const coilW = 128;
+    const coilLeft = coilX - coilW / 2;
+    const coilRight = coilX + coilW / 2;
+
+    // 水平精密滑轨
+    ctx.fillStyle = 'rgba(30, 48, 78, 0.7)';
+    roundRectPath(ctx, 56, coilY + 26, W - 112, 12, 6);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.35)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // 闭合感应电路铜导线（连接螺线管 -> 左侧白炽灯泡 -> 右侧灵敏电流计）
+    const activeGlow = Math.min(1, Math.abs(f.currentMa) / 14);
+    ctx.strokeStyle = activeGlow > 0.08 ? '#fbbf24' : '#b45309';
+    ctx.lineWidth = 3.5;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    // 左侧导线到白炽小灯泡
+    ctx.moveTo(coilLeft + 10, coilY - 38);
+    ctx.lineTo(coilLeft + 10, 118);
+    ctx.lineTo(148, 118);
+    // 灯泡顶部连接到右侧电流计
+    ctx.moveTo(148, 72);
+    ctx.lineTo(445, 72);
+    // 电流计右侧接回线圈右端
+    ctx.moveTo(525, 118);
+    ctx.lineTo(coilRight - 10, 118);
+    ctx.lineTo(coilRight - 10, coilY - 38);
+    ctx.stroke();
+
+    // 感应电流流动发光电子（按电流正负方向流动，静止时完全静止）
+    if (activeGlow > 0.06 && !this.reducedMotion) {
+      const p = ((f.electronPhase % 1) + 1) % 1;
+      const dots = [
+        [165 + p * 265, 72],
+        [coilLeft + 10, 124 + (1 - p) * 65],
+        [coilRight - 10, 124 + p * 65],
+      ];
+      ctx.fillStyle = f.currentMa > 0 ? '#4ade80' : '#fb7185';
+      for (const [dx, dy] of dots) {
+        ctx.beginPath();
+        ctx.arc(dx, dy, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 1. 左上角：白炽感应小灯泡
+    this.drawIncandescentBulb(ctx, 148, 95, f.bulbGlow);
+
+    // 2. 右上角：经典模拟中心零位灵敏电流计 (Center-Zero Galvanometer)
+    this.drawGalvanometer(ctx, 485, 96, f.galvAngle, f.emfMv, f.currentMa);
+
+    // 3. 3D 分层铜螺线管（后半圈 -> 条形磁铁穿过内部 -> 前半圈！）
+    const loopCount = turns === 20 ? 7 : (turns === 50 ? 12 : 18);
+    const stepX = coilW / loopCount;
+
+    // 线圈半透明绝缘套筒底背
+    ctx.fillStyle = 'rgba(15, 28, 48, 0.72)';
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
+    ctx.lineWidth = 1.6;
+    roundRectPath(ctx, coilLeft - 6, coilY - 38, coilW + 12, 76, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    // 螺线管后半绕组（画在磁铁后面，形成真实穿筒 3D 纵深感）
+    for (let i = 0; i < loopCount; i += 1) {
+      const lx = coilLeft + (i + 0.5) * stepX;
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = turns === 100 ? 3.2 : 4.2;
+      ctx.beginPath();
+      ctx.ellipse(lx, coilY, 6, 38, 0, -Math.PI / 2, Math.PI / 2, true);
+      ctx.stroke();
+    }
+
+    // 4. 可左右拖动穿过线圈的条形磁铁（含可选磁感线预览）
+    if (this.sandbox.showField) {
+      this.drawFieldLines(ctx, this.getActiveFieldSources());
+    }
+    this.drawBarMagnet(ctx, {
+      x: f.magnetX,
+      y: coilY,
+      angle: pol > 0 ? 0 : Math.PI,
+      halfLength: 54,
+      halfHeight: 19,
+      draggable: true,
+    });
+
+    // 螺线管前半绕组（叠加在磁铁前方！磁铁视觉上真正穿过铜线圈中心）
+    for (let i = 0; i < loopCount; i += 1) {
+      const lx = coilLeft + (i + 0.5) * stepX;
+      const lit = activeGlow > 0.1;
+      ctx.strokeStyle = lit ? '#fbbf24' : '#d97706';
+      ctx.lineWidth = turns === 100 ? 3.4 : 4.4;
+      ctx.beginPath();
+      ctx.ellipse(lx, coilY, 6, 38, 0, -Math.PI / 2, Math.PI / 2, false);
+      ctx.stroke();
+    }
+
+    // 螺线管标牌
+    ctx.fillStyle = '#fde68a';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`铜螺线管线圈 (${turns} 匝)`, coilX, coilY + 58);
+
+    // 拖动引导提示
+    ctx.fillStyle = '#93c5fd';
+    ctx.font = 'bold 11.5px sans-serif';
+    ctx.fillText('◀ 左右拖动磁铁穿过线圈 ▶', f.magnetX, coilY + 80);
+  }
+
+  drawIncandescentBulb(ctx, x, y, brightness) {
+    ctx.save();
+    ctx.translate(x, y);
+
+    // 发光辉光与光芒射线
+    if (brightness > 0.03) {
+      const glowR = 26 + brightness * 56;
+      const g = ctx.createRadialGradient(0, -6, 4, 0, -6, glowR);
+      g.addColorStop(0, `rgba(254, 240, 138, ${0.85 * brightness})`);
+      g.addColorStop(0.45, `rgba(251, 191, 36, ${0.42 * brightness})`);
+      g.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, -6, glowR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = `rgba(254, 240, 138, ${0.85 * brightness})`;
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 8; i += 1) {
+        const ang = (i * Math.PI) / 4;
+        const r1 = 26;
+        const r2 = 30 + brightness * 20;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ang) * r1, -6 + Math.sin(ang) * r1);
+        ctx.lineTo(Math.cos(ang) * r2, -6 + Math.sin(ang) * r2);
+        ctx.stroke();
+      }
+    }
+
+    // 玻璃泡壳
+    ctx.fillStyle = brightness > 0.05
+      ? `rgba(254, 249, 195, ${0.25 + brightness * 0.65})`
+      : 'rgba(148, 184, 232, 0.14)';
+    ctx.strokeStyle = brightness > 0.2 ? '#fde047' : '#94a3b8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, -6, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // 钨丝灯丝
+    ctx.strokeStyle = brightness > 0.08 ? '#fef08a' : '#64748b';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(-7, 14);
+    ctx.lineTo(-5, -2);
+    ctx.lineTo(-2, -9);
+    ctx.lineTo(2, -2);
+    ctx.lineTo(5, -9);
+    ctx.lineTo(7, 14);
+    ctx.stroke();
+
+    // 金属螺口底座
+    ctx.fillStyle = '#64748b';
+    roundRectPath(ctx, -11, 14, 22, 14, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#fde68a';
+    ctx.font = 'bold 11.5px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`感应灯泡 ${Math.round(brightness * 100)}%`, 0, 44);
+    ctx.restore();
+  }
+
+  drawGalvanometer(ctx, x, y, needleDeg, emfMv, currentMa) {
+    ctx.save();
+    ctx.translate(x, y);
+
+    // 精密仪表外壳
+    ctx.fillStyle = '#0f1c2e';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.2;
+    roundRectPath(ctx, -68, -54, 136, 108, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    // 表盘弧线刻度 (-50 .. 0 .. +50)
+    const dialY = 12;
+    const dialR = 46;
+    ctx.strokeStyle = 'rgba(148, 184, 232, 0.45)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(0, dialY, dialR, -Math.PI * 0.84, -Math.PI * 0.16);
+    ctx.stroke();
+
+    // 负区红弧 / 正区绿弧
+    ctx.strokeStyle = 'rgba(251, 113, 133, 0.75)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, dialY, dialR, -Math.PI * 0.84, -Math.PI * 0.52);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.75)';
+    ctx.beginPath();
+    ctx.arc(0, dialY, dialR, -Math.PI * 0.48, -Math.PI * 0.16);
+    ctx.stroke();
+
+    // 刻度线
+    for (let deg = -55; deg <= 55; deg += 11) {
+      const rad = ((deg - 90) * Math.PI) / 180;
+      const major = deg === 0 || Math.abs(deg) === 55;
+      const rIn = dialR - (major ? 9 : 5);
+      ctx.strokeStyle = deg === 0 ? '#fbbf24' : '#cbd5e1';
+      ctx.lineWidth = major ? 2 : 1.1;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(rad) * rIn, dialY + Math.sin(rad) * rIn);
+      ctx.lineTo(Math.cos(rad) * dialR, dialY + Math.sin(rad) * dialR);
+      ctx.stroke();
+    }
+
+    ctx.font = 'bold 10.5px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fb7185';
+    ctx.fillText('-', -42, -16);
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText('0', 0, -40);
+    ctx.fillStyle = '#34d399';
+    ctx.fillText('+', 42, -16);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 9.5px sans-serif';
+    ctx.fillText('G 灵敏电流计', 0, -4);
+
+    // 偏转指针
+    const rad = ((clamp(needleDeg, -56, 56) - 90) * Math.PI) / 180;
+    ctx.strokeStyle = Math.abs(needleDeg) > 3 ? (needleDeg > 0 ? '#34d399' : '#fb7185') : '#f8fafc';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, dialY);
+    ctx.lineTo(Math.cos(rad) * (dialR - 4), dialY + Math.sin(rad) * (dialR - 4));
+    ctx.stroke();
+
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.arc(0, dialY, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // OLED 数字读数槽
+    ctx.fillStyle = '#070d18';
+    roundRectPath(ctx, -56, 22, 112, 24, 5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = Math.abs(emfMv) > 2 ? (emfMv > 0 ? '#34d399' : '#fb7185') : '#7dd3fc';
+    ctx.font = 'bold 11px ui-monospace, monospace';
+    const sign = currentMa > 0.05 ? '+' : '';
+    ctx.fillText(`${sign}${currentMa.toFixed(1)}mA | ${emfMv > 0 ? '+' : ''}${Math.round(emfMv)}mV`, 0, 38);
+
+    ctx.restore();
+  }
+
+  // ==================== PRO 新增场景 ②：磁畴微观放大镜 ====================
+
+  renderDomainsScene(ctx) {
+    this.drawBench(ctx, 322);
+    const magX = this.sandboxExtra.domainMagX;
+    const magY = 205;
+    const magAngle = this.sandboxExtra.domainMagAngle;
+    const matId = this.sandboxExtra.domainMatId;
+    const mat = MATERIALS[matId];
+    const field = this.computeDomainStageField();
+    const dom = computeDomainAlignment(field.bMT, matId);
+
+    // 标尺连线
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.32)';
+    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(magX + 58, magY);
+    ctx.lineTo(385, magY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 左侧可拖动条形磁铁（自带磁畴透视）
+    this.drawBarMagnet(ctx, {
+      x: magX,
+      y: magY,
+      angle: magAngle,
+      halfLength: 58,
+      halfHeight: 24,
+      draggable: true,
+    });
+    const capX = Math.min(magX, 272);
+    ctx.fillStyle = '#bae6fd';
+    ctx.font = 'bold 11.5px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('永久磁铁（磁畴 96% 整齐）', capX, magY + 46);
+    ctx.fillStyle = '#93c5fd';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText('◀ 拖动磁铁靠近/远离 ▶', capX, magY + 64);
+
+    // 右侧超大显微放大镜（展示铁钉/钢尺/铜币内部 18 个微观磁畴）
+    const sx = 480;
+    const sy = 205;
+    const boxW = 190;
+    const boxH = 114;
+
+    // 外磁化辉光
+    if (dom.alignmentFactor > 0.2) {
+      const glow = ctx.createRadialGradient(sx, sy, 20, sx, sy, 120);
+      glow.addColorStop(0, `rgba(56, 189, 248, ${0.28 * dom.alignmentFactor})`);
+      glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 120, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 样本微观截面框
+    ctx.fillStyle = '#0b1629';
+    ctx.strokeStyle = dom.isMagnetized ? '#34d399' : '#64748b';
+    ctx.lineWidth = 2.4;
+    roundRectPath(ctx, sx - boxW / 2, sy - boxH / 2, boxW, boxH, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    // 显微镜标牌头
+    ctx.fillStyle = '#13233b';
+    roundRectPath(ctx, sx - 86, sy - boxH / 2 - 54, 172, 24, 99);
+    ctx.fill();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = '#e0f2fe';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`🔬 ${mat.name} 微观磁畴放大镜`, sx, sy - boxH / 2 - 38);
+
+    if (mat.ferromagnetic) {
+      // 平滑更新 18 个磁畴箭头方向
+      const targetAngles = computeDomainAngles(this.domainSeeds, field.angleRad, dom.alignmentFactor);
+      for (let i = 0; i < this.domainSmoothAngles.length; i += 1) {
+        this.domainSmoothAngles[i] = lerpAngle(
+          this.domainSmoothAngles[i],
+          targetAngles[i],
+          this.reducedMotion ? 1 : 0.22,
+        );
+      }
+
+      // 绘制 6 × 3 磁畴晶格 + 小磁针
+      const cols = 6;
+      const rows = 3;
+      const cellW = (boxW - 24) / cols;
+      const cellH = (boxH - 22) / rows;
+      let idx = 0;
+      for (let r = 0; r < rows; r += 1) {
+        for (let c = 0; c < cols; c += 1) {
+          const cx = sx - boxW / 2 + 12 + (c + 0.5) * cellW;
+          const cy = sy - boxH / 2 + 11 + (r + 0.5) * cellH;
+          ctx.strokeStyle = 'rgba(148, 184, 232, 0.16)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(cx - cellW / 2, cy - cellH / 2, cellW, cellH);
+          this.drawMiniDomainArrow(ctx, cx, cy, this.domainSmoothAngles[idx++], 10);
+        }
+      }
+
+      // 磁化明显时在铁钉两端上方显现感应 S/N 极徽章！
+      if (dom.isMagnetized) {
+        const rightIsN = Math.cos(field.angleRad) >= 0;
+        const drawIndPole = (label, px, col) => {
+          ctx.fillStyle = col;
+          roundRectPath(ctx, px - 28, sy - boxH / 2 - 25, 56, 20, 6);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = '900 11px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(`感应 ${label}`, px, sy - boxH / 2 - 11);
+        };
+        drawIndPole(rightIsN ? 'S' : 'N', sx - 58, rightIsN ? '#2563eb' : '#e11d48');
+        drawIndPole(rightIsN ? 'N' : 'S', sx + 58, rightIsN ? '#e11d48' : '#2563eb');
+      }
+    } else {
+      // 铜币对照：非铁磁性金属原子晶格（无磁畴箭头）
+      for (let r = 0; r < 3; r += 1) {
+        for (let c = 0; c < 6; c += 1) {
+          const cx = sx - 68 + c * 27;
+          const cy = sy - 30 + r * 30;
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.32)';
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#fde68a';
+          ctx.font = 'bold 9px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('Cu', cx, cy + 3);
+        }
+      }
+    }
+
+    // 底部磁畴整齐度能量条
+    const pct = Math.round(dom.alignmentFactor * 100);
+    ctx.fillStyle = '#1e293b';
+    roundRectPath(ctx, sx - 92, sy + boxH / 2 + 14, 184, 14, 7);
+    ctx.fill();
+    ctx.fillStyle = pct >= 75 ? '#34d399' : (pct >= 25 ? '#fbbf24' : '#64748b');
+    roundRectPath(ctx, sx - 92, sy + boxH / 2 + 14, Math.max(8, (184 * pct) / 100), 14, 7);
+    ctx.fill();
+    ctx.fillStyle = '#e2eefc';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${dom.stateLabel} · ${pct}%`, sx, sy + boxH / 2 + 44);
+  }
+
   renderSandboxScene(ctx) {
     const p = this.sandbox.preset;
     if (p === 'barField') {
@@ -3282,13 +4873,23 @@ class MagnetLabGame {
       return;
     }
 
+    if (p === 'faraday') {
+      this.renderFaradayScene(ctx);
+      return;
+    }
+
+    if (p === 'domains') {
+      this.renderDomainsScene(ctx);
+      return;
+    }
+
     if (p === 'materials') {
       this.drawBench(ctx, 326);
       this.drawBarrier(ctx, 310, 62, 316, this.sandbox.barrierType, this.sandbox.thicknessMm ?? 4);
       this.drawBarMagnet(ctx, { x: this.sandboxExtra.matMagX, y: this.sandboxExtra.matMagY, angle: 0, halfLength: 54, draggable: true });
       this.drawSpecimen(ctx, this.sandboxExtra.matId, this.sandboxExtra.matX, this.sandboxExtra.matY);
       const mat = MATERIALS[this.sandboxExtra.matId];
-      ctx.fillStyle = '#1e293b';
+      ctx.fillStyle = '#e2eefc';
       ctx.font = 'bold 12px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(`${mat.name}（${mat.ferromagnetic ? '铁磁性' : '非磁性'}）`, this.sandboxExtra.matX, this.sandboxExtra.matY + 34);

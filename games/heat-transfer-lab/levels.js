@@ -23,8 +23,9 @@ export const SANDBOX_MODE = {
     'wrapSelect',
     'lidToggle',
     'foilToggle',
+    'seaBreezeClock',
   ],
-  question: '自由实验台已就绪！随意切换热传导比赛台、热对流烧杯、热气球、太阳吸热台和保温杯工坊，打开红外热成像视图自由探索三种传热方式吧！',
+  question: '自由实验台已就绪！随意切换五棒导热、隔热锅柄、烧杯对流、热气球、太阳辐射、保温杯工坊与海陆风昼夜实验室，拖动红外点温准星与微观放大镜深度探索热学奥秘！',
   initialState: {
     sandboxScene: 'conduction',
     conductionMode: 'race',
@@ -46,6 +47,8 @@ export const SANDBOX_MODE = {
     hasLid: true,
     hasFoil: true,
     thermosMin: 10,
+    seaHour: 14,
+    seaAutoPlay: false,
     selectedChoice: '',
   },
   presets: [
@@ -107,7 +110,18 @@ export const SANDBOX_MODE = {
         thermosMin: 10,
         thermalView: false,
       },
-      tip: '自由拆装杯盖、泡沫层、铝箔和杯胆，实时观看右侧降温曲线与三条散热通道的变化！',
+      tip: '自由拆装杯盖、泡沫层、铝箔和杯胆，点击「定格对照曲线」做 A/B 保温方案直接对比！',
+    },
+    {
+      id: 'sea_breeze_cycle',
+      label: '🏖️ 海陆风昼夜循环',
+      state: {
+        sandboxScene: 'seabreeze',
+        seaHour: 14,
+        seaAutoPlay: false,
+        thermalView: false,
+      },
+      tip: '拖动昼夜时间轴对比 14:00 白天海风与 22:00 夜晚陆风，看帆船与海岸风车如何随风向反转！',
     },
   ],
 };
@@ -598,5 +612,213 @@ export const LEVELS = [
       body: '电脑 CPU 装满铜铝散热鳍片和风扇、夏天喝汤掀开碗盖吹气，都是利用良导体传导与强对流加速散热；冬天盖棉被、用真空保温杯则是反过来减缓散热。掌握热传递规律就能随心控温！',
       formula: '保温＝阻挡三通道（慢散热） ⇄ 降温＝打通三通道（快散热）',
     },
+  },
+];
+
+// Brilliant 风格非阻塞 POE（预测-观察-解释）猜想题库（覆盖全部 12 关 + 自由实验台场景）
+export const POE_PROMPTS = {
+  level_1: {
+    prompt: '点燃酒精灯前先猜一猜：五根不同材质导热棒上的火柴，谁会最先掉落？',
+    options: [
+      { id: 'copper', label: '金属棒先掉（紫铜最快）' },
+      { id: 'same', label: '五根火柴同时一起掉' },
+      { id: 'wood', label: '木棒最轻最先掉落' },
+    ],
+    correctId: 'copper',
+    explain: '金属内部有大量自由电子飞速传热，紫铜导热最快，火柴遥遥领先！',
+  },
+  level_2: {
+    prompt: '紫铜、铝、铁都是金属，猜一猜它们的导热速度会怎样？',
+    options: [
+      { id: 'copper_alu_iron', label: '有快有慢：紫铜 > 铝 > 铁' },
+      { id: 'all_same', label: '只要是金属就一样快' },
+      { id: 'iron_first', label: '铁最结实所以铁最快' },
+    ],
+    correctId: 'copper_alu_iron',
+    explain: '同属热的良导体，不同金属的导热系数仍差距悬殊：紫铜 > 铝 > 铁。',
+  },
+  level_3: {
+    prompt: '打开红外热成像仪透视五根棒，猜一猜哪两根棒子末端依然保持深蓝低温？',
+    options: [
+      { id: 'poor', label: '玻璃与木头（热的不良导体）' },
+      { id: 'metals', label: '紫铜与铝（金属反光变凉）' },
+      { id: 'none', label: '五根棒子都会立刻通红' },
+    ],
+    correctId: 'poor',
+    explain: '玻璃和木头缺少自由电子，热传导极慢，远端长时间保持冰冷深蓝！',
+  },
+  level_4: {
+    prompt: '炒锅在旺火上加热时，哪种材质的锅柄最不容易把热量传到手握处？',
+    options: [
+      { id: 'wood', label: '木头手柄（不良导体）' },
+      { id: 'copper', label: '紫铜手柄（高贵金属）' },
+      { id: 'iron', label: '一体铁柄（与锅身相同）' },
+    ],
+    correctId: 'wood',
+    explain: '木头内部含微孔静止空气且无自由电子，是防烫隔热手柄的经典选择。',
+  },
+  level_5: {
+    prompt: '想让整杯冷水最快均匀烧热，猜一猜加热器应该装在哪里？',
+    options: [
+      { id: 'bottom', label: '装在烧杯底部' },
+      { id: 'top', label: '装在水面顶部' },
+      { id: 'same', label: '装上装下加热一样快' },
+    ],
+    correctId: 'bottom',
+    explain: '底部加热时热水变轻上升、冷水变重下沉，形成红蓝对流大循环！',
+  },
+  level_6: {
+    prompt: '如果只在水面顶部加热，猜一猜烧杯底层的水温会怎么变化？',
+    options: [
+      { id: 'stay_cold', label: '几乎不变热，呈现上热下冷' },
+      { id: 'heat_fast', label: '和底部加热一样迅速烧开' },
+      { id: 'bottom_hotter', label: '杯底反而比水面更滚烫' },
+    ],
+    correctId: 'stay_cold',
+    explain: '热轻冷重使顶部热水浮在水面不肯下沉，无法建立循环对流。',
+  },
+  level_7: {
+    prompt: '给热气球气囊里的空气持续加热后，为什么它能飞上云端？',
+    options: [
+      { id: 'less_dense', label: '热空气膨胀密度变小，浮力超过重力' },
+      { id: 'jet_push', label: '火苗像火箭喷气一样反推上升' },
+      { id: 'cloth_light', label: '气球布料受热后自身质量变轻' },
+    ],
+    correctId: 'less_dense',
+    explain: '气体受热膨胀满足 ρ ∝ 1/T(K)，气囊内空气更轻从而获得向上浮力！',
+  },
+  level_8: {
+    prompt: '同样在模拟阳光下晒 10 分钟，猜一猜哪种颜色的水杯升温最快？',
+    options: [
+      { id: 'black', label: '黑色水杯升温最快' },
+      { id: 'silver', label: '银色镜面杯升温最快' },
+      { id: 'same', label: '所有颜色升温完全一样' },
+    ],
+    correctId: 'black',
+    explain: '黑色几乎吸收全部热辐射，而白色与银色把绝大部分辐射光反射出去。',
+  },
+  level_9: {
+    prompt: '给敞口热水杯盖上一个密封杯盖后，主要堵住了哪种散热通道？',
+    options: [
+      { id: 'convection', label: '杯口热空气与蒸汽上升（热对流）' },
+      { id: 'make_heat', label: '杯盖自身会持续发热补温' },
+      { id: 'none', label: '盖子只是防尘，几乎不保温' },
+    ],
+    correctId: 'convection',
+    explain: '密封盖直接截断杯口热对流与水蒸气蒸发，10 分钟余温显著提升！',
+  },
+  level_10: {
+    prompt: '报纸、厚棉布和泡沫层三种外套，谁锁住静止空气、阻挡热传导最强？',
+    options: [
+      { id: 'foam', label: '泡沫隔热层（封闭微气泡）' },
+      { id: 'paper', label: '单层报纸最薄所以最隔热' },
+      { id: 'none', label: '裸杯直接接触空气最保温' },
+    ],
+    correctId: 'foam',
+    explain: '静止空气是极佳的不良导体，泡沫内部密布封闭微气泡，隔热夺冠！',
+  },
+  level_11: {
+    prompt: '真正的超级保温杯为什么既要真空胆、密封盖，还要内壁镀亮银层？',
+    options: [
+      { id: 'all_three', label: '分别阻断传导、对流与热辐射三条通道' },
+      { id: 'pretty', label: '镀银只是为了杯子更好看' },
+      { id: 'battery', label: '夹层里装了隐形保温加热片' },
+    ],
+    correctId: 'all_three',
+    explain: '三管齐下：真空/泡沫阻传导、密封盖阻对流、亮银铝箔反射热辐射！',
+  },
+  level_12: {
+    prompt: '反过来想让滚烫开水凉得最快，猜一猜下面哪种组合降温最猛？',
+    options: [
+      { id: 'bare_metal', label: '敞口 + 单层金属裸杯 + 撤掉铝箔' },
+      { id: 'foam_open', label: '敞口 + 套上厚泡沫隔热层' },
+      { id: 'vacuum_lid', label: '盖紧盖子 + 双层真空胆' },
+    ],
+    correctId: 'bare_metal',
+    explain: '散热与保温互为镜像：全面打通传导、对流、辐射三条通道降温最快！',
+  },
+  sandbox_conduction: {
+    prompt: '把红外点温准星沿铜棒从 0 cm 拖向 20 cm，温度变化有什么规律？',
+    options: [
+      { id: 'gradient', label: '离热源越远温度越低，呈平滑递减梯度' },
+      { id: 'uniform', label: '整根铜棒各处温度瞬时完全相同' },
+      { id: 'tip_hotter', label: '末端反而比加热端温度更高' },
+    ],
+    correctId: 'gradient',
+    explain: '1D 热扩散方程决定了温度沿导热棒由高温端向低温端平滑梯度传递！',
+  },
+  sandbox_convection: {
+    prompt: '底部加热与顶部加热相比，哪一种的上下水温差更小、整体热得更快？',
+    options: [
+      { id: 'bottom', label: '底部加热温差小、整杯热得快' },
+      { id: 'top', label: '顶部加热温差小、整杯热得快' },
+      { id: 'equal', label: '两种加热方式温差完全相同' },
+    ],
+    correctId: 'bottom',
+    explain: '底部加热触发强烈热对流循环把全杯水搅匀；顶部加热则严重分层。',
+  },
+  sandbox_balloon: {
+    prompt: '把气囊空气加热到高温后，内部空气分子数量密度会怎样变化？',
+    options: [
+      { id: 'sparser', label: '膨胀外逸变得更稀疏（密度变小）' },
+      { id: 'denser', label: '挤得更紧密度变大' },
+      { id: 'same', label: '空气密度不受温度影响' },
+    ],
+    correctId: 'sparser',
+    explain: '热空气密度 ρ 随绝对温度 T(K) 升高而反比下降，从而产生向上浮力。',
+  },
+  sandbox_solar: {
+    prompt: '太阳光照射下，把红外准星移到黑杯与银杯上，谁的温度高、谁的反光强？',
+    options: [
+      { id: 'black_hot', label: '黑杯吸收强温度高，银杯反射强温度低' },
+      { id: 'silver_hot', label: '银杯反光亮所以温度更高' },
+      { id: 'equal', label: '光照相同两杯温度相同' },
+    ],
+    correctId: 'black_hot',
+    explain: '深色表面吸收率高达 92%，亮银镜面反射率达 88%，热辐射温差显著！',
+  },
+  sandbox_thermos: {
+    prompt: '拖动红外准星穿过超级保温杯外壁到杯内热水，温度会怎么跳变？',
+    options: [
+      { id: 'steep_drop', label: '杯内滚烫，穿过真空与泡沫层后外壁接近室温' },
+      { id: 'all_hot', label: '外壁和杯内热水一样滚烫' },
+      { id: 'outside_hotter', label: '外壁温度比杯内热水还高' },
+    ],
+    correctId: 'steep_drop',
+    explain: '优良隔热层在杯壁形成巨大温度陡降，把绝大部分热能牢牢锁在杯内！',
+  },
+  sandbox_seabreeze: {
+    prompt: '大晴天下午 14:00 来到海边，猜一猜贴近地面的风从哪里吹向哪里？',
+    options: [
+      { id: 'sea_to_land', label: '海风：从凉爽大海吹向滚烫沙滩' },
+      { id: 'land_to_sea', label: '陆风：从滚烫沙滩吹向大海' },
+      { id: 'calm', label: '海陆一样热，海边完全无风' },
+    ],
+    correctId: 'sea_to_land',
+    explain: '沙土比热容小、下午迅速晒热使空气上升，海面凉空气补位吹向陆地形成海风；到了 22:00 夜晚则反转为陆风！',
+  },
+};
+
+export const THERMAL_GUIDE_CARDS = [
+  {
+    id: 'conduction',
+    badge: '热传导 · 微观机制',
+    title: '为什么金属导热比木头快上千倍？',
+    body: '金属晶体中除了原地振动的晶格离子外，还拥有海量高速穿梭的「自由电子」，能把热端动能瞬间传递到远端；木头、泡沫等不良导体没有自由电子，只能靠相邻原子缓慢碰传！',
+    formula: '紫铜 k=400 ≫ 铁 k=80 ≫ 玻璃 k=1.1 ≫ 木头 k=0.15 W/(m·K)',
+  },
+  {
+    id: 'seabreeze',
+    badge: '热对流 · 海陆风循环',
+    title: '比热容差造就“白天海风、夜晚陆风”',
+    body: '海水比热容（4186）约是干沙土（830）的 5 倍！白天陆地升温快→热空气上升→吹海风（海→陆）；夜晚陆地散热快→海面更暖→吹陆风（陆→海）！',
+    formula: '14:00 陆热海凉 → 海风（海→陆） ｜ 22:00 海暖陆凉 → 陆风（陆→海）',
+  },
+  {
+    id: 'thermos',
+    badge: '热辐射与保温三防线',
+    title: '保温杯如何同时封锁传导、对流、辐射？',
+    body: '保温杯不是“加热器”，而是“热量守门员”：真空夹层与泡沫微气泡封堵热传导，密封盖封堵热对流与蒸发，亮银镀层把红外热辐射反射回杯内。',
+    formula: 'T(t) = T室 + (T初 - T室)·e^(-k·t) ｜ 三防线越强，衰减系数 k 越小',
   },
 ];

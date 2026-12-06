@@ -1,20 +1,44 @@
-// 日影、月相与日食实验室 (shadow-eclipse-lab) - 60fps 双视窗天文光学模拟与交互控制
+// 日影、月相与日食实验室 (shadow-eclipse-lab) - Pro 暗室天文台工作台 + 四季太阳穹顶 + 本影光线锥 + 实时曲线与探针
 import {
   DEFAULT_POLE_HEIGHT_M,
   DEFAULT_OBJECT_HEIGHT_CM,
   DEFAULT_HAND_TO_SCREEN_CM,
+  SEASON_PRESETS,
+  LATITUDE_PRESETS,
+  HYBRID_ECLIPSE_DIST_KM,
   normalizeAngleDeg,
+  azimuthToCompass,
   computeSolarShadow,
   computeLampShadow,
   computeLunarPhase,
   computeEclipseState,
   computeLabSnapshot,
+  computeSolarPosition,
+  computeDailyShadowCurve,
+  computeEclipseConeMetrics,
+  moonDistScaleToKm,
+  moonDistKmToScale,
+  sampleShadowConeZone,
   evaluateMission,
   calculateStars,
   sanitizeProgress,
 } from './engine.js';
-import { CHAPTERS, LEVELS, SANDBOX_MODE } from './levels.js';
+import {
+  CHAPTERS,
+  LEVELS,
+  SANDBOX_MODE,
+  POE_PROMPTS,
+  ASTRONOMY_REFERENCE_CARDS,
+} from './levels.js';
 import { sound } from './audio.js';
+import {
+  initLabWorkbench,
+  createTimeController,
+  createLiveChart,
+  createDataNotebook,
+  createPredictGate,
+  createCanvasProbe,
+} from '/portal/lab-kit/lab-kit.js';
 
 const STORAGE_KEY = 'lpi:shadow-eclipse-lab';
 const W = 640;
@@ -30,6 +54,32 @@ const SOLAR_SKY = {
   dialCy: 298,
   dialRx: 212,
   dialRy: 62,
+};
+
+// 3D 四季天球穹顶布局常量
+const DOME_VIEW = {
+  leftW: 446,
+  cx: 228,
+  cy: 272,
+  radius: 154,
+  yawRad: (22 * Math.PI) / 180,
+  tiltCx: 541,
+  tiltCy: 112,
+  tiltR: 42,
+};
+
+// 本影/半影光线锥剖面布局常量
+const CONE_VIEW = {
+  sunX: 44,
+  axisY: 186,
+  sunR: 58,
+  earthX: 556,
+  earthR: 42,
+  earthSurfaceX: 514, // earthX - earthR
+  moonR: 18,
+  rulerLeft: 170,
+  rulerRight: 478,
+  rulerY: 334,
 };
 
 // 手影剧场光学滑轨几何常量
@@ -58,6 +108,8 @@ const SPACE_VIEW = {
 
 const BENCH_LABELS = {
   solar: '☀️ 日晷太阳',
+  dome: '🌐 四季穹顶',
+  cone: '🌘 本影光线锥',
   lamp: '🔦 手影剧场',
   lunar: '🌙 月相观察',
   eclipse: '🌑 日月食台',
@@ -68,6 +120,8 @@ const PUPPET_LABELS = {
   bird: '🦅 展翅鸟',
   dog: '🐶 小旺狗',
 };
+
+const SEASON_BY_ID = Object.fromEntries(SEASON_PRESETS.map((s) => [s.id, s]));
 
 // 确定性星空点位（避免每帧重算抖动）
 const STARS = Array.from({ length: 82 }, (_, i) => {
@@ -119,19 +173,33 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function formatLatitudeTag(latDeg) {
+  const lat = Math.round(Number(latDeg) || 0);
+  if (lat === 0) return '0° 赤道';
+  return lat > 0 ? `${lat}°N 北纬` : `${Math.abs(lat)}°S 南纬`;
+}
+
+function formatWanKm(km) {
+  return `${(km / 10000).toFixed(2)} 万km`;
+}
+
 class ShadowEclipseLabGame {
   constructor() {
     this.progress = this.loadProgress();
     this.isSandbox = false;
     this.levelIdx = 0;
+    this.lastMissionIdx = 0;
     this.wrongAttempts = 0;
     this.hintsUsed = 0;
     this.solved = false;
     this.showRays = true;
-    this.autoPlay = false;
+    this.missionConeOverlay = false;
+    this.coneSweepDir = 1;
+    this.ghostPinnedLabel = null;
 
     this.lastEclipseType = 'none';
     this.lastPhaseId = null;
+    this.lastChartSignature = '';
 
     this.reducedMotion = typeof window !== 'undefined'
       && window.matchMedia
@@ -142,9 +210,12 @@ class ShadowEclipseLabGame {
     this.time = 0;
     this.lastFrame = 0;
     this.rafId = null;
-    this.draggingTarget = null; // 'sun' | 'lamp' | 'moon' | null
+    this.draggingTarget = null; // 'sun' | 'domeSun' | 'lamp' | 'moon' | 'coneMoon' | null
 
     this.bindDOM();
+    this.initProToolkit();
+    this.renderReferenceCards();
+    this.renderUnlockedCards();
     this.bindEvents();
     this.loadLevel(0, false);
     this.startLoop();
@@ -158,11 +229,17 @@ class ShadowEclipseLabGame {
     const screenDist = Number.isFinite(Number(src.screenDistCm))
       ? Number(src.screenDistCm)
       : lampDist + handToScreen;
+    const distScale = Number.isFinite(Number(src.moonDistScale)) ? Number(src.moonDistScale) : 0.95;
+    const distKm = Number.isFinite(Number(src.moonDistKm))
+      ? clamp(Math.round(Number(src.moonDistKm)), 355000, 410000)
+      : moonDistScaleToKm(distScale);
 
     return {
       scene: src.scene || 'solar',
       hour: Number.isFinite(Number(src.hour)) ? Number(src.hour) : 12,
       poleHeightM: Number.isFinite(Number(src.poleHeightM)) ? Number(src.poleHeightM) : DEFAULT_POLE_HEIGHT_M,
+      seasonId: SEASON_BY_ID[src.seasonId] ? src.seasonId : 'summer',
+      latitudeDeg: Number.isFinite(Number(src.latitudeDeg)) ? Number(src.latitudeDeg) : 40,
       lampDistCm: lampDist,
       objectHeightCm: Number.isFinite(Number(src.objectHeightCm)) ? Number(src.objectHeightCm) : DEFAULT_OBJECT_HEIGHT_CM,
       handToScreenCm: handToScreen,
@@ -170,8 +247,10 @@ class ShadowEclipseLabGame {
       puppetId: src.puppetId || 'rabbit',
       orbitAngleDeg: Number.isFinite(Number(src.orbitAngleDeg)) ? normalizeAngleDeg(src.orbitAngleDeg) : 0,
       moonAngleDeg: Number.isFinite(Number(src.moonAngleDeg)) ? normalizeAngleDeg(src.moonAngleDeg) : 0,
-      moonDistScale: Number.isFinite(Number(src.moonDistScale)) ? Number(src.moonDistScale) : 0.95,
+      moonDistScale: distScale,
+      moonDistKm: distKm,
       alignmentOffsetDeg: Number.isFinite(Number(src.alignmentOffsetDeg)) ? Number(src.alignmentOffsetDeg) : 0,
+      coneTarget: src.coneTarget === 'lunar' ? 'lunar' : 'solar',
       visitedHours: Array.isArray(src.visitedHours) ? [...src.visitedHours] : [],
       visitedEclipses: Array.isArray(src.visitedEclipses) ? [...src.visitedEclipses] : [],
       selectedChoice: src.selectedChoice || '',
@@ -183,7 +262,14 @@ class ShadowEclipseLabGame {
   }
 
   activeScene() {
-    return this.isSandbox ? this.lab.scene : this.currentConfig().scene;
+    if (this.isSandbox) return this.lab.scene;
+    const base = this.currentConfig().scene;
+    if (base === 'eclipse' && this.missionConeOverlay) return 'cone';
+    return base;
+  }
+
+  getActiveSeason() {
+    return SEASON_BY_ID[this.lab.seasonId] || SEASON_PRESETS[0];
   }
 
   loadProgress() {
@@ -204,6 +290,7 @@ class ShadowEclipseLabGame {
       } catch {
         // 隐私模式下忽略存储异常
       }
+      this.renderUnlockedCards();
     }
   }
 
@@ -220,15 +307,40 @@ class ShadowEclipseLabGame {
     this.canvas = document.getElementById('stage-canvas');
     this.ctx = this.canvas.getContext('2d');
 
+    this.elTimeMount = document.getElementById('time-controller-mount');
+    this.elPredictMount = document.getElementById('predict-gate-mount');
+    this.elShadowChartMount = document.getElementById('shadow-chart-mount');
+    this.elAltChartMount = document.getElementById('altitude-chart-mount');
+    this.elNotebookMount = document.getElementById('notebook-mount');
+
     this.elRaysToggle = document.getElementById('rays-toggle-btn');
-    this.elAutoplayBtn = document.getElementById('autoplay-btn');
+    this.elConeViewToggle = document.getElementById('cone-view-toggle-btn');
     this.elBadge1 = document.getElementById('status-badge-1');
     this.elBadge2 = document.getElementById('status-badge-2');
     this.elBadge3 = document.getElementById('status-badge-3');
+    this.elGhostBadge = document.getElementById('ghost-pin-badge');
 
     // 控件组
     this.elCtrlSandboxBench = document.getElementById('ctrl-sandbox-bench');
     this.elSandboxBenchVal = document.getElementById('sandbox-bench-val');
+
+    this.elCtrlSeasonDome = document.getElementById('ctrl-season-dome');
+    this.elDomeSeasonVal = document.getElementById('dome-season-val');
+    this.elDomeLatVal = document.getElementById('dome-lat-val');
+    this.elSeasonBtns = document.getElementById('season-buttons');
+    this.elLatBtns = document.getElementById('latitude-buttons');
+    this.elDomeMetrics = document.getElementById('dome-metrics-line');
+    this.elDomePinSeasonBtn = document.getElementById('dome-pin-season-btn');
+
+    this.elCtrlConeZoom = document.getElementById('ctrl-cone-zoom');
+    this.elConeKindVal = document.getElementById('cone-kind-val');
+    this.elConeTargetBtns = document.getElementById('cone-target-buttons');
+    this.elConeDistVal = document.getElementById('cone-dist-val');
+    this.elConeDistSlider = document.getElementById('cone-dist-slider');
+    this.elConeDistDec = document.getElementById('cone-dist-dec');
+    this.elConeDistInc = document.getElementById('cone-dist-inc');
+    this.elConeDistPresets = document.getElementById('cone-dist-presets');
+    this.elConeMetrics = document.getElementById('cone-metrics-line');
 
     this.elCtrlSunHour = document.getElementById('ctrl-sun-hour');
     this.elSunHourVal = document.getElementById('sun-hour-val');
@@ -296,10 +408,419 @@ class ShadowEclipseLabGame {
     this.elScienceFormula = document.getElementById('science-formula');
     this.elNextBtn = document.getElementById('next-btn');
 
+    // Tab 2 & Tab 3 DOM
+    this.elDataSeasonTag = document.getElementById('data-season-tag');
+    this.elProbeSummaryLine = document.getElementById('probe-summary-line');
+    this.elReturnMissionBtn = document.getElementById('return-mission-btn');
+    this.elLaunchDomeBtn = document.getElementById('launch-dome-btn');
+    this.elLaunchConeBtn = document.getElementById('launch-cone-btn');
+    this.elAstroRefList = document.getElementById('astro-ref-list');
+    this.elUnlockedCountVal = document.getElementById('unlocked-count-val');
+    this.elUnlockedCardsList = document.getElementById('unlocked-cards-list');
+
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     this.canvas.width = W * dpr;
     this.canvas.height = H * dpr;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  initProToolkit() {
+    // 1. Dark Observatory Workbench + 3-Tab Right Rail
+    this.workbench = initLabWorkbench({
+      theme: 'dark',
+      labCode: 'AST-01',
+      discipline: '天文学与日地月系统',
+      mountRoot: '#rail-tabs-mount',
+      tabs: {
+        defaultTab: 'control',
+        controlEl: '#pane-control',
+        dataEl: '#pane-data',
+        guideEl: '#pane-guide',
+        labels: {
+          control: '🎛️ 天文操控',
+          data: '📊 日影曲线与记录',
+          guide: '📖 四季穹顶与本影锥',
+        },
+        onTabChange: (tabId) => {
+          if (tabId === 'data') {
+            this.updateLiveCharts(true);
+            this.shadowChart?.render();
+            this.altChart?.render();
+          } else if (tabId === 'guide') {
+            this.renderUnlockedCards();
+          }
+        },
+      },
+    });
+
+    // 2. TimeController（暂停/继续 · 倍速 · 单步 · 定格对照曲线 · 天文测角探针）
+    this.timeCtrl = createTimeController(this.elTimeMount, {
+      speeds: [0.25, 0.5, 1, 2],
+      defaultSpeed: 1,
+      paused: true,
+      stepDt: 0.25,
+      allowSnapshot: true,
+      snapshotLabel: '定格对照曲线',
+      allowProbeToggle: true,
+      probeLabel: '天文测角探针',
+      keyboardShortcuts: true,
+      spaceKey: true,
+      onChange: () => {
+        this.syncProbeButtonIcon();
+      },
+      onStep: () => {
+        sound.playClick();
+        this.stepSimulation();
+        this.syncProbeButtonIcon();
+      },
+      onSnapshot: (active) => {
+        sound.playClick();
+        this.handleSnapshotToggle(active);
+        this.syncProbeButtonIcon();
+      },
+      onProbeToggle: (active) => {
+        sound.playClick();
+        this.probe?.setEnabled(active);
+        this.syncProbeButtonIcon();
+        if (active) {
+          this.probe?.refresh();
+        } else if (this.elProbeSummaryLine) {
+          this.elProbeSummaryLine.textContent = '点击画布下方「🔭 天文测角探针」拖动，可实时测量太阳高度/方位角、影长比或本影/半影光照百分比！';
+        }
+      },
+    });
+    this.syncProbeButtonIcon();
+
+    // 3. Draggable Astronomical Azimuth / Shadow-Cone Probe (style: 'protractor')
+    this.probe = createCanvasProbe(this.canvas, {
+      label: '天文测角探针',
+      unit: '°',
+      style: 'protractor',
+      icon: '🔭',
+      enabled: false,
+      defaultPos: { nx: 0.56, ny: 0.48 },
+      onSample: (nx, ny) => this.sampleProbeAt(nx, ny),
+    });
+
+    // 4. Non-Blocking POE PredictGate
+    this.predictGate = createPredictGate(this.elPredictMount, {
+      prompt: POE_PROMPTS[1].prompt,
+      options: POE_PROMPTS[1].options,
+      correctId: POE_PROMPTS[1].correctId,
+      explain: POE_PROMPTS[1].explain,
+      onLock: () => sound.playClick(),
+    });
+
+    // 5. Dual LiveCharts (时间 06:00–18:00 vs 日晷影长 cm + 太阳高度角 °)
+    this.shadowChart = createLiveChart(this.elShadowChartMount, {
+      title: '日晷影长全天曲线 (06:00–18:00)',
+      xLabel: '时刻',
+      xUnit: 'h',
+      yLabel: '日晷影长',
+      yUnit: 'cm',
+      xRange: [6, 18],
+      yRange: [0, 420],
+      height: 158,
+      theme: 'dark',
+      series: [
+        { id: 'shadow', label: '日晷影长', color: '#38bdf8' },
+        { id: 'now', label: '当前时刻', color: '#fb7185' },
+      ],
+      onClear: () => {
+        this.ghostPinnedLabel = null;
+        this.timeCtrl?.setSnapshotActive(false);
+        this.elGhostBadge.hidden = true;
+        this.updateLiveCharts(true);
+      },
+    });
+
+    this.altChart = createLiveChart(this.elAltChartMount, {
+      title: '太阳高度角全天弧线 (06:00–18:00)',
+      xLabel: '时刻',
+      xUnit: 'h',
+      yLabel: '太阳高度角',
+      yUnit: '°',
+      xRange: [6, 18],
+      yRange: [0, 90],
+      height: 136,
+      theme: 'dark',
+      series: [
+        { id: 'altitude', label: '太阳高度角', color: '#34d399' },
+        { id: 'now', label: '当前时刻', color: '#fbbf24' },
+      ],
+      onClear: () => {
+        this.updateLiveCharts(true);
+      },
+    });
+
+    // 6. DataNotebook (天文观测记录本 + A/B 对比 + 实验报告)
+    this.notebook = createDataNotebook(this.elNotebookMount, {
+      title: '📓 天文观测数据记录本',
+      labTitle: '日影、月相与日食实验室 (AST-01)',
+      columns: [
+        { key: 'sceneSeason', label: '场景/节气' },
+        { key: 'latTime', label: '纬度/时刻' },
+        { key: 'altPhase', label: '高度/月龄' },
+        { key: 'shadowEclipse', label: '影长/食分' },
+        { key: 'phenomenon', label: '天文现象' },
+      ],
+      onRecord: () => {
+        sound.playClick();
+        const row = this.captureNotebookRow();
+        setTimeout(() => {
+          this.workbench?.setDataBadge(this.notebook.getRows().length);
+        }, 0);
+        return row;
+      },
+      onClear: () => {
+        this.workbench?.setDataBadge(0);
+      },
+      summaryBuilder: (rows) => this.buildNotebookSummary(rows),
+    });
+
+    const recordBtn = this.notebook?.element?.querySelector('.lk-nb-btn.primary');
+    if (recordBtn) {
+      recordBtn.textContent = '＋ 记录本组天文数据';
+    }
+  }
+
+  syncProbeButtonIcon() {
+    if (!this.timeCtrl?.element) return;
+    const btns = this.timeCtrl.element.querySelectorAll('.lk-tb-btn');
+    const probeBtn = btns[btns.length - 1];
+    if (!probeBtn || !probeBtn.textContent.includes('天文测角探针')) return;
+    const active = this.timeCtrl.getState().probeActive;
+    probeBtn.textContent = active ? '🔭 天文测角探针：开' : '🔭 天文测角探针';
+  }
+
+  handleSnapshotToggle(active) {
+    if (active) {
+      const label = this.getCurrentCurveLabel();
+      this.updateLiveCharts(true);
+      const pinned = this.shadowChart?.pinGhost('shadow', `${label}(对照)`);
+      this.altChart?.pinGhost('altitude', `${label}(对照)`);
+      if (pinned) {
+        this.ghostPinnedLabel = label;
+        this.elGhostBadge.textContent = `📌 已定格：${label}`;
+        this.elGhostBadge.hidden = false;
+        this.setFeedback(`📌 已将「${label}」曲线定格为琥珀色虚线参考！切换夏至/冬至或纬度，前往「📊 日影曲线与记录」即可同图对比！`, 'ok');
+      } else {
+        this.timeCtrl?.setSnapshotActive(false);
+      }
+    } else {
+      this.ghostPinnedLabel = null;
+      this.shadowChart?.clearGhost();
+      this.altChart?.clearGhost();
+      this.elGhostBadge.hidden = true;
+    }
+  }
+
+  getCurrentCurveLabel() {
+    const scene = this.activeScene();
+    if (scene === 'dome') {
+      const season = this.getActiveSeason();
+      const latShort = this.lab.latitudeDeg === 0
+        ? '0°赤道'
+        : this.lab.latitudeDeg > 0
+          ? `${this.lab.latitudeDeg}°N`
+          : `${Math.abs(this.lab.latitudeDeg)}°S`;
+      return `${season.name} ${latShort}`;
+    }
+    return `日晷 ${Math.round(this.lab.poleHeightM * 100)}cm杆`;
+  }
+
+  updateLiveCharts(force = false) {
+    if (!this.shadowChart || !this.altChart) return;
+    const scene = this.activeScene();
+    const gnomonCm = Math.round(this.lab.poleHeightM * 100);
+    const season = this.getActiveSeason();
+    const useDomeModel = scene === 'dome';
+
+    const sig = `${useDomeModel ? 'dome' : 'solar'}|${this.lab.latitudeDeg}|${season.declinationDeg}|${gnomonCm}|${this.lab.hour.toFixed(2)}`;
+    if (!force && sig === this.lastChartSignature) return;
+    this.lastChartSignature = sig;
+
+    const shadowPts = [];
+    const altPts = [];
+    let nowShadow = null;
+    let nowAlt = 0;
+
+    if (useDomeModel) {
+      const curve = computeDailyShadowCurve(this.lab.latitudeDeg, season.declinationDeg, gnomonCm, 0.5);
+      for (const pt of curve.points) {
+        altPts.push({ x: pt.hour, y: Math.max(0, pt.altitudeDeg) });
+        if (pt.chartShadowCm !== null) {
+          shadowPts.push({ x: pt.hour, y: pt.chartShadowCm });
+        }
+      }
+      const posNow = computeSolarPosition(this.lab.hour, this.lab.latitudeDeg, season.declinationDeg);
+      nowAlt = Math.max(0, posNow.altitudeDeg);
+      if (posNow.isAboveHorizon) {
+        nowShadow = posNow.isZenith
+          ? 0
+          : Math.min(gnomonCm * 5, gnomonCm / Math.tan((Math.max(posNow.altitudeDeg, 1.0) * Math.PI) / 180));
+      }
+      if (this.elDataSeasonTag) {
+        this.elDataSeasonTag.textContent = `${formatLatitudeTag(this.lab.latitudeDeg)} · ${season.shortName}`;
+      }
+    } else {
+      for (let h = 6; h <= 18.001; h += 0.5) {
+        const cleanH = Math.round(h * 100) / 100;
+        const s = computeSolarShadow({ hour: cleanH, poleHeightM: this.lab.poleHeightM });
+        altPts.push({ x: cleanH, y: s.altDeg });
+        if (cleanH >= 6.5 && cleanH <= 17.5) {
+          shadowPts.push({ x: cleanH, y: Math.min(400, Math.round(s.shadowLengthM * 1000) / 10) });
+        }
+      }
+      const cur = computeSolarShadow({ hour: this.lab.hour, poleHeightM: this.lab.poleHeightM });
+      nowAlt = cur.altDeg;
+      nowShadow = Math.min(400, Math.round(cur.shadowLengthM * 1000) / 10);
+      if (this.elDataSeasonTag) {
+        this.elDataSeasonTag.textContent = `中纬标准日晷 · 立杆 ${gnomonCm} cm`;
+      }
+    }
+
+    this.shadowChart.setSeriesData('shadow', shadowPts);
+    this.shadowChart.setSeriesData('now', nowShadow !== null ? [{ x: this.lab.hour, y: nowShadow }] : []);
+    this.altChart.setSeriesData('altitude', altPts);
+    this.altChart.setSeriesData('now', [{ x: this.lab.hour, y: nowAlt }]);
+  }
+
+  captureNotebookRow() {
+    const scene = this.activeScene();
+    const snap = computeLabSnapshot(this.lab, scene);
+
+    if (scene === 'dome') {
+      const season = this.getActiveSeason();
+      const pos = computeSolarPosition(this.lab.hour, this.lab.latitudeDeg, season.declinationDeg);
+      const gnomonCm = Math.round(this.lab.poleHeightM * 100);
+      const shadowCm = !pos.isAboveHorizon
+        ? '日落无影'
+        : pos.isZenith
+          ? '0.0 cm'
+          : `${(gnomonCm / Math.tan((Math.max(pos.altitudeDeg, 1.0) * Math.PI) / 180)).toFixed(1)} cm`;
+      return {
+        sceneSeason: `穹顶·${season.name}`,
+        latTime: `${this.lab.latitudeDeg}° / ${pos.timeText}`,
+        altPhase: `高${pos.altitudeDeg.toFixed(1)}° 方位${pos.azimuthDeg.toFixed(0)}°`,
+        shadowEclipse: shadowCm,
+        phenomenon: `影朝${pos.shadowDirection} · 昼${pos.dayLengthHours.toFixed(1)}h`,
+      };
+    }
+
+    if (scene === 'cone') {
+      const cone = computeEclipseConeMetrics(this.lab.moonDistKm);
+      if (this.lab.coneTarget === 'lunar') {
+        return {
+          sceneSeason: '月食本影锥',
+          latTime: formatWanKm(cone.moonDistKm),
+          altPhase: `地影长 138.4万km`,
+          shadowEclipse: `本影半径 ${cone.earthUmbraRadiusAtMoonKm.toFixed(0)} km`,
+          phenomenon: '月全食（红月亮）',
+        };
+      }
+      return {
+        sceneSeason: '日食本影锥',
+        latTime: formatWanKm(cone.moonDistKm),
+        altPhase: `视比 ${cone.apparentRatio.toFixed(2)}×`,
+        shadowEclipse: cone.umbraReachesEarth
+          ? `本影 ${cone.umbraRadiusKm.toFixed(1)} km`
+          : `悬空 ${(cone.umbraShortfallKm / 10000).toFixed(2)} 万km`,
+        phenomenon: cone.umbraReachesEarth ? '🌑 日全食' : '💍 日环食',
+      };
+    }
+
+    if (scene === 'solar') {
+      return {
+        sceneSeason: '日晷观察',
+        latTime: `${snap.solar.timeText} (${snap.solar.periodLabel})`,
+        altPhase: `高${snap.solar.altDeg.toFixed(1)}° 方位${snap.solar.sunAzimuthDeg.toFixed(0)}°`,
+        shadowEclipse: snap.solar.isHorizon ? '极长' : `${(snap.solar.shadowLengthM * 100).toFixed(1)} cm`,
+        phenomenon: `太阳${snap.solar.sunDirection}→影${snap.solar.shadowDirection}`,
+      };
+    }
+
+    if (scene === 'lamp') {
+      return {
+        sceneSeason: '手影光学',
+        latTime: `灯距 ${snap.lamp.lampDistCm} cm`,
+        altPhase: `放大 ${snap.lamp.magnification.toFixed(2)}×`,
+        shadowEclipse: `影高 ${snap.lamp.shadowHeightCm.toFixed(1)} cm`,
+        phenomenon: `${PUPPET_LABELS[this.lab.puppetId] || '小兔'} 相似三角形`,
+      };
+    }
+
+    if (scene === 'lunar') {
+      return {
+        sceneSeason: '月相观察',
+        latTime: `轨道角 ${Math.round(snap.lunar.angleDeg)}°`,
+        altPhase: `${snap.lunar.lunarDay}`,
+        shadowEclipse: `亮面 ${snap.lunar.illuminationPct}%`,
+        phenomenon: snap.lunar.name,
+      };
+    }
+
+    const cone = computeEclipseConeMetrics(moonDistScaleToKm(this.lab.moonDistScale));
+    return {
+      sceneSeason: '日月食台',
+      latTime: `角${Math.round(snap.eclipse.moonAngleDeg)}° 倾${snap.eclipse.alignmentOffsetDeg}°`,
+      altPhase: formatWanKm(cone.moonDistKm),
+      shadowEclipse: `遮挡 ${snap.eclipse.coveragePct}%`,
+      phenomenon: snap.eclipse.name,
+    };
+  }
+
+  buildNotebookSummary(rows) {
+    if (!rows.length) {
+      return '请先在实验台上调节太阳时刻、节气纬度或地月距离，点击「＋ 记录本组天文数据」后再生成报告。';
+    }
+    const pinned = rows.find((r) => r._pinned);
+    const pinNote = pinned
+      ? `已将「${pinned.sceneSeason} · ${pinned.latTime}」设为对照 A 组（${pinned.shadowEclipse}，${pinned.phenomenon}），可清晰对比其他记录组的变化趋势。`
+      : '提示：在记录表中点击 📌 可将任意一组设为对照 A 组，便于夏至 vs 冬至或近地点 vs 远地点定量对比。';
+    return `共采集 ${rows.length} 组天文光影观测记录。${pinNote}`;
+  }
+
+  renderReferenceCards() {
+    if (!this.elAstroRefList) return;
+    this.elAstroRefList.innerHTML = '';
+    for (const card of ASTRONOMY_REFERENCE_CARDS) {
+      const div = document.createElement('div');
+      div.className = 'ref-item';
+      div.innerHTML = `<div class="ref-item-head">${card.icon} ${card.title}</div>`
+        + `<div class="ref-item-formula">${card.formula}</div>`
+        + `<div class="ref-item-desc">${card.desc}</div>`;
+      this.elAstroRefList.appendChild(div);
+    }
+  }
+
+  renderUnlockedCards() {
+    if (!this.elUnlockedCardsList || !this.elUnlockedCountVal) return;
+    const unlocked = LEVELS.filter((lv) => (this.progress[lv.id] || 0) > 0);
+    this.elUnlockedCountVal.textContent = `${unlocked.length} / ${LEVELS.length}`;
+    this.elUnlockedCardsList.innerHTML = '';
+    if (unlocked.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'unlocked-empty';
+      empty.textContent = '通关任意关卡后，对应的天文科学原理档案将自动收藏在这里！';
+      this.elUnlockedCardsList.appendChild(empty);
+      return;
+    }
+    for (const lv of unlocked) {
+      const item = document.createElement('div');
+      item.className = 'ref-item';
+      item.innerHTML = `<div class="ref-item-head">第${lv.id}关 · ${lv.scienceCard.title}</div>`
+        + `<div class="ref-item-formula">${lv.scienceCard.formula}</div>`
+        + `<div class="ref-item-desc">${lv.scienceCard.body}</div>`;
+      this.elUnlockedCardsList.appendChild(item);
+    }
+  }
+
+  updatePredictGateForCurrentContext() {
+    if (!this.predictGate) return;
+    const promptKey = this.isSandbox ? `sandbox_${this.lab.scene}` : LEVELS[this.levelIdx].id;
+    const q = POE_PROMPTS[promptKey] || POE_PROMPTS[1];
+    this.predictGate.setQuestion(q);
   }
 
   bindEvents() {
@@ -320,33 +841,138 @@ class ShadowEclipseLabGame {
       this.toggleRays();
     });
 
-    this.elAutoplayBtn.addEventListener('click', () => {
+    // 日月食场景 ↔ 本影锥剖面一键切换
+    this.elConeViewToggle.addEventListener('click', () => {
       sound.playClick();
-      this.setAutoPlay(!this.autoPlay);
+      if (this.isSandbox) {
+        this.lab.scene = this.lab.scene === 'cone' ? 'eclipse' : 'cone';
+        if (this.lab.scene === 'cone') {
+          this.lab.moonDistKm = moonDistScaleToKm(this.lab.moonDistScale);
+        }
+        this.updatePredictGateForCurrentContext();
+      } else {
+        this.missionConeOverlay = !this.missionConeOverlay;
+        if (this.missionConeOverlay) {
+          this.lab.moonDistKm = moonDistScaleToKm(this.lab.moonDistScale);
+          this.lab.coneTarget = this.lab.moonAngleDeg > 90 && this.lab.moonAngleDeg < 270 ? 'lunar' : 'solar';
+        }
+      }
+      this.syncControlsVisibility();
+      this.syncUI();
     });
 
-    // 沙盒切换 4 大天文实验台
+    // 沙盒切换 6 大天文实验台
     this.elCtrlSandboxBench.querySelectorAll('[data-bench]').forEach((btn) => {
       btn.addEventListener('click', () => {
         sound.playClick();
         this.lab.scene = btn.dataset.bench;
-        this.setAutoPlay(false);
+        if (this.lab.scene === 'cone') {
+          this.lab.moonDistKm = moonDistScaleToKm(this.lab.moonDistScale);
+        }
+        this.timeCtrl?.setPaused(true);
+        this.updatePredictGateForCurrentContext();
         this.syncControlsVisibility();
         this.syncUI();
       });
     });
 
+    // Pro ① 四季穹顶：节气 & 纬度切换 + 一键定格对照
+    this.elSeasonBtns.querySelectorAll('[data-season]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sound.playClick();
+        this.lab.seasonId = btn.dataset.season;
+        this.syncUI();
+      });
+    });
+
+    this.elLatBtns.querySelectorAll('[data-lat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sound.playClick();
+        const prevLat = this.lab.latitudeDeg;
+        this.lab.latitudeDeg = Number(btn.dataset.lat);
+        if (this.isSandbox && this.lab.scene === 'dome' && prevLat >= 0 && this.lab.latitudeDeg < 0) {
+          this.predictGate?.reveal('flip_south');
+        }
+        this.syncUI();
+      });
+    });
+
+    this.elDomePinSeasonBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.timeCtrl?.setSnapshotActive(true);
+      this.handleSnapshotToggle(true);
+    });
+
+    // Pro ② 本影锥剖面：日食/月食切换 & 地月距离刻度尺
+    this.elConeTargetBtns.querySelectorAll('[data-cone-target]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sound.playClick();
+        this.lab.coneTarget = btn.dataset.coneTarget;
+        this.syncUI();
+      });
+    });
+
+    this.elConeDistSlider.addEventListener('input', () => {
+      this.timeCtrl?.setPaused(true);
+      this.setConeDistKm(Number(this.elConeDistSlider.value), true);
+    });
+    this.elConeDistDec.addEventListener('click', () => {
+      this.timeCtrl?.setPaused(true);
+      this.setConeDistKm(this.lab.moonDistKm - 5000, true);
+    });
+    this.elConeDistInc.addEventListener('click', () => {
+      this.timeCtrl?.setPaused(true);
+      this.setConeDistKm(this.lab.moonDistKm + 5000, true);
+    });
+    this.elConeDistPresets.querySelectorAll('[data-dist-km]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.timeCtrl?.setPaused(true);
+        this.setConeDistKm(Number(btn.dataset.distKm), true);
+      });
+    });
+
+    // Tab 3 进阶实验台快捷入口
+    this.elLaunchDomeBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.openProBench('dome', { seasonId: 'summer', latitudeDeg: 40, hour: 12, poleHeightM: 1.0 });
+    });
+    this.elLaunchConeBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.openProBench('cone', { coneTarget: 'solar', moonDistKm: 405000, moonAngleDeg: 0, alignmentOffsetDeg: 0 });
+    });
+    this.elReturnMissionBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.workbench?.setTab('control');
+      this.loadLevel(this.lastMissionIdx, false);
+    });
+
+    document.querySelectorAll('[data-quick-dome]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sound.playClick();
+        const [seasonId, latStr] = btn.dataset.quickDome.split(':');
+        this.openProBench('dome', { seasonId, latitudeDeg: Number(latStr), hour: 12, poleHeightM: 1.0 });
+      });
+    });
+
+    document.querySelectorAll('[data-quick-cone]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sound.playClick();
+        const [coneTarget, kmStr] = btn.dataset.quickCone.split(':');
+        this.openProBench('cone', { coneTarget, moonDistKm: Number(kmStr), moonAngleDeg: coneTarget === 'lunar' ? 180 : 0, alignmentOffsetDeg: 0 });
+      });
+    });
+
     // 太阳时刻滑块 & 步进
     this.elSunHourSlider.addEventListener('input', () => {
-      this.setAutoPlay(false);
+      this.timeCtrl?.setPaused(true);
       this.setSolarHour(Number(this.elSunHourSlider.value), true);
     });
     this.elSunHourDec.addEventListener('click', () => {
-      this.setAutoPlay(false);
+      this.timeCtrl?.setPaused(true);
       this.setSolarHour(this.lab.hour - 0.5, true);
     });
     this.elSunHourInc.addEventListener('click', () => {
-      this.setAutoPlay(false);
+      this.timeCtrl?.setPaused(true);
       this.setSolarHour(this.lab.hour + 0.5, true);
     });
 
@@ -393,15 +1019,15 @@ class ShadowEclipseLabGame {
 
     // 月球公转角
     this.elMoonOrbitSlider.addEventListener('input', () => {
-      this.setAutoPlay(false);
+      this.timeCtrl?.setPaused(true);
       this.setMoonOrbit(Number(this.elMoonOrbitSlider.value), true);
     });
     this.elMoonOrbitDec.addEventListener('click', () => {
-      this.setAutoPlay(false);
+      this.timeCtrl?.setPaused(true);
       this.setMoonOrbit(this.getActiveMoonAngle() - 15, true);
     });
     this.elMoonOrbitInc.addEventListener('click', () => {
-      this.setAutoPlay(false);
+      this.timeCtrl?.setPaused(true);
       this.setMoonOrbit(this.getActiveMoonAngle() + 15, true);
     });
 
@@ -440,7 +1066,7 @@ class ShadowEclipseLabGame {
       }
     });
 
-    // 画布直接拖拽交互（指针事件统一支持鼠标与触屏）
+    // 画布直接拖拽交互
     this.canvas.addEventListener('pointerdown', (e) => this.onCanvasPointerDown(e));
     this.canvas.addEventListener('pointermove', (e) => this.onCanvasPointerMove(e));
     window.addEventListener('pointerup', () => this.onCanvasPointerUp());
@@ -448,6 +1074,27 @@ class ShadowEclipseLabGame {
 
     // 键盘快捷键
     window.addEventListener('keydown', (e) => this.onKeyDown(e));
+  }
+
+  openProBench(sceneId, overrides = {}) {
+    if (!this.isSandbox) {
+      this.lastMissionIdx = this.levelIdx;
+      this.enterSandbox(false);
+    }
+    this.lab = this.cloneState({ ...this.lab, scene: sceneId, ...overrides });
+    if (sceneId === 'cone') {
+      this.lab.moonDistScale = moonDistKmToScale(this.lab.moonDistKm);
+    }
+    this.timeCtrl?.setPaused(true);
+    this.workbench?.setTab('control');
+    this.updatePredictGateForCurrentContext();
+    this.syncControlsVisibility();
+    this.syncUI();
+    if (sceneId === 'dome') {
+      this.setFeedback('🌐 已打开「23.5° 四季太阳轨迹穹顶」！切换夏至/春秋分/冬至与纬度，还可点击 📌 定格曲线对比！', 'ok');
+    } else if (sceneId === 'cone') {
+      this.setFeedback('🌘 已打开「本影/半影光线锥缩放仪」！拖动地月距离滑块，或打开「🔭 天文测角探针」实测本影/半影光照！', 'ok');
+    }
   }
 
   getActiveMoonAngle() {
@@ -461,13 +1108,6 @@ class ShadowEclipseLabGame {
     this.elRaysToggle.textContent = `✨ 光线与几何引导：${this.showRays ? '开' : '关'}`;
   }
 
-  setAutoPlay(enabled) {
-    this.autoPlay = Boolean(enabled) && !this.reducedMotion;
-    this.elAutoplayBtn.classList.toggle('active', this.autoPlay);
-    this.elAutoplayBtn.setAttribute('aria-pressed', String(this.autoPlay));
-    this.elAutoplayBtn.textContent = this.autoPlay ? '⏸ 暂停延时' : '▶ 延时演示';
-  }
-
   setSolarHour(hour, withSound = false) {
     const h = clamp(Math.round(Number(hour) * 4) / 4, 6, 18);
     this.lab.hour = h;
@@ -476,6 +1116,25 @@ class ShadowEclipseLabGame {
     }
     const solar = computeSolarShadow({ hour: h, poleHeightM: this.lab.poleHeightM });
     if (withSound) sound.playSunDialChime(solar.altDeg);
+    this.syncUI();
+  }
+
+  setConeDistKm(km, withSound = false) {
+    const prevReaches = computeEclipseConeMetrics(this.lab.moonDistKm).umbraReachesEarth;
+    const clamped = clamp(Math.round(Number(km) / 1000) * 1000, 355000, 410000);
+    this.lab.moonDistKm = clamped;
+    this.lab.moonDistScale = moonDistKmToScale(clamped);
+    const nextMetrics = computeEclipseConeMetrics(clamped);
+    if (this.isSandbox && this.lab.scene === 'cone' && prevReaches && !nextMetrics.umbraReachesEarth) {
+      this.predictGate?.reveal('shortfall');
+    }
+    if (withSound) {
+      if (prevReaches !== nextMetrics.umbraReachesEarth) {
+        sound.playEclipseChord(nextMetrics.umbraReachesEarth ? 'totalSolar' : 'annularSolar');
+      } else {
+        sound.playOrbitalHum((clamped - 355000) / 200);
+      }
+    }
     this.syncUI();
   }
 
@@ -505,6 +1164,7 @@ class ShadowEclipseLabGame {
   setMoonDistScale(scale, withSound = false) {
     const s = clamp(Math.round(Number(scale) * 100) / 100, 0.86, 1.16);
     this.lab.moonDistScale = s;
+    this.lab.moonDistKm = moonDistScaleToKm(s);
     this.recordEclipseDiscovery(withSound);
     this.syncUI();
   }
@@ -531,6 +1191,22 @@ class ShadowEclipseLabGame {
     this.lastEclipseType = ec.type;
   }
 
+  stepSimulation() {
+    const scene = this.activeScene();
+    if (scene === 'solar' || scene === 'dome') {
+      const next = this.lab.hour + 0.5 > 18 ? 6 : this.lab.hour + 0.5;
+      this.setSolarHour(next, false);
+    } else if (scene === 'lamp') {
+      const next = this.lab.lampDistCm - 2 < 10 ? 44 : this.lab.lampDistCm - 2;
+      this.setLampDist(next, false);
+    } else if (scene === 'lunar' || scene === 'eclipse') {
+      this.setMoonOrbit(this.getActiveMoonAngle() + 15, false);
+    } else if (scene === 'cone') {
+      const next = this.lab.moonDistKm + 5000 > 410000 ? 355000 : this.lab.moonDistKm + 5000;
+      this.setConeDistKm(next, false);
+    }
+  }
+
   getCanvasPoint(e) {
     const rect = this.canvas.getBoundingClientRect();
     return {
@@ -548,10 +1224,32 @@ class ShadowEclipseLabGame {
     if (scene === 'solar' && (this.isSandbox || controls.includes('sunHour'))) {
       if (pt.y <= SOLAR_SKY.horizonY + 26) {
         this.draggingTarget = 'sun';
-        this.setAutoPlay(false);
+        this.timeCtrl?.setPaused(true);
         this.canvas.classList.add('dragging');
         this.canvas.setPointerCapture?.(e.pointerId);
         this.dragSunTo(pt.x);
+      }
+      return;
+    }
+
+    if (scene === 'dome') {
+      if (pt.x <= DOME_VIEW.leftW) {
+        this.draggingTarget = 'domeSun';
+        this.timeCtrl?.setPaused(true);
+        this.canvas.classList.add('dragging');
+        this.canvas.setPointerCapture?.(e.pointerId);
+        this.dragDomeSunTo(pt.x, pt.y);
+      }
+      return;
+    }
+
+    if (scene === 'cone' && this.lab.coneTarget === 'solar') {
+      if (pt.x > 160 && pt.x < 500) {
+        this.draggingTarget = 'coneMoon';
+        this.timeCtrl?.setPaused(true);
+        this.canvas.classList.add('dragging');
+        this.canvas.setPointerCapture?.(e.pointerId);
+        this.dragConeMoonTo(pt.x);
       }
       return;
     }
@@ -569,7 +1267,7 @@ class ShadowEclipseLabGame {
     if ((scene === 'lunar' || scene === 'eclipse') && (this.isSandbox || controls.includes('moonOrbit'))) {
       if (pt.x <= SPACE_VIEW.leftW) {
         this.draggingTarget = 'moon';
-        this.setAutoPlay(false);
+        this.timeCtrl?.setPaused(true);
         this.canvas.classList.add('dragging');
         this.canvas.setPointerCapture?.(e.pointerId);
         this.dragMoonTo(pt.x, pt.y, scene);
@@ -582,6 +1280,10 @@ class ShadowEclipseLabGame {
     const pt = this.getCanvasPoint(e);
     if (this.draggingTarget === 'sun') {
       this.dragSunTo(pt.x);
+    } else if (this.draggingTarget === 'domeSun') {
+      this.dragDomeSunTo(pt.x, pt.y);
+    } else if (this.draggingTarget === 'coneMoon') {
+      this.dragConeMoonTo(pt.x);
     } else if (this.draggingTarget === 'lamp') {
       this.dragLampTo(pt.x);
     } else if (this.draggingTarget === 'moon') {
@@ -601,6 +1303,30 @@ class ShadowEclipseLabGame {
     this.setSolarHour(hour, true);
   }
 
+  dragDomeSunTo(x, y) {
+    // 查找活跃节气轨迹弧上离鼠标点最近的小时时刻 (6..18)
+    const season = this.getActiveSeason();
+    let bestHour = this.lab.hour;
+    let bestDist = Infinity;
+    for (let h = 6; h <= 18.001; h += 0.25) {
+      const pos = computeSolarPosition(h, this.lab.latitudeDeg, season.declinationDeg);
+      const pt = this.projectDomeENU(pos.east, pos.north, Math.max(0, pos.up));
+      const d = Math.hypot(pt.x - x, pt.y - y);
+      if (d < bestDist) {
+        bestDist = d;
+        bestHour = h;
+      }
+    }
+    this.setSolarHour(bestHour, true);
+  }
+
+  dragConeMoonTo(x) {
+    // 反向映射画布水平位置到 355,000..410,000 km（越靠右离地球越近！）
+    const mxAtHybrid = 368.1;
+    const km = HYBRID_ECLIPSE_DIST_KM - ((x - mxAtHybrid) / 1.25) * 1000;
+    this.setConeDistKm(km, true);
+  }
+
   dragLampTo(x) {
     const handX = LAMP_BENCH.screenX - this.lab.handToScreenCm * LAMP_BENCH.pxPerCm;
     const distCm = (handX - x) / LAMP_BENCH.pxPerCm;
@@ -610,7 +1336,6 @@ class ShadowEclipseLabGame {
   dragMoonTo(x, y, scene) {
     const cx = scene === 'eclipse' ? SPACE_VIEW.eclipseEarthX : SPACE_VIEW.earthX;
     const cy = scene === 'eclipse' ? SPACE_VIEW.eclipseEarthY : SPACE_VIEW.earthY;
-    // 轨道坐标 x = cx - R*cos(rad), y = cy + R*sin(rad) => rad = atan2(y - cy, -(x - cx))
     const rad = Math.atan2(y - cy, -(x - cx));
     const deg = normalizeAngleDeg((rad * 180) / Math.PI);
     this.setMoonOrbit(deg, true);
@@ -647,25 +1372,23 @@ class ShadowEclipseLabGame {
       this.handleVerify();
       return;
     }
-    if (e.key === ' ' && this.isSandbox && (scene === 'solar' || scene === 'lunar')) {
-      e.preventDefault();
-      sound.playClick();
-      this.setAutoPlay(!this.autoPlay);
-      return;
-    }
 
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       const dir = e.key === 'ArrowRight' ? 1 : -1;
-      if (scene === 'solar' && (this.isSandbox || controls.includes('sunHour'))) {
+      if ((scene === 'solar' || scene === 'dome') && (this.isSandbox || controls.includes('sunHour'))) {
         e.preventDefault();
-        this.setAutoPlay(false);
+        this.timeCtrl?.setPaused(true);
         this.setSolarHour(this.lab.hour + dir * 0.5, true);
+      } else if (scene === 'cone') {
+        e.preventDefault();
+        this.timeCtrl?.setPaused(true);
+        this.setConeDistKm(this.lab.moonDistKm + dir * 5000, true);
       } else if (scene === 'lamp' && (this.isSandbox || controls.includes('lampDist'))) {
         e.preventDefault();
         this.setLampDist(this.lab.lampDistCm + dir * 2, true);
       } else if ((scene === 'lunar' || scene === 'eclipse') && (this.isSandbox || controls.includes('moonOrbit'))) {
         e.preventDefault();
-        this.setAutoPlay(false);
+        this.timeCtrl?.setPaused(true);
         this.setMoonOrbit(this.getActiveMoonAngle() + dir * 10, true);
       } else if (scene === 'eclipse' && controls.includes('moonDist')) {
         e.preventDefault();
@@ -683,11 +1406,13 @@ class ShadowEclipseLabGame {
   loadLevel(idx, announce = true) {
     this.isSandbox = false;
     this.levelIdx = clamp(idx, 0, LEVELS.length - 1);
+    this.lastMissionIdx = this.levelIdx;
     const level = LEVELS[this.levelIdx];
     this.wrongAttempts = 0;
     this.hintsUsed = 0;
     this.solved = false;
-    this.setAutoPlay(false);
+    this.missionConeOverlay = false;
+    this.timeCtrl?.setPaused(true);
 
     this.lab = this.cloneState(level.initialState);
     this.lastEclipseType = computeEclipseState(this.lab).type;
@@ -700,7 +1425,9 @@ class ShadowEclipseLabGame {
     this.elSubmitBtn.hidden = false;
     this.elHintBtn.hidden = false;
     this.elHelperRow.classList.remove('single');
+    this.elReturnMissionBtn.hidden = true;
 
+    this.updatePredictGateForCurrentContext();
     this.setFeedback('动手拖动天文舞台里的天体或调节右侧控制台，观察实时光影变化再验证吧！', '');
     this.renderNavigation();
     this.renderChoices(level);
@@ -717,7 +1444,8 @@ class ShadowEclipseLabGame {
     this.wrongAttempts = 0;
     this.hintsUsed = 0;
     this.solved = false;
-    this.setAutoPlay(false);
+    this.missionConeOverlay = false;
+    this.timeCtrl?.setPaused(true);
 
     this.lab = this.cloneState(SANDBOX_MODE.initialState);
     this.lastEclipseType = computeEclipseState(this.lab).type;
@@ -729,8 +1457,10 @@ class ShadowEclipseLabGame {
     this.elSubmitBtn.hidden = true;
     this.elHintBtn.hidden = true;
     this.elHelperRow.classList.add('single');
+    this.elReturnMissionBtn.hidden = false;
 
-    this.setFeedback('自由探索模式！点上方一键奇观预设，或自由切换日晷、手影、月相和日月食实验台！', 'ok');
+    this.updatePredictGateForCurrentContext();
+    this.setFeedback('自由探索模式！点上方一键奇观预设，或切换四季太阳穹顶、本影光线锥、月相与日月食实验台！', 'ok');
     this.renderNavigation();
     this.syncControlsVisibility();
     this.syncUI();
@@ -741,22 +1471,24 @@ class ShadowEclipseLabGame {
   applySandboxPreset(preset) {
     sound.playClick();
     this.lab = this.cloneState({ ...this.lab, ...preset.state });
-    this.setAutoPlay(Boolean(preset.autoPlay));
+    if (this.lab.scene === 'cone' && preset.state.moonDistKm) {
+      this.lab.moonDistScale = moonDistKmToScale(preset.state.moonDistKm);
+    }
+    this.timeCtrl?.setPaused(!preset.autoPlay);
     this.lastEclipseType = computeEclipseState(this.lab).type;
     if (this.lab.scene === 'eclipse' && this.lastEclipseType !== 'none') {
       sound.playEclipseChord(this.lastEclipseType);
     }
+    this.updatePredictGateForCurrentContext();
     this.syncControlsVisibility();
     this.syncUI();
     this.setFeedback(`🧪 预设「${preset.label}」：${preset.tip}`, 'ok');
   }
 
   renderNavigation() {
-    // 总星数统计
     const totalEarned = Object.values(this.progress).reduce((sum, s) => sum + s, 0);
     this.elTotalStars.textContent = `⭐ ${totalEarned} / ${LEVELS.length * 3}`;
 
-    // 篇章条 + 自由实验台
     const currentChap = this.isSandbox ? null : LEVELS[this.levelIdx].chapter;
     this.elChapterStrip.innerHTML = '';
 
@@ -784,7 +1516,6 @@ class ShadowEclipseLabGame {
     });
     this.elChapterStrip.appendChild(sbBtn);
 
-    // 关卡直选条 / 沙盒一键预设
     this.elLevelStrip.innerHTML = '';
     if (this.isSandbox) {
       for (const preset of SANDBOX_MODE.presets) {
@@ -846,18 +1577,24 @@ class ShadowEclipseLabGame {
   syncControlsVisibility() {
     const cfg = this.currentConfig();
     const scene = this.activeScene();
+    const baseMissionScene = this.isSandbox ? this.lab.scene : cfg.scene;
     const controls = cfg.controls || [];
 
     this.elCtrlSandboxBench.hidden = !this.isSandbox;
-    this.elSandboxTele.hidden = !this.isSandbox;
+    this.elSandboxTele.hidden = false; // 全场景常驻暗室 OLED 精密遥测仪
 
-    // 延时演示按钮仅在沙盒日晷/月相场景展示
-    const canAutoplay = this.isSandbox && (scene === 'solar' || scene === 'lunar');
-    this.elAutoplayBtn.hidden = !canAutoplay;
-    if (!canAutoplay) this.setAutoPlay(false);
+    // 日月食场景 & 本影锥剖面切换按钮
+    const showConeToggle = baseMissionScene === 'eclipse' || scene === 'cone';
+    this.elConeViewToggle.hidden = !showConeToggle;
+    this.elConeViewToggle.classList.toggle('active', scene === 'cone');
+    this.elConeViewToggle.setAttribute('aria-pressed', String(scene === 'cone'));
+    this.elConeViewToggle.textContent = scene === 'cone' ? '🌌 返回三球沙盘' : '🌘 本影锥剖面';
 
-    this.elCtrlSunHour.hidden = !(scene === 'solar' && (this.isSandbox || controls.includes('sunHour')));
-    this.elCtrlPoleHeight.hidden = !(this.isSandbox && scene === 'solar');
+    this.elCtrlSeasonDome.hidden = scene !== 'dome';
+    this.elCtrlConeZoom.hidden = scene !== 'cone';
+
+    this.elCtrlSunHour.hidden = !((scene === 'solar' || scene === 'dome') && (this.isSandbox || controls.includes('sunHour')));
+    this.elCtrlPoleHeight.hidden = !(this.isSandbox && (scene === 'solar' || scene === 'dome'));
 
     this.elCtrlLampDist.hidden = !(scene === 'lamp' && (this.isSandbox || controls.includes('lampDist')));
     this.elCtrlPuppetSandbox.hidden = !(this.isSandbox && scene === 'lamp');
@@ -872,7 +1609,7 @@ class ShadowEclipseLabGame {
 
   syncUI() {
     const scene = this.activeScene();
-    const snap = computeLabSnapshot(this.lab, scene);
+    const snap = computeLabSnapshot(this.lab, scene === 'dome' ? 'solar' : (scene === 'cone' ? 'eclipse' : scene));
 
     // 沙盒场景按钮状态
     if (this.isSandbox) {
@@ -882,12 +1619,54 @@ class ShadowEclipseLabGame {
       });
     }
 
+    // 同步四季太阳穹顶控件
+    const season = this.getActiveSeason();
+    const domePos = computeSolarPosition(this.lab.hour, this.lab.latitudeDeg, season.declinationDeg);
+    const domeCurve = computeDailyShadowCurve(this.lab.latitudeDeg, season.declinationDeg, Math.round(this.lab.poleHeightM * 100));
+    this.elDomeSeasonVal.textContent = `${season.icon} ${season.id === 'spring' ? '春秋分 (0°)' : season.shortName}`;
+    this.elDomeLatVal.textContent = formatLatitudeTag(this.lab.latitudeDeg);
+    this.elSeasonBtns.querySelectorAll('[data-season]').forEach((btn) => {
+      const btnId = btn.dataset.season;
+      const active = btnId === this.lab.seasonId || (btnId === 'spring' && this.lab.seasonId === 'autumn');
+      btn.classList.toggle('active', active);
+    });
+    this.elLatBtns.querySelectorAll('[data-lat]').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.lat) === this.lab.latitudeDeg);
+    });
+    const minShText = domeCurve.minShadowCm === null ? '极夜无影' : `${domeCurve.minShadowCm.toFixed(1)} cm`;
+    this.elDomeMetrics.textContent = `正午高度 ${domeCurve.noonAltitudeDeg.toFixed(1)}° · 昼长 ${domeCurve.dayLengthHours.toFixed(1)}h · 正午影 ${minShText} (${domeCurve.noonShadowDirection})`;
+
+    // 同步本影锥剖面控件
+    const cone = computeEclipseConeMetrics(this.lab.moonDistKm);
+    this.elConeTargetBtns.querySelectorAll('[data-cone-target]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.coneTarget === this.lab.coneTarget);
+    });
+    this.elConeDistSlider.value = String(this.lab.moonDistKm);
+    this.elConeDistVal.textContent = formatWanKm(cone.moonDistKm);
+    this.elConeDistPresets.querySelectorAll('[data-dist-km]').forEach((btn) => {
+      btn.classList.toggle('active', Math.abs(Number(btn.dataset.distKm) - cone.moonDistKm) <= 1500);
+    });
+    if (this.lab.coneTarget === 'lunar') {
+      this.elConeKindVal.textContent = '🩸 地球大本影（月全食）';
+      this.elConeMetrics.textContent = `地影长 138.4万km · 月轨处地球本影半径 ${cone.earthUmbraRadiusAtMoonKm.toFixed(0)} km (远超月球 1737 km)`;
+    } else if (cone.umbraReachesEarth) {
+      this.elConeKindVal.textContent = '🌑 日全食（本影触地）';
+      this.elConeMetrics.textContent = `本影长 ${(cone.umbraLengthKm / 10000).toFixed(2)}万km · 地表本影半径 ${cone.umbraRadiusKm.toFixed(1)} km · 半影 ${cone.penumbraRadiusKm.toFixed(0)} km · 视比 ${cone.apparentRatio.toFixed(2)}×`;
+    } else {
+      this.elConeKindVal.textContent = '💍 日环食（尖端悬空）';
+      this.elConeMetrics.textContent = `本影长 ${(cone.umbraLengthKm / 10000).toFixed(2)}万km · 尖端悬空 ${(cone.umbraShortfallKm / 10000).toFixed(2)}万km · 伪本影 ${cone.antumbraRadiusKm.toFixed(1)} km · 视比 ${cone.apparentRatio.toFixed(2)}×`;
+    }
+
     // 同步各滑块与读数
     this.elSunHourSlider.value = String(this.lab.hour);
-    this.elSunHourVal.textContent = `${snap.solar.timeText} · ${snap.solar.periodLabel}`;
+    if (scene === 'dome') {
+      this.elSunHourVal.textContent = `${domePos.timeText} · 高${Math.max(0, domePos.altitudeDeg).toFixed(1)}°`;
+    } else {
+      this.elSunHourVal.textContent = `${snap.solar.timeText} · ${snap.solar.periodLabel}`;
+    }
 
     this.elPoleHeightSlider.value = String(this.lab.poleHeightM);
-    this.elPoleHeightVal.textContent = `${this.lab.poleHeightM.toFixed(1)} m`;
+    this.elPoleHeightVal.textContent = `${Math.round(this.lab.poleHeightM * 100)} cm (${this.lab.poleHeightM.toFixed(1)} m)`;
 
     this.elLampDistSlider.value = String(this.lab.lampDistCm);
     this.elLampDistVal.textContent = `${this.lab.lampDistCm} cm`;
@@ -909,12 +1688,13 @@ class ShadowEclipseLabGame {
     }
 
     this.elMoonDistSlider.value = String(this.lab.moonDistScale);
+    const liveDistKm = moonDistScaleToKm(this.lab.moonDistScale);
     if (this.lab.moonDistScale < 0.97) {
-      this.elMoonDistVal.textContent = `较近（×${this.lab.moonDistScale.toFixed(2)}）`;
+      this.elMoonDistVal.textContent = `近地点侧 (${formatWanKm(liveDistKm)})`;
     } else if (this.lab.moonDistScale > 1.03) {
-      this.elMoonDistVal.textContent = `较远（×${this.lab.moonDistScale.toFixed(2)}）`;
+      this.elMoonDistVal.textContent = `远地点侧 (${formatWanKm(liveDistKm)})`;
     } else {
-      this.elMoonDistVal.textContent = `中等（×${this.lab.moonDistScale.toFixed(2)}）`;
+      this.elMoonDistVal.textContent = `标准距 (${formatWanKm(liveDistKm)})`;
     }
 
     this.elAlignmentSlider.value = String(this.lab.alignmentOffsetDeg);
@@ -933,22 +1713,55 @@ class ShadowEclipseLabGame {
       this.elChkLunar.classList.toggle('done', sawLunar);
     }
 
-    // 顶部状态徽章 + 沙盒仪表盘
-    this.updateStatusBadges(scene, snap);
-    if (this.isSandbox) this.updateSandboxTelemetry(scene, snap);
+    // 顶部状态徽章 + OLED 遥测仪 + LiveCharts + 探针刷新
+    this.updateStatusBadges(scene, snap, domePos, cone);
+    this.updateTelemetry(scene, snap, domePos, cone);
+    this.updateLiveCharts(false);
+    this.syncProbeButtonIcon();
+    if (this.probe?.isEnabled()) {
+      this.probe.refresh();
+    }
   }
 
-  updateStatusBadges(scene, snap) {
+  updateStatusBadges(scene, snap, domePos, cone) {
     this.elBadge1.className = 'status-pill';
     this.elBadge2.className = 'status-pill';
     this.elBadge3.className = 'status-pill';
 
-    if (scene === 'solar') {
+    if (scene === 'dome') {
+      const gnomonCm = Math.round(this.lab.poleHeightM * 100);
+      const shCm = !domePos.isAboveHorizon
+        ? '日落无影'
+        : domePos.isZenith
+          ? '0.0 cm'
+          : `${(gnomonCm / Math.tan((Math.max(domePos.altitudeDeg, 1.0) * Math.PI) / 180)).toFixed(1)} cm`;
+      this.elBadge1.classList.add('state-solar');
+      this.elBadge2.classList.add('state-info');
+      this.elBadge3.classList.add('state-accent');
+      this.elBadge1.textContent = `☀️ 高度 ${Math.max(0, domePos.altitudeDeg).toFixed(1)}°`;
+      this.elBadge2.textContent = `📏 影长 ${shCm}`;
+      this.elBadge3.textContent = `🧭 影朝${domePos.shadowDirection}`;
+    } else if (scene === 'cone') {
+      this.elBadge1.classList.add(this.lab.coneTarget === 'lunar' ? 'state-blood' : 'state-eclipse');
+      this.elBadge2.classList.add('state-info');
+      this.elBadge3.classList.add('state-solar');
+      if (this.lab.coneTarget === 'lunar') {
+        this.elBadge1.textContent = '🩸 月全食地球本影';
+        this.elBadge2.textContent = `📏 本影半径 ${cone.earthUmbraRadiusAtMoonKm.toFixed(0)} km`;
+        this.elBadge3.textContent = `📐 月距 ${formatWanKm(cone.moonDistKm)}`;
+      } else {
+        this.elBadge1.textContent = cone.umbraReachesEarth ? '🌑 本影触地 · 日全食' : '💍 尖端悬空 · 日环食';
+        this.elBadge2.textContent = cone.umbraReachesEarth
+          ? `⚫ 本影半径 ${cone.umbraRadiusKm.toFixed(1)} km`
+          : `📐 悬空 ${(cone.umbraShortfallKm / 10000).toFixed(2)} 万km`;
+        this.elBadge3.textContent = `🌘 半影 ${cone.penumbraRadiusKm.toFixed(0)} km`;
+      }
+    } else if (scene === 'solar') {
       this.elBadge1.classList.add('state-solar');
       this.elBadge2.classList.add('state-info');
       this.elBadge3.classList.add('state-accent');
       this.elBadge1.textContent = `☀️ 高度角 ${snap.solar.altDeg.toFixed(1)}°`;
-      this.elBadge2.textContent = snap.solar.isHorizon ? '📏 影长 极长' : `📏 影长 ${snap.solar.shadowLengthM.toFixed(2)} m`;
+      this.elBadge2.textContent = snap.solar.isHorizon ? '📏 影长 极长' : `📏 影长 ${(snap.solar.shadowLengthM * 100).toFixed(1)} cm`;
       this.elBadge3.textContent = `🧭 太阳${snap.solar.sunDirection} → 影朝${snap.solar.shadowDirection}`;
     } else if (scene === 'lamp') {
       const cfg = this.currentConfig();
@@ -986,14 +1799,42 @@ class ShadowEclipseLabGame {
     }
   }
 
-  updateSandboxTelemetry(scene, snap) {
+  updateTelemetry(scene, snap, domePos, cone) {
     let entries;
-    if (scene === 'solar') {
+    if (scene === 'dome') {
+      const season = this.getActiveSeason();
+      const gnomonCm = Math.round(this.lab.poleHeightM * 100);
+      const shText = !domePos.isAboveHorizon
+        ? '日落无影'
+        : domePos.isZenith
+          ? '0.0 cm (天顶)'
+          : `${(gnomonCm / Math.tan((Math.max(domePos.altitudeDeg, 1.0) * Math.PI) / 180)).toFixed(1)} cm`;
+      entries = [
+        ['☀️ 太阳高度角', `${Math.max(0, domePos.altitudeDeg).toFixed(1)}°`],
+        ['🧭 太阳方位角', `${domePos.azimuthDeg.toFixed(1)}° (${domePos.sunDirection})`],
+        ['📏 日晷影长', shText],
+        ['🌐 纬度 / 节气', `${formatLatitudeTag(this.lab.latitudeDeg).split(' ')[0]} · ${season.name}`],
+      ];
+    } else if (scene === 'cone') {
+      entries = this.lab.coneTarget === 'lunar'
+        ? [
+            ['🌑 地球本影半径', `${cone.earthUmbraRadiusAtMoonKm.toFixed(0)} km`],
+            ['🌘 地球半影半径', `${cone.earthPenumbraRadiusAtMoonKm.toFixed(0)} km`],
+            ['📏 地月距离', formatWanKm(cone.moonDistKm)],
+            ['🩸 天象类型', '月全食 · 红月亮'],
+          ]
+        : [
+            ['⚫ 地表本影半径', cone.umbraReachesEarth ? `${cone.umbraRadiusKm.toFixed(1)} km` : `悬空 ${(cone.umbraShortfallKm / 10000).toFixed(2)}万km`],
+            ['🌘 地表半影半径', `${cone.penumbraRadiusKm.toFixed(0)} km`],
+            ['🌕 视直径比', `${cone.apparentRatio.toFixed(3)} × 太阳`],
+            ['🔭 日食判定', cone.umbraReachesEarth ? '🌑 日全食' : '💍 日环食'],
+          ];
+    } else if (scene === 'solar') {
       entries = [
         ['☀️ 太阳高度角', `${snap.solar.altDeg.toFixed(1)}°`],
-        ['📏 日晷影长', snap.solar.isHorizon ? '地平极长' : `${snap.solar.shadowLengthM.toFixed(2)} m`],
-        ['🧭 太阳方位', `${snap.solar.sunDirection} (${snap.solar.sunAzimuthDeg}°)`],
-        ['🎯 影子朝向', `${snap.solar.shadowDirection} (${snap.solar.shadowAzimuthDeg}°)`],
+        ['🧭 太阳方位角', `${snap.solar.sunAzimuthDeg.toFixed(1)}° (${snap.solar.sunDirection})`],
+        ['📏 日晷影长', snap.solar.isHorizon ? '地平极长' : `${(snap.solar.shadowLengthM * 100).toFixed(1)} cm`],
+        ['🎯 影子朝向', `${snap.solar.shadowDirection} (${snap.solar.shadowAzimuthDeg.toFixed(0)}°)`],
       ];
     } else if (scene === 'lamp') {
       entries = [
@@ -1010,11 +1851,12 @@ class ShadowEclipseLabGame {
         ['📅 对应农历', snap.lunar.lunarDay],
       ];
     } else {
+      const ecCone = computeEclipseConeMetrics(moonDistScaleToKm(this.lab.moonDistScale));
       entries = [
         ['🔭 天象类型', snap.eclipse.name],
-        ['🪐 三球排布', snap.eclipse.alignmentOrder],
-        ['🌕 月球视大小比', `${snap.eclipse.moonApparentRatio.toFixed(2)} × 太阳`],
-        ['📐 白道倾角偏移', `${snap.eclipse.alignmentOffsetDeg >= 0 ? '+' : ''}${snap.eclipse.alignmentOffsetDeg}°`],
+        ['⚫ 本影半径', ecCone.umbraReachesEarth ? `${ecCone.umbraRadiusKm.toFixed(1)} km` : '尖端悬空 (环食)'],
+        ['🌕 视大小比', `${snap.eclipse.moonApparentRatio.toFixed(2)} × 太阳`],
+        ['📐 倾角 / 排布', `${snap.eclipse.alignmentOffsetDeg >= 0 ? '+' : ''}${snap.eclipse.alignmentOffsetDeg}° · ${snap.eclipse.alignmentOrder}`],
       ];
     }
 
@@ -1022,6 +1864,219 @@ class ShadowEclipseLabGame {
       this.elTeleK[i].textContent = k;
       this.elTeleV[i].textContent = v;
     });
+  }
+
+  // ==================== Draggable Astronomical Probe Sampling ====================
+  sampleProbeAt(nx, ny) {
+    const px = nx * W;
+    const py = ny * H;
+    const scene = this.activeScene();
+    let result;
+
+    if (scene === 'solar') {
+      const solar = computeSolarShadow({ hour: this.lab.hour, poleHeightM: this.lab.poleHeightM });
+      const ratio = solar.isHorizon ? '>10' : (solar.shadowLengthM / solar.poleHeightM).toFixed(2);
+      if (py <= SOLAR_SKY.horizonY) {
+        const prog = clamp((SOLAR_SKY.eastX - px) / (SOLAR_SKY.eastX - SOLAR_SKY.westX), 0, 1);
+        const probeAz = Math.round(90 + prog * 180);
+        const probeAlt = clamp(((SOLAR_SKY.horizonY - py) / SOLAR_SKY.arcHeight) * 75, 0, 90);
+        result = {
+          valueText: `仰角 ${probeAlt.toFixed(1)}° · 方位 ${probeAz}°`,
+          subText: `当前太阳 ${solar.altDeg.toFixed(1)}° · 影长比 ${ratio}×`,
+          accent: '#fbbf24',
+        };
+      } else {
+        const dx = px - SOLAR_SKY.dialCx;
+        const dy = (py - SOLAR_SKY.dialCy) / 0.52;
+        const az = Math.round(normalizeAngleDeg((Math.atan2(dx, -dy) * 180) / Math.PI));
+        const dir = azimuthToCompass(az);
+        const distM = clamp(Math.hypot(dx, dy) / 64, 0, 4.5);
+        result = {
+          valueText: `罗盘 ${az}° (${dir}) · ${Math.round(distM * 100)}cm`,
+          subText: `实时影长比 L/H = ${ratio} · 影朝${solar.shadowDirection}`,
+          accent: '#34d399',
+        };
+      }
+    } else if (scene === 'dome') {
+      const season = this.getActiveSeason();
+      const pos = computeSolarPosition(this.lab.hour, this.lab.latitudeDeg, season.declinationDeg);
+      const ratio = !pos.isAboveHorizon
+        ? '无影'
+        : pos.isZenith
+          ? '0.00×'
+          : `${(1 / Math.tan((Math.max(pos.altitudeDeg, 1.0) * Math.PI) / 180)).toFixed(2)}×`;
+      if (px <= DOME_VIEW.leftW) {
+        const dx = px - DOME_VIEW.cx;
+        const dy = DOME_VIEW.cy - py;
+        const radial = Math.hypot(dx, dy);
+        const probeAlt = clamp((Math.max(0, dy) / DOME_VIEW.radius) * 90, 0, 90);
+        const probeAz = Math.round(normalizeAngleDeg(270 - (Math.atan2(dy, dx) * 180) / Math.PI));
+        result = {
+          valueText: radial <= DOME_VIEW.radius * 1.08
+            ? `高度 ${probeAlt.toFixed(1)}° · 太阳 ${Math.max(0, pos.altitudeDeg).toFixed(1)}°`
+            : `太阳方位 ${pos.azimuthDeg.toFixed(0)}° (${pos.sunDirection})`,
+          subText: `影长/杆高 = ${ratio} · 影朝${pos.shadowDirection} (${probeAz}°)`,
+          accent: '#fbbf24',
+        };
+      } else {
+        result = {
+          valueText: `纬度 ${formatLatitudeTag(this.lab.latitudeDeg)}`,
+          subText: `赤纬 δ=${season.declinationDeg >= 0 ? '+' : ''}${season.declinationDeg}° · 昼长 ${pos.dayLengthHours.toFixed(1)}h`,
+          accent: '#38bdf8',
+        };
+      }
+    } else if (scene === 'cone') {
+      const coneMetrics = computeEclipseConeMetrics(this.lab.moonDistKm);
+      const geom = this.getConeSceneGeometry();
+      const zoneInfo = sampleShadowConeZone({
+        x: px,
+        y: py,
+        occluderX: geom.occX,
+        occluderY: geom.axisY,
+        occluderR: geom.occR,
+        umbraTipX: geom.umbraTipX,
+        umbraTipY: geom.axisY,
+        penumbraSpreadSlope: geom.penSlope,
+        isEarthShadow: this.lab.coneTarget === 'lunar',
+        apparentRatio: coneMetrics.apparentRatio,
+      });
+      result = {
+        valueText: `${zoneInfo.label.split(' ')[0]} · 光照 ${zoneInfo.illuminationPct}%`,
+        subText: zoneInfo.phenomenon,
+        accent: zoneInfo.accent,
+      };
+    } else if (scene === 'eclipse') {
+      const ec = computeEclipseState(this.lab);
+      const ex = SPACE_VIEW.eclipseEarthX;
+      const ey = SPACE_VIEW.eclipseEarthY;
+      const er = 21;
+      const orbitR = clamp(SPACE_VIEW.eclipseBaseOrbitR + (ec.moonDistScale - 1.0) * 155, 62, 110);
+      const rad = (ec.moonAngleDeg * Math.PI) / 180;
+      const mx = ex - orbitR * Math.cos(rad);
+      const my = ey + orbitR * Math.sin(rad);
+      const mr = 12;
+
+      if (px <= SPACE_VIEW.leftW) {
+        // 先检测是否处于月球本影/半影锥，再检测地球本影/半影锥
+        const coneLen = SPACE_VIEW.eclipseBaseOrbitR - er + 8;
+        const tipX = mx + coneLen;
+        const tipY = my + ec.alignmentOffsetDeg * 2.1;
+        const moonZone = mx < ex - 8
+          ? sampleShadowConeZone({
+              x: px,
+              y: py,
+              occluderX: mx,
+              occluderY: my,
+              occluderR: mr,
+              umbraTipX: tipX,
+              umbraTipY: tipY,
+              penumbraSpreadSlope: 0.25,
+              isEarthShadow: false,
+              apparentRatio: ec.moonApparentRatio,
+            })
+          : { zone: 'sunlight', label: '全光照区 (Sunlight)', phenomenon: '无食象', illuminationPct: 100, accent: '#fbbf24' };
+
+        const earthZone = sampleShadowConeZone({
+          x: px,
+          y: py,
+          occluderX: ex,
+          occluderY: ey,
+          occluderR: er,
+          umbraTipX: ex + 260,
+          umbraTipY: ey,
+          penumbraSpreadSlope: 0.14,
+          isEarthShadow: true,
+          apparentRatio: 1,
+        });
+
+        const chosen = earthZone.zone !== 'sunlight' && px >= ex
+          ? earthZone
+          : moonZone;
+        result = {
+          valueText: `${chosen.label.split(' ')[0]} · 光照 ${chosen.illuminationPct}%`,
+          subText: chosen.phenomenon,
+          accent: chosen.accent,
+        };
+      } else {
+        result = {
+          valueText: `${ec.badge} · 遮挡 ${ec.coveragePct}%`,
+          subText: `三球排布：${ec.alignmentOrder}`,
+          accent: '#a78bfa',
+        };
+      }
+    } else if (scene === 'lunar') {
+      const lunar = computeLunarPhase(this.lab.orbitAngleDeg);
+      if (px <= SPACE_VIEW.leftW) {
+        const rad = Math.atan2(py - SPACE_VIEW.earthY, -(px - SPACE_VIEW.earthX));
+        const probeDeg = Math.round(normalizeAngleDeg((rad * 180) / Math.PI));
+        const probePhase = computeLunarPhase(probeDeg);
+        result = {
+          valueText: `轨道角 ${probeDeg}° · ${probePhase.shortName}`,
+          subText: `此处亮面 ${probePhase.illuminationPct}% · 当前 ${lunar.name}`,
+          accent: '#818cf8',
+        };
+      } else {
+        result = {
+          valueText: `${lunar.name} · 亮面 ${lunar.illuminationPct}%`,
+          subText: `${lunar.lunarDay} · 轨道角 ${Math.round(lunar.angleDeg)}°`,
+          accent: '#fde047',
+        };
+      }
+    } else {
+      const lamp = computeLampShadow(this.lab);
+      const handX = LAMP_BENCH.screenX - lamp.handToScreenCm * LAMP_BENCH.pxPerCm;
+      const lampNozzleX = clamp(handX - lamp.lampDistCm * LAMP_BENCH.pxPerCm, LAMP_BENCH.minLampX, handX - 42);
+      const heightPxPerCm = 4.6;
+      const objHalfH = (lamp.objectHeightCm * heightPxPerCm) / 2;
+      const shadowHalfH = clamp((lamp.shadowHeightCm * heightPxPerCm) / 2, objHalfH, 128);
+      let inUmbra = false;
+      if (px >= handX && px <= LAMP_BENCH.screenX) {
+        const t = (px - handX) / Math.max(1, LAMP_BENCH.screenX - handX);
+        const halfH = lerp(objHalfH, shadowHalfH, t);
+        inUmbra = Math.abs(py - LAMP_BENCH.centerY) <= halfH;
+      }
+      const distFromLampCm = Math.max(0, Math.round((px - lampNozzleX) / LAMP_BENCH.pxPerCm));
+      result = {
+        valueText: inUmbra ? '🌑 阴影暗区 · 光照 0%' : `🔦 光锥区 · 距灯 ${distFromLampCm} cm`,
+        subText: `放大 ${lamp.magnification.toFixed(2)}× · 幕布影高 ${lamp.shadowHeightCm.toFixed(1)} cm`,
+        accent: inUmbra ? '#c084fc' : '#fbbf24',
+      };
+    }
+
+    if (this.elProbeSummaryLine && result) {
+      this.elProbeSummaryLine.textContent = `🔭 实时探针：${result.valueText} ｜ ${result.subText}`;
+    }
+    return result;
+  }
+
+  getConeSceneGeometry() {
+    const { sunX, axisY, sunR, earthX, earthR, earthSurfaceX, moonR } = CONE_VIEW;
+    if (this.lab.coneTarget === 'lunar') {
+      const occX = 286;
+      const occR = 34;
+      const sr = 54;
+      const umbraTipX = occX + (occR / (sr - occR)) * (occX - sunX);
+      const penSlope = (sr + occR) / (occX - sunX);
+      const moonX = lerp(420, 520, (this.lab.moonDistKm - 355000) / 55000);
+      return { sunX, axisY, sunR: sr, occX, occR, umbraTipX, penSlope, moonX, moonR: 12, earthX: occX, earthR: occR };
+    }
+    // 日食剖面：精确直线切线，379,600 km 时 umbraTipX === earthSurfaceX (514)
+    const mxAtHybrid = 368.1;
+    const occX = clamp(mxAtHybrid - ((this.lab.moonDistKm - HYBRID_ECLIPSE_DIST_KM) / 1000) * 1.25, 292, 412);
+    const umbraTipX = occX + (moonR / (sunR - moonR)) * (occX - sunX);
+    const penSlope = (sunR + moonR) / (occX - sunX);
+    return {
+      sunX,
+      axisY,
+      sunR,
+      occX,
+      occR: moonR,
+      umbraTipX,
+      penSlope,
+      earthX,
+      earthR,
+      earthSurfaceX,
+    };
   }
 
   setFeedback(text, kind = '') {
@@ -1038,6 +2093,7 @@ class ShadowEclipseLabGame {
       this.solved = true;
       const stars = calculateStars(this.wrongAttempts, this.hintsUsed);
       this.saveProgress(level.id, stars);
+      this.predictGate?.reveal();
       sound.playWin();
       if (level.id === 9) sound.speak('solar_total');
       else if (level.id === 10) sound.speak('solar_annular');
@@ -1069,19 +2125,22 @@ class ShadowEclipseLabGame {
 
   handleReset() {
     sound.playClick();
+    this.timeCtrl?.setPaused(true);
     if (this.isSandbox) {
       const keepScene = this.lab.scene;
       this.lab = this.cloneState({ ...SANDBOX_MODE.initialState, scene: keepScene });
-      this.setAutoPlay(false);
       this.syncControlsVisibility();
       this.syncUI();
       this.setFeedback('已重置当前自由实验台参数，继续探索吧！', '');
       return;
     }
     const level = LEVELS[this.levelIdx];
+    this.missionConeOverlay = false;
     this.lab = this.cloneState(level.initialState);
     this.elScienceCard.hidden = true;
+    this.predictGate?.reset();
     this.renderChoices(level);
+    this.syncControlsVisibility();
     this.syncUI();
     this.setFeedback('已重置本关实验器材，重新开始观测吧！', '');
   }
@@ -1104,15 +2163,35 @@ class ShadowEclipseLabGame {
       this.time += dt;
     }
 
-    if (this.autoPlay && this.isSandbox && !this.draggingTarget) {
+    const effDt = this.timeCtrl ? this.timeCtrl.effectiveDt(dt) : 0;
+    if (effDt > 0 && !this.draggingTarget && !this.reducedMotion) {
       const scene = this.activeScene();
-      if (scene === 'solar') {
-        let nextHour = this.lab.hour + dt * 1.15;
+      if (scene === 'solar' || scene === 'dome') {
+        let nextHour = this.lab.hour + effDt * 1.15;
         if (nextHour > 18) nextHour = 6;
         this.lab.hour = Math.round(nextHour * 20) / 20;
+        if (!this.lab.visitedHours.includes(Math.round(this.lab.hour * 2) / 2)) {
+          this.lab.visitedHours.push(Math.round(this.lab.hour * 2) / 2);
+        }
         this.syncUI();
       } else if (scene === 'lunar') {
-        this.lab.orbitAngleDeg = normalizeAngleDeg(this.lab.orbitAngleDeg + dt * 28);
+        this.lab.orbitAngleDeg = normalizeAngleDeg(this.lab.orbitAngleDeg + effDt * 28);
+        this.syncUI();
+      } else if (scene === 'eclipse') {
+        this.lab.moonAngleDeg = normalizeAngleDeg(this.lab.moonAngleDeg + effDt * 24);
+        this.recordEclipseDiscovery(false);
+        this.syncUI();
+      } else if (scene === 'cone') {
+        let nextKm = this.lab.moonDistKm + this.coneSweepDir * effDt * 11000;
+        if (nextKm >= 408000) {
+          nextKm = 408000;
+          this.coneSweepDir = -1;
+        } else if (nextKm <= 358000) {
+          nextKm = 358000;
+          this.coneSweepDir = 1;
+        }
+        this.lab.moonDistKm = Math.round(nextKm);
+        this.lab.moonDistScale = moonDistKmToScale(this.lab.moonDistKm);
         this.syncUI();
       }
     }
@@ -1122,10 +2201,14 @@ class ShadowEclipseLabGame {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, W, H);
     const scene = this.activeScene();
-    const snap = computeLabSnapshot(this.lab, scene);
+    const snap = computeLabSnapshot(this.lab, scene === 'dome' ? 'solar' : (scene === 'cone' ? 'eclipse' : scene));
 
     if (scene === 'solar') {
       this.renderSolarScene(ctx, snap.solar);
+    } else if (scene === 'dome') {
+      this.renderDomeScene(ctx);
+    } else if (scene === 'cone') {
+      this.renderConeScene(ctx);
     } else if (scene === 'lamp') {
       this.renderLampScene(ctx, snap.lamp);
     } else if (scene === 'lunar') {
@@ -1135,12 +2218,793 @@ class ShadowEclipseLabGame {
     }
   }
 
+  // ==================== Pro 新可视化 ①：23.5° 地轴倾斜与四季太阳轨迹穹顶 ====================
+  projectDomeENU(e, n, u) {
+    const { cx, cy, radius, yawRad } = DOME_VIEW;
+    const cosY = Math.cos(yawRad);
+    const sinY = Math.sin(yawRad);
+    // 北(N)朝左、南(S)朝右、东(E)朝后、西(W)朝前，使四季太阳弧线层次与南北翻转一眼看清
+    const x3 = -n * cosY - e * sinY;
+    const depth = -e * cosY + n * sinY;
+    return {
+      x: cx + x3 * radius,
+      y: cy + depth * (radius * 0.34) - u * (radius * 0.96),
+      depth,
+    };
+  }
+
+  renderDomeScene(ctx) {
+    this.drawSpaceBackdrop(ctx);
+
+    const activeSeason = this.getActiveSeason();
+    const lat = this.lab.latitudeDeg;
+    const gnomonCm = Math.round(this.lab.poleHeightM * 100);
+    const posNow = computeSolarPosition(this.lab.hour, lat, activeSeason.declinationDeg);
+
+    // 1. 左侧主穹顶面板
+    this.drawPanelCard(
+      ctx,
+      10,
+      10,
+      DOME_VIEW.leftW - 14,
+      H - 20,
+      `🌐 3D 天球穹顶 · ${formatLatitudeTag(lat)} · ${activeSeason.name} (δ=${activeSeason.declinationDeg >= 0 ? '+' : ''}${activeSeason.declinationDeg}°)`,
+    );
+
+    const { cx, cy, radius } = DOME_VIEW;
+
+    // 2. 半透明天球穹顶玻璃罩背壳
+    ctx.save();
+    const domeGrad = ctx.createRadialGradient(cx - 30, cy - radius * 0.65, 12, cx, cy, radius * 1.08);
+    domeGrad.addColorStop(0, 'rgba(56, 189, 248, 0.16)');
+    domeGrad.addColorStop(0.6, 'rgba(30, 58, 138, 0.14)');
+    domeGrad.addColorStop(1, 'rgba(15, 23, 42, 0.32)');
+    ctx.fillStyle = domeGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, radius, radius * 0.96, 0, Math.PI, 0, false);
+    ctx.ellipse(cx, cy, radius, radius * 0.34, 0, 0, Math.PI, false);
+    ctx.closePath();
+    ctx.fill();
+
+    // 穹顶高度角刻度环 (30°, 60°)
+    ctx.strokeStyle = 'rgba(148, 184, 232, 0.18)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 4]);
+    [30, 60].forEach((altDeg) => {
+      const aRad = (altDeg * Math.PI) / 180;
+      const rRing = radius * Math.cos(aRad);
+      const yOff = radius * 0.96 * Math.sin(aRad);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy - yOff, rRing, rRing * 0.34, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    });
+
+    // 子午圈 (N-天顶-S) 与 卯酉圈 (E-天顶-W)
+    ctx.strokeStyle = 'rgba(148, 184, 232, 0.22)';
+    for (const meridian of [true, false]) {
+      ctx.beginPath();
+      for (let i = 0; i <= 32; i++) {
+        const theta = (i / 32) * Math.PI;
+        const horiz = Math.cos(theta);
+        const u = Math.sin(theta);
+        const pt = meridian
+          ? this.projectDomeENU(0, horiz, u)
+          : this.projectDomeENU(horiz, 0, u);
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    // 天顶 90° 十字准星（文字置于准星左上方，与夏至高弧完美避让）
+    const zenithPt = this.projectDomeENU(0, 0, 1);
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.72)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(zenithPt.x - 5, zenithPt.y);
+    ctx.lineTo(zenithPt.x + 5, zenithPt.y);
+    ctx.moveTo(zenithPt.x, zenithPt.y - 5);
+    ctx.lineTo(zenithPt.x, zenithPt.y + 5);
+    ctx.stroke();
+    ctx.fillStyle = '#93c5fd';
+    ctx.font = 'bold 10px -apple-system, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('天顶 90°', zenithPt.x - 9, zenithPt.y - 6);
+    ctx.restore();
+
+    // 3. 地平罗盘圆盘
+    ctx.save();
+    const floorGrad = ctx.createRadialGradient(cx, cy - 6, 8, cx, cy, radius);
+    floorGrad.addColorStop(0, 'rgba(30, 48, 78, 0.92)');
+    floorGrad.addColorStop(0.75, 'rgba(15, 26, 45, 0.95)');
+    floorGrad.addColorStop(1, 'rgba(11, 19, 34, 0.98)');
+    ctx.fillStyle = floorGrad;
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, radius, radius * 0.34, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // 地平同心影长标尺圈 + N-S / E-W 十字轴线
+    ctx.strokeStyle = 'rgba(148, 184, 232, 0.22)';
+    ctx.lineWidth = 1;
+    [0.35, 0.68].forEach((k) => {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, radius * k, radius * 0.34 * k, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    });
+    const ptN = this.projectDomeENU(0, 1, 0);
+    const ptS = this.projectDomeENU(0, -1, 0);
+    const ptE = this.projectDomeENU(1, 0, 0);
+    const ptW = this.projectDomeENU(-1, 0, 0);
+    ctx.beginPath();
+    ctx.moveTo(ptN.x, ptN.y);
+    ctx.lineTo(ptS.x, ptS.y);
+    ctx.moveTo(ptE.x, ptE.y);
+    ctx.lineTo(ptW.x, ptW.y);
+    ctx.stroke();
+
+    // 罗盘方位标（清晰突出 N/S/E/W）
+    const drawDirBadge = (pt, txt, color, dx, dy) => {
+      ctx.fillStyle = color;
+      ctx.font = '900 11.5px -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(txt, pt.x + dx, pt.y + dy);
+    };
+    drawDirBadge(ptN, '北 N', '#60a5fa', -16, -2);
+    drawDirBadge(ptS, '南 S', '#fbbf24', 16, 4);
+    drawDirBadge(ptE, '东 E', '#34d399', -6, -12);
+    drawDirBadge(ptW, '西 W', '#f472b6', 6, 13);
+    ctx.textBaseline = 'alphabetic';
+    ctx.restore();
+
+    // 4. 三条彩色四季太阳轨迹弧（夏至金 / 春秋分绿 / 冬至蓝）
+    const compareSeasons = [
+      { id: 'winter', label: '冬至', dec: -23.5, color: '#38bdf8' },
+      { id: 'spring', label: '春秋分', dec: 0, color: '#34d399' },
+      { id: 'summer', label: '夏至', dec: 23.5, color: '#fbbf24' },
+    ];
+
+    compareSeasons.forEach((sMeta) => {
+      const isActive = sMeta.id === activeSeason.id || (sMeta.id === 'spring' && activeSeason.id === 'autumn');
+      const arcPts = [];
+      for (let h = 0; h <= 24; h += 0.2) {
+        const p = computeSolarPosition(h, lat, sMeta.dec);
+        if (p.altitudeDeg >= 0) {
+          arcPts.push({ h, pos: p, pt: this.projectDomeENU(p.east, p.north, p.up) });
+        }
+      }
+      if (arcPts.length < 2) return;
+
+      ctx.save();
+      ctx.strokeStyle = sMeta.color;
+      ctx.lineWidth = isActive ? 3.2 : 1.7;
+      ctx.globalAlpha = isActive ? 0.98 : 0.56;
+      if (!isActive) ctx.setLineDash([5, 4]);
+      if (isActive) {
+        ctx.shadowColor = sMeta.color;
+        ctx.shadowBlur = 10;
+      }
+      ctx.beginPath();
+      arcPts.forEach((item, idx) => {
+        if (idx === 0) ctx.moveTo(item.pt.x, item.pt.y);
+        else ctx.lineTo(item.pt.x, item.pt.y);
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.shadowBlur = 0;
+
+      // 正午顶点标签（智能左右避让天顶文字，确保 40°N / 0° / 35°S 全零重叠）
+      const noonP = computeSolarPosition(12, lat, sMeta.dec);
+      if (noonP.altitudeDeg > 0) {
+        const noonPt = this.projectDomeENU(noonP.east, noonP.north, noonP.up);
+        ctx.fillStyle = sMeta.color;
+        ctx.beginPath();
+        ctx.arc(noonPt.x, noonPt.y, isActive ? 4 : 2.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = isActive ? 1 : 0.88;
+        ctx.font = isActive ? '900 10.5px -apple-system, sans-serif' : 'bold 10px -apple-system, sans-serif';
+        const leanRight = noonPt.x >= zenithPt.x - 6;
+        ctx.textAlign = leanRight ? 'left' : 'right';
+        const lx = leanRight ? noonPt.x + 8 : noonPt.x - 8;
+        const ly = noonPt.y - 6;
+        ctx.fillText(`${sMeta.label} ${noonP.altitudeDeg.toFixed(0)}°`, lx, ly);
+      }
+
+      // 激活节气的日出/日落标记
+      if (isActive) {
+        const risePt = arcPts[0].pt;
+        const setPt = arcPts[arcPts.length - 1].pt;
+        ctx.fillStyle = '#fde68a';
+        ctx.beginPath();
+        ctx.arc(risePt.x, risePt.y, 4, 0, Math.PI * 2);
+        ctx.arc(setPt.x, setPt.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    });
+
+    // 5. 中心日晷立杆与实时 3D 地面影子
+    const polePx = clamp(this.lab.poleHeightM * 36, 26, 62);
+    const poleTopY = cy - polePx;
+
+    if (posNow.isAboveHorizon) {
+      const shRatio = posNow.isZenith ? 0 : 1 / Math.tan((Math.max(posNow.altitudeDeg, 3) * Math.PI) / 180);
+      const horizNorm = Math.hypot(posNow.east, posNow.north) || 1;
+      const shVisualNorm = clamp(shRatio * 0.34, 0, 0.92);
+      const shE = (-posNow.east / horizNorm) * shVisualNorm;
+      const shN = (-posNow.north / horizNorm) * shVisualNorm;
+      const tipPt = this.projectDomeENU(shE, shN, 0);
+
+      // 地面高对比度暗影箭头
+      ctx.save();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.95)';
+      ctx.lineWidth = 4.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(tipPt.x, tipPt.y);
+      ctx.stroke();
+
+      ctx.fillStyle = '#f43f5e';
+      ctx.beginPath();
+      ctx.arc(tipPt.x, tipPt.y, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 太阳光线引导线（太阳 → 杆顶 → 影尖）
+      if (this.showRays) {
+        const sunPt = this.projectDomeENU(posNow.east, posNow.north, posNow.up);
+        ctx.strokeStyle = 'rgba(253, 224, 71, 0.65)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(sunPt.x, sunPt.y);
+        ctx.lineTo(cx, poleTopY);
+        ctx.lineTo(tipPt.x, tipPt.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+    }
+
+    // 绘制中央表杆
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(cx - 2.5, poleTopY, 5, polePx);
+    ctx.beginPath();
+    ctx.arc(cx, poleTopY, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 6. 当前可拖拽发光太阳
+    if (posNow.isAboveHorizon) {
+      const sunPt = this.projectDomeENU(posNow.east, posNow.north, posNow.up);
+      this.drawGlowingSun(ctx, sunPt.x, sunPt.y, 14, true);
+    } else {
+      ctx.save();
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.strokeStyle = 'rgba(148, 184, 232, 0.45)';
+      roundRectPath(ctx, cx - 96, cy - 84, 192, 28, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#93c5fd';
+      ctx.font = 'bold 11.5px -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`🌙 ${posNow.timeText} 太阳位于地平线下`, cx, cy - 66);
+      ctx.restore();
+    }
+
+    // 7. 穹顶外玻璃高光弧 + 底部图例
+    ctx.save();
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.42)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, radius, radius * 0.96, 0, Math.PI, 0, false);
+    ctx.stroke();
+
+    // 底部简洁图例条
+    ctx.font = 'bold 10.5px -apple-system, sans-serif';
+    ctx.textAlign = 'left';
+    const legendItems = [
+      { c: '#fbbf24', t: '━ 夏至 +23.5°' },
+      { c: '#34d399', t: '━ 春秋分 0°' },
+      { c: '#38bdf8', t: '━ 冬至 -23.5°' },
+    ];
+    legendItems.forEach((it, i) => {
+      ctx.fillStyle = it.c;
+      ctx.fillText(it.t, 26 + i * 110, 358);
+    });
+    ctx.fillStyle = '#9eb4d4';
+    ctx.textAlign = 'right';
+    ctx.fillText('可拖动太阳', DOME_VIEW.leftW - 14, 358);
+    ctx.restore();
+
+    // 8. 右侧面板：23.5° 地轴倾斜地球示意 + OLED 数据卡
+    this.drawAxialTiltInset(ctx, activeSeason, lat, posNow, gnomonCm);
+  }
+
+  drawAxialTiltInset(ctx, season, lat, posNow, gnomonCm) {
+    const px = DOME_VIEW.leftW + 4;
+    const pw = W - px - 10;
+    this.drawPanelCard(ctx, px, 10, pw, 200, '🌍 23.5° 地轴倾斜示意');
+
+    const { tiltCx, tiltCy, tiltR } = DOME_VIEW;
+    // 夏至：北极偏向右侧太阳（倾角 +23.5°）；冬至：北极背离太阳（倾角 -23.5°）；春秋分：侧向受光（0° 投影）
+    const visualTiltRad = season.declinationDeg > 0
+      ? (23.5 * Math.PI) / 180
+      : season.declinationDeg < 0
+        ? (-23.5 * Math.PI) / 180
+        : 0;
+
+    // 右侧射来的平行太阳光线
+    ctx.save();
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.55)';
+    ctx.fillStyle = '#fde047';
+    ctx.lineWidth = 1.5;
+    for (let i = -2; i <= 2; i++) {
+      const ly = tiltCy + i * 18;
+      ctx.beginPath();
+      ctx.moveTo(px + pw - 8, ly);
+      ctx.lineTo(tiltCx + tiltR + 14, ly);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(tiltCx + tiltR + 10, ly);
+      ctx.lineTo(tiltCx + tiltR + 17, ly - 3.5);
+      ctx.lineTo(tiltCx + tiltR + 17, ly + 3.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.font = 'bold 10px -apple-system, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('☀️ 阳光', px + pw - 8, 46);
+
+    // 地球本体（左暗夜半球，右向阳半球）
+    ctx.beginPath();
+    ctx.arc(tiltCx, tiltCy, tiltR, 0, Math.PI * 2);
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = '#0284c7';
+    ctx.fillRect(tiltCx - tiltR, tiltCy - tiltR, tiltR * 2, tiltR * 2);
+    ctx.fillStyle = '#22c55e';
+    ctx.beginPath();
+    ctx.ellipse(tiltCx + 10, tiltCy - 14, 16, 10, 0.3, 0, Math.PI * 2);
+    ctx.ellipse(tiltCx + 14, tiltCy + 14, 12, 9, -0.2, 0, Math.PI * 2);
+    ctx.ellipse(tiltCx - 16, tiltCy - 4, 14, 16, 0.1, 0, Math.PI * 2);
+    ctx.fill();
+    // 左侧背阳暗面
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.68)';
+    ctx.fillRect(tiltCx - tiltR, tiltCy - tiltR, tiltR, tiltR * 2);
+    ctx.restore();
+
+    // 倾斜地轴 + 赤道 + 南北回归线
+    ctx.save();
+    ctx.translate(tiltCx, tiltCy);
+    ctx.rotate(visualTiltRad);
+    // 地轴线
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -tiltR - 14);
+    ctx.lineTo(0, tiltR + 14);
+    ctx.stroke();
+    // 赤道
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-tiltR, 0);
+    ctx.lineTo(tiltR, 0);
+    ctx.stroke();
+    // 南北回归线 (±23.5°)
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    const tropicY = tiltR * Math.sin((23.5 * Math.PI) / 180);
+    const tropicX = tiltR * Math.cos((23.5 * Math.PI) / 180);
+    ctx.beginPath();
+    ctx.moveTo(-tropicX, -tropicY);
+    ctx.lineTo(tropicX, -tropicY);
+    ctx.moveTo(-tropicX, tropicY);
+    ctx.lineTo(tropicX, tropicY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 观测站红点标记（位于向阳侧对应纬度！）
+    const latRad = (lat * Math.PI) / 180;
+    const pinX = tiltR * Math.cos(latRad);
+    const pinY = -tiltR * Math.sin(latRad);
+    ctx.fillStyle = '#f43f5e';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(pinX, pinY, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#fde68a';
+    ctx.font = 'bold 10px -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('北极 N', 0, -tiltR - 18);
+    ctx.fillText('南极 S', 0, tiltR + 23);
+    ctx.restore();
+
+    // 外圈与说明
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.72)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(tiltCx, tiltCy, tiltR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = '#fde68a';
+    ctx.font = 'bold 10.5px -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(season.subsolarLabel, px + pw / 2, 198, pw - 14);
+    ctx.restore();
+
+    // 右下角 OLED 实时数据卡
+    this.drawPanelCard(ctx, px, 218, pw, 152, '📊 穹顶实时参数');
+    const shCm = !posNow.isAboveHorizon
+      ? '日落无影'
+      : posNow.isZenith
+        ? '0.0 cm'
+        : `${(gnomonCm / Math.tan((Math.max(posNow.altitudeDeg, 1.0) * Math.PI) / 180)).toFixed(1)} cm`;
+    const rows = [
+      ['观测纬度', formatLatitudeTag(lat), '#38bdf8'],
+      ['正午高度', `${posNow.noonAltitudeDeg.toFixed(1)}°`, '#fbbf24'],
+      ['当前高度', `${Math.max(0, posNow.altitudeDeg).toFixed(1)}°`, '#34d399'],
+      ['白昼时长', `${posNow.dayLengthHours.toFixed(1)} 小时`, '#c084fc'],
+      ['当前影长', shCm, '#fb923c'],
+      ['日影朝向', posNow.shadowDirection, '#7dd3fc'],
+    ];
+    ctx.save();
+    rows.forEach(([k, v, col], idx) => {
+      const ry = 256 + idx * 18.5;
+      ctx.fillStyle = '#9eb4d4';
+      ctx.font = 'bold 10.5px -apple-system, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(k, px + 12, ry);
+      ctx.fillStyle = col;
+      ctx.font = '900 11px ui-monospace, Menlo, monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(v, px + pw - 12, ry);
+    });
+    ctx.restore();
+  }
+
+  // ==================== Pro 新可视化 ②：本影 / 半影光线锥缩放刻度尺 ====================
+  renderConeScene(ctx) {
+    this.drawSpaceBackdrop(ctx);
+
+    const isLunar = this.lab.coneTarget === 'lunar';
+    const cone = computeEclipseConeMetrics(this.lab.moonDistKm);
+    const geom = this.getConeSceneGeometry();
+    const { sunX, axisY, sunR, occX, occR, umbraTipX, penSlope } = geom;
+
+    const title = isLunar
+      ? '🩸 月食地球本影 / 半影光线锥剖面（地球本影远超月球尺寸）'
+      : '🌘 日食本影 / 半影光线锥剖面缩放仪（拖动月球或滑块改变地月距离）';
+    this.drawPanelCard(ctx, 10, 10, W - 20, H - 20, title);
+
+    // 剪裁在仪器视窗内绘制完整几何光锥
+    ctx.save();
+    roundRectPath(ctx, 14, 32, W - 28, 282, 10);
+    ctx.clip();
+
+    const rightEdge = W - 14;
+    const dxEnd = rightEdge - occX;
+    const penHalfEnd = occR + dxEnd * penSlope;
+
+    // 1. 太阳柔和背景辉光 + 全光照区淡暖底
+    const sunHalo = ctx.createRadialGradient(sunX, axisY, sunR * 0.6, sunX, axisY, 240);
+    sunHalo.addColorStop(0, 'rgba(253, 224, 71, 0.25)');
+    sunHalo.addColorStop(1, 'rgba(253, 224, 71, 0)');
+    ctx.fillStyle = sunHalo;
+    ctx.fillRect(14, 32, W - 28, 282);
+
+    // 2. 浅灰半影锥 (Penumbra)
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.26)';
+    ctx.beginPath();
+    ctx.moveTo(occX, axisY - occR);
+    ctx.lineTo(rightEdge, axisY - penHalfEnd);
+    ctx.lineTo(rightEdge, axisY + penHalfEnd);
+    ctx.lineTo(occX, axisY + occR);
+    ctx.closePath();
+    ctx.fill();
+
+    // 3. 深色本影锥 (Umbra)
+    const umbraGrad = ctx.createLinearGradient(occX, axisY, Math.min(rightEdge, umbraTipX), axisY);
+    umbraGrad.addColorStop(0, 'rgba(2, 6, 23, 0.94)');
+    umbraGrad.addColorStop(1, isLunar ? 'rgba(127, 29, 29, 0.72)' : 'rgba(15, 23, 42, 0.86)');
+    ctx.fillStyle = umbraGrad;
+    ctx.beginPath();
+    ctx.moveTo(occX, axisY - occR);
+    ctx.lineTo(umbraTipX, axisY);
+    ctx.lineTo(occX, axisY + occR);
+    ctx.closePath();
+    ctx.fill();
+
+    // 4. 伪本影锥 (Antumbra — 仅当本影尖端落在视窗内且位于地球前方时清晰高亮！)
+    if (!isLunar && umbraTipX < rightEdge) {
+      const antDx = rightEdge - umbraTipX;
+      const umbraSlope = occR / Math.max(1, umbraTipX - occX);
+      const antHalfEnd = antDx * umbraSlope;
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.2)';
+      ctx.beginPath();
+      ctx.moveTo(umbraTipX, axisY);
+      ctx.lineTo(rightEdge, axisY - antHalfEnd);
+      ctx.lineTo(rightEdge, axisY + antHalfEnd);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 5. 四条精确几何切线光线（两条外切本影线 + 两条内交叉半影线）
+    if (this.showRays) {
+      // 外切本影线（金黄色实线）
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.88)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      const topSlope = (occR - sunR) / (occX - sunX);
+      const topEndY = axisY - sunR + (rightEdge - sunX) * (-topSlope);
+      const botEndY = axisY + sunR - (rightEdge - sunX) * (-topSlope);
+      ctx.moveTo(sunX, axisY - sunR);
+      ctx.lineTo(rightEdge, topEndY);
+      ctx.moveTo(sunX, axisY + sunR);
+      ctx.lineTo(rightEdge, botEndY);
+      ctx.stroke();
+
+      // 内交叉半影线（青蓝色虚线）
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.65)';
+      ctx.lineWidth = 1.3;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(sunX, axisY - sunR);
+      ctx.lineTo(rightEdge, axisY + penHalfEnd);
+      ctx.moveTo(sunX, axisY + sunR);
+      ctx.lineTo(rightEdge, axisY - penHalfEnd);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 6. 太阳圆盘
+    this.drawGlowingSun(ctx, sunX, axisY, sunR, false);
+    ctx.fillStyle = '#0b1322';
+    ctx.font = '900 12px -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('太阳', sunX + 10, axisY + 4);
+
+    // 7. 遮挡天体 & 接收天体
+    if (isLunar) {
+      // 地球居中 + 月球位于地球大本影深处
+      this.drawEarthSphere(ctx, occX, axisY, occR);
+      const { moonX, moonR } = geom;
+      const redGlow = ctx.createRadialGradient(moonX, axisY, 2, moonX, axisY, moonR + 10);
+      redGlow.addColorStop(0, '#f97316');
+      redGlow.addColorStop(0.6, '#b91c1c');
+      redGlow.addColorStop(1, 'rgba(220, 38, 38, 0)');
+      ctx.fillStyle = redGlow;
+      ctx.beginPath();
+      ctx.arc(moonX, axisY, moonR + 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.arc(moonX, axisY, moonR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fecaca';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = '#fecaca';
+      ctx.font = 'bold 11px -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('🩸 红月亮', moonX, axisY + moonR + 15);
+    } else {
+      // 月球（可左右拖动） + 右侧地球
+      this.drawEarthSphere(ctx, geom.earthX, axisY, geom.earthR);
+
+      // 日全食地表本影黑斑 vs 日环食地表金环标记
+      if (cone.umbraReachesEarth) {
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.92)';
+        ctx.beginPath();
+        ctx.arc(geom.earthSurfaceX + 3, axisY, clamp(cone.umbraRadiusKm / 14, 3.5, 9), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#c084fc';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      } else {
+        // 本影尖端悬空闪烁标尺
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.arc(umbraTipX, axisY, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 悬空距离双向标尺
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(umbraTipX, axisY + 26);
+        ctx.lineTo(geom.earthSurfaceX, axisY + 26);
+        ctx.moveTo(umbraTipX, axisY + 20);
+        ctx.lineTo(umbraTipX, axisY + 32);
+        ctx.moveTo(geom.earthSurfaceX, axisY + 20);
+        ctx.lineTo(geom.earthSurfaceX, axisY + 32);
+        ctx.stroke();
+        ctx.fillStyle = '#fde68a';
+        ctx.font = 'bold 10.5px ui-monospace, Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(`悬空 ${(cone.umbraShortfallKm / 10000).toFixed(2)}万km`, (umbraTipX + geom.earthSurfaceX) / 2, axisY + 46);
+      }
+
+      this.drawSpaceMoonSphere(ctx, occX, axisY, occR, true);
+      ctx.fillStyle = '#fde68a';
+      ctx.font = 'bold 10.5px -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('⇄ 拖动月球', occX, axisY + occR + 18);
+    }
+
+    // 8. 区域清晰标注（全光照 / 上方本影与伪本影 / 下方半影，彻底零重叠）
+    ctx.save();
+    ctx.font = 'bold 11px -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText('☀️ 全光照区 (100%)', 196, 56);
+
+    // 半影区标注置于下方宽阔浅灰半影带内，与上方本影/伪本影彻底错开
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillText('🌘 半影区 (见偏食)', isLunar ? 446 : 440, isLunar ? 256 : 262);
+
+    // 本影锥标注置于本影上方 + 指向线
+    const umbraMidX = isLunar
+      ? 446
+      : occX + (Math.min(umbraTipX, geom.earthSurfaceX) - occX) * 0.48;
+    const umbraLabelY = isLunar ? axisY - 26 : axisY - 36;
+    ctx.fillStyle = '#e9d5ff';
+    ctx.fillText(isLunar ? '🌑 地球深色本影区 (红月亮)' : '🌑 深色本影锥', umbraMidX, umbraLabelY);
+    if (!isLunar) {
+      ctx.strokeStyle = 'rgba(216, 180, 254, 0.72)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(umbraMidX, umbraLabelY + 4);
+      ctx.lineTo(umbraMidX, axisY - 3);
+      ctx.stroke();
+    }
+
+    if (!isLunar && !cone.umbraReachesEarth) {
+      const antMidX = (umbraTipX + geom.earthSurfaceX) / 2;
+      const antLabelY = axisY - 62;
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillText('💍 伪本影 (日环食)', antMidX, antLabelY);
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.78)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(antMidX, antLabelY + 4);
+      ctx.lineTo(antMidX, axisY - 4);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+
+    // 9. 右上角迷你地球实景望远镜视窗（直观对比日全食日冕 vs 日环食金环！）
+    if (!isLunar) {
+      const icx = 576;
+      const icy = 76;
+      const ir = 32;
+      this.drawTelescopeFrame(ctx, icx, icy, ir, cone.umbraReachesEarth ? '#060a1e' : '#0f172a');
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(icx, icy, ir - 2, 0, Math.PI * 2);
+      ctx.clip();
+      const sR = 16;
+      if (cone.umbraReachesEarth) {
+        const cor = ctx.createRadialGradient(icx, icy, sR * 0.9, icx, icy, ir);
+        cor.addColorStop(0, 'rgba(255,255,255,0.92)');
+        cor.addColorStop(0.5, 'rgba(125,211,252,0.35)');
+        cor.addColorStop(1, 'rgba(15,23,42,0)');
+        ctx.fillStyle = cor;
+        ctx.beginPath();
+        ctx.arc(icx, icy, ir, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(icx, icy, sR, 0, Math.PI * 2);
+      ctx.fill();
+      const mR = cone.umbraReachesEarth
+        ? Math.max(sR + 1, sR * cone.apparentRatio)
+        : Math.min(sR - 2.4, sR * cone.apparentRatio);
+      ctx.fillStyle = '#030712';
+      ctx.beginPath();
+      ctx.arc(icx, icy, mR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = '#e0e7ff';
+      ctx.font = 'bold 9.5px -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(cone.umbraReachesEarth ? '地表见: 日全食' : '地表见: 日环食', icx, icy + ir + 13);
+    }
+
+    ctx.restore(); // 结束视窗剪裁
+
+    // 10. 底部高精度地月距离刻度尺（36万km 近地点 ↔ 37.96万km 临界 ↔ 40.5万km 远地点）
+    this.drawConeDistanceRuler(ctx, cone);
+  }
+
+  drawConeDistanceRuler(ctx, cone) {
+    const { rulerLeft, rulerRight, rulerY } = CONE_VIEW;
+    const minKm = 355000;
+    const maxKm = 410000;
+    const kmToX = (km) => rulerLeft + ((km - minKm) / (maxKm - minKm)) * (rulerRight - rulerLeft);
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(7, 13, 24, 0.88)';
+    ctx.strokeStyle = 'rgba(148, 184, 232, 0.32)';
+    ctx.lineWidth = 1.2;
+    roundRectPath(ctx, 22, 316, W - 44, 46, 9);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#cbd9ee';
+    ctx.font = 'bold 10.5px -apple-system, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('📏 地月距离标尺', 34, 336);
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = '900 11px ui-monospace, Menlo, monospace';
+    ctx.fillText(formatWanKm(cone.moonDistKm), 34, 353);
+
+    // 双色分界轨道条（绿/紫=日全食段，金=日环食段）
+    const splitX = kmToX(HYBRID_ECLIPSE_DIST_KM);
+    ctx.fillStyle = 'rgba(167, 139, 250, 0.48)';
+    roundRectPath(ctx, rulerLeft, rulerY - 3, splitX - rulerLeft, 6, 3);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.48)';
+    roundRectPath(ctx, splitX, rulerY - 3, rulerRight - splitX, 6, 3);
+    ctx.fill();
+
+    // 刻度标记
+    const ticks = [
+      { km: 360000, label: '36万(近地点)', col: '#c4b5fd' },
+      { km: 379600, label: '37.96万(临界)', col: '#34d399' },
+      { km: 405000, label: '40.5万(远地点)', col: '#fbbf24' },
+    ];
+    ticks.forEach((tk) => {
+      const tx = kmToX(tk.km);
+      ctx.strokeStyle = tk.col;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(tx, rulerY - 7);
+      ctx.lineTo(tx, rulerY + 7);
+      ctx.stroke();
+      ctx.fillStyle = tk.col;
+      ctx.font = 'bold 9.5px -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(tk.label, tx, rulerY + 20);
+    });
+
+    // 当前距离发光游标
+    const curX = kmToX(cone.moonDistKm);
+    ctx.fillStyle = cone.umbraReachesEarth ? '#c084fc' : '#fbbf24';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(curX, rulerY, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // 右侧实测状态摘要
+    ctx.fillStyle = cone.umbraReachesEarth ? '#c4b5fd' : '#fde68a';
+    ctx.font = '900 11px -apple-system, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(cone.umbraReachesEarth ? '🌑 本影触地' : '💍 尖端悬空', W - 34, 336);
+    ctx.fillStyle = '#9eb4d4';
+    ctx.font = 'bold 10px ui-monospace, Menlo, monospace';
+    ctx.fillText(`本影长 37.32万km`, W - 34, 352);
+    ctx.restore();
+  }
+
   // ==================== 场景 1：阳光与日晷实验室 ====================
   renderSolarScene(ctx, solar) {
     const altFrac = clamp(solar.altDeg / 75, 0, 1);
     const progress = (solar.hour - 6) / 12;
 
-    // 1. 天空动态渐变（朝霞/暮色 ↔ 晴朗正午蓝天）
     const skyTop = lerpColor([49, 46, 129], [14, 116, 214], Math.pow(altFrac, 0.72));
     const skyMid = lerpColor([234, 88, 12], [56, 189, 248], Math.pow(altFrac, 0.55));
     const skyBot = lerpColor([253, 186, 116], [224, 242, 254], Math.pow(altFrac, 0.6));
@@ -1152,13 +3016,11 @@ class ShadowEclipseLabGame {
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, W, SOLAR_SKY.horizonY);
 
-    // 柔和漂浮云朵
     ctx.fillStyle = `rgba(255, 255, 255, ${lerp(0.45, 0.8, altFrac)})`;
     const drift = this.reducedMotion ? 0 : (this.time * 5) % (W + 120);
     this.drawCloud(ctx, ((110 + drift) % (W + 120)) - 60, 56, 0.9);
     this.drawCloud(ctx, ((430 + drift * 0.6) % (W + 120)) - 60, 82, 0.75);
 
-    // 远山与天文小山丘
     ctx.fillStyle = lerpColor([88, 63, 115], [74, 165, 134], altFrac);
     ctx.beginPath();
     ctx.moveTo(0, SOLAR_SKY.horizonY);
@@ -1168,7 +3030,6 @@ class ShadowEclipseLabGame {
     ctx.closePath();
     ctx.fill();
 
-    // 太阳虚线轨迹弧
     ctx.save();
     ctx.strokeStyle = 'rgba(255, 251, 235, 0.58)';
     ctx.lineWidth = 2;
@@ -1184,7 +3045,6 @@ class ShadowEclipseLabGame {
     ctx.stroke();
     ctx.restore();
 
-    // 东西南天空方位提示（正午太阳在最高点时自动避让，避免与日晕重叠）
     ctx.font = 'bold 11.5px -apple-system, sans-serif';
     ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
     ctx.textAlign = 'center';
@@ -1194,14 +3054,12 @@ class ShadowEclipseLabGame {
       ctx.fillText('正南高空', SOLAR_SKY.dialCx, 16);
     }
 
-    // 2. 草地与石质日晷罗盘广场
     const groundGrad = ctx.createLinearGradient(0, SOLAR_SKY.horizonY, 0, H);
     groundGrad.addColorStop(0, lerpColor([113, 138, 92], [110, 210, 136], altFrac));
     groundGrad.addColorStop(1, lerpColor([63, 88, 60], [34, 150, 90], altFrac));
     ctx.fillStyle = groundGrad;
     ctx.fillRect(0, SOLAR_SKY.horizonY, W, H - SOLAR_SKY.horizonY);
 
-    // 石质日晷圆盘（透视椭圆）
     const { dialCx, dialCy, dialRx, dialRy } = SOLAR_SKY;
     ctx.save();
     ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
@@ -1221,7 +3079,6 @@ class ShadowEclipseLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 同心影长标尺环
     ctx.strokeStyle = 'rgba(180, 83, 9, 0.24)';
     ctx.lineWidth = 1.2;
     [0.35, 0.65, 0.9].forEach((k) => {
@@ -1230,7 +3087,6 @@ class ShadowEclipseLabGame {
       ctx.stroke();
     });
 
-    // 十字指南针线
     ctx.beginPath();
     ctx.moveTo(dialCx - dialRx + 14, dialCy);
     ctx.lineTo(dialCx + dialRx - 14, dialCy);
@@ -1238,14 +3094,12 @@ class ShadowEclipseLabGame {
     ctx.lineTo(dialCx, dialCy + dialRy - 8);
     ctx.stroke();
 
-    // 罗盘方位标（上北下南、左西右东）
     this.drawCompassTag(ctx, dialCx, dialCy - dialRy + 12, '北 N', '#1e3a8a');
     this.drawCompassTag(ctx, dialCx, dialCy + dialRy - 12, '南 S', '#9a3412');
     this.drawCompassTag(ctx, dialCx - dialRx + 24, dialCy, '西 W', '#334155');
     this.drawCompassTag(ctx, dialCx + dialRx - 24, dialCy, '东 E', '#334155');
     ctx.restore();
 
-    // 3. 第 3 关神秘侦探影子虚线印记
     const cfg = this.currentConfig();
     if (!this.isSandbox && Number.isFinite(cfg.mysteryShadowHour)) {
       const mystery = computeSolarShadow({ hour: cfg.mysteryShadowHour, poleHeightM: this.lab.poleHeightM });
@@ -1266,7 +3120,6 @@ class ShadowEclipseLabGame {
       ctx.restore();
     }
 
-    // 4. 实时真实木杆影子
     const tip = this.getShadowTipPoint(solar);
     ctx.save();
     const shGrad = ctx.createLinearGradient(dialCx, dialCy, tip.x, tip.y);
@@ -1276,14 +3129,12 @@ class ShadowEclipseLabGame {
     this.drawShadowWedgePath(ctx, dialCx, dialCy, tip.x, tip.y, 7);
     ctx.fill();
 
-    // 影端圆点标记
     ctx.fillStyle = '#1e293b';
     ctx.beginPath();
     ctx.arc(tip.x, tip.y, 4, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
-    // 5. 日晷立杆（木杆 + 铜底座）
     const polePx = clamp(this.lab.poleHeightM * 48, 30, 92);
     const poleTopY = dialCy - polePx;
     ctx.fillStyle = '#92400e';
@@ -1299,15 +3150,13 @@ class ShadowEclipseLabGame {
     roundRectPath(ctx, dialCx - 4.5, poleTopY, 9, polePx, 4);
     ctx.fill();
 
-    // 杆顶金属球
     ctx.fillStyle = '#fbbf24';
     ctx.beginPath();
     ctx.arc(dialCx, poleTopY, 5.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // 5b. 影长清晰读数胶囊（绘制在立杆之上，正午自动避开木杆向右偏移，确保 100% 不被遮挡）
     ctx.save();
-    const lenLabel = solar.isHorizon ? '影长：极长' : `影长 ${solar.shadowLengthM.toFixed(2)} m`;
+    const lenLabel = solar.isHorizon ? '影长：极长' : `影长 ${(solar.shadowLengthM * 100).toFixed(0)} cm`;
     ctx.font = 'bold 11.5px -apple-system, sans-serif';
     const pillW = Math.max(76, ctx.measureText(lenLabel).width + 14);
     const pillH = 20;
@@ -1326,11 +3175,9 @@ class ShadowEclipseLabGame {
     ctx.fillText(lenLabel, labelCx, labelCy + 0.5);
     ctx.restore();
 
-    // 6. 太阳位置与发光太阳圆盘
     const sunX = SOLAR_SKY.eastX - progress * (SOLAR_SKY.eastX - SOLAR_SKY.westX);
     const sunY = SOLAR_SKY.horizonY - Math.sin(progress * Math.PI) * SOLAR_SKY.arcHeight;
 
-    // 光线与太阳高度角引导线
     if (this.showRays) {
       ctx.save();
       ctx.strokeStyle = 'rgba(253, 224, 71, 0.72)';
@@ -1342,26 +3189,26 @@ class ShadowEclipseLabGame {
       ctx.lineTo(tip.x, tip.y);
       ctx.stroke();
 
-      // 高度角示意角标
       ctx.setLineDash([]);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-      roundRectPath(ctx, 14, 14, 142, 48, 10);
+      ctx.fillStyle = 'rgba(7, 13, 24, 0.82)';
+      ctx.strokeStyle = 'rgba(125, 211, 252, 0.38)';
+      ctx.lineWidth = 1.2;
+      roundRectPath(ctx, 14, 14, 186, 48, 10);
       ctx.fill();
+      ctx.stroke();
       ctx.fillStyle = '#fde68a';
-      ctx.font = 'bold 12px -apple-system, sans-serif';
+      ctx.font = 'bold 11.5px ui-monospace, Menlo, monospace';
       ctx.textAlign = 'left';
-      ctx.fillText(`⏰ 时刻：${solar.timeText} (${solar.periodLabel})`, 24, 33);
-      ctx.fillStyle = '#e0f2fe';
-      ctx.fillText(`📐 太阳高度角：${solar.altDeg.toFixed(1)}°`, 24, 52);
+      ctx.fillText(`⏰ ${solar.timeText} (${solar.periodLabel})`, 24, 33);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillText(`📐 高度 ${solar.altDeg.toFixed(1)}° · 方位 ${solar.sunAzimuthDeg.toFixed(0)}°`, 24, 51);
       ctx.restore();
     }
 
-    // 绘制可拖拽太阳
     this.drawGlowingSun(ctx, sunX, sunY, 22, true);
   }
 
   getShadowTipPoint(solar) {
-    // 将真实物理影长优雅映射到透视椭圆日晷盘上（正午最短 ~22px，早晚最长 ~186px）
     const visualLen = clamp(solar.shadowLengthM * 64, 22, 186);
     const tx = SOLAR_SKY.dialCx + solar.shadowDirX * visualLen;
     const ty = SOLAR_SKY.dialCy + solar.shadowDirY * visualLen * 0.52;
@@ -1414,7 +3261,6 @@ class ShadowEclipseLabGame {
     ctx.arc(x, y, r * 2.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // 旋转芒光
     const spin = this.reducedMotion ? 0 : this.time * 0.45;
     ctx.strokeStyle = 'rgba(254, 240, 138, 0.85)';
     ctx.lineWidth = 2.2;
@@ -1422,7 +3268,7 @@ class ShadowEclipseLabGame {
       const a = spin + (i * Math.PI) / 6;
       ctx.beginPath();
       ctx.moveTo(x + Math.cos(a) * (r + 3), y + Math.sin(a) * (r + 3));
-      ctx.lineTo(x + Math.cos(a) * (r + 9), y + Math.sin(a) * (r + 9));
+      ctx.lineTo(x + Math.cos(a) * (r + 8), y + Math.sin(a) * (r + 8));
       ctx.stroke();
     }
 
@@ -1439,7 +3285,7 @@ class ShadowEclipseLabGame {
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(x, y, r + 13, 0, Math.PI * 2);
+      ctx.arc(x, y, r + 11, 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.restore();
@@ -1447,7 +3293,6 @@ class ShadowEclipseLabGame {
 
   // ==================== 场景 2：手影小剧场（相似三角形光学） ====================
   renderLampScene(ctx, lamp) {
-    // 暗房剧场背景
     const bg = ctx.createLinearGradient(0, 0, W, H);
     bg.addColorStop(0, '#0f172a');
     bg.addColorStop(0.65, '#1e1b4b');
@@ -1455,7 +3300,6 @@ class ShadowEclipseLabGame {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
-    // 剧场顶部幕幔装饰
     ctx.fillStyle = '#7f1d1d';
     for (let x = 0; x < W; x += 64) {
       ctx.beginPath();
@@ -1467,7 +3311,6 @@ class ShadowEclipseLabGame {
     const handX = screenX - lamp.handToScreenCm * pxPerCm;
     const lampNozzleX = clamp(handX - lamp.lampDistCm * pxPerCm, LAMP_BENCH.minLampX, handX - 42);
 
-    // 桌面光学滑轨
     ctx.fillStyle = '#334155';
     roundRectPath(ctx, 28, railY, screenX - 24, 26, 8);
     ctx.fill();
@@ -1475,7 +3318,6 @@ class ShadowEclipseLabGame {
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // 滑轨厘米刻度（以幕布为 0 向左标尺）
     ctx.fillStyle = '#cbd5e1';
     ctx.font = 'bold 10px -apple-system, sans-serif';
     ctx.textAlign = 'center';
@@ -1490,12 +3332,10 @@ class ShadowEclipseLabGame {
       ctx.fillText(`${cm}`, tx, railY + 20);
     }
 
-    // 物理高度像素换算：1 cm 高度 ≈ 4.6 px（30 cm 影高 ≈ 138 px，完整不裁切落在幕布中央）
     const heightPxPerCm = 4.6;
     const objHalfH = (lamp.objectHeightCm * heightPxPerCm) / 2;
     const shadowHalfH = clamp((lamp.shadowHeightCm * heightPxPerCm) / 2, objHalfH, 128);
 
-    // 1. 发散光锥（手电筒射向幕布的柔和光束）
     const beamGrad = ctx.createLinearGradient(lampNozzleX, centerY, screenX, centerY);
     beamGrad.addColorStop(0, 'rgba(254, 240, 138, 0.58)');
     beamGrad.addColorStop(0.55, 'rgba(253, 224, 71, 0.22)');
@@ -1509,7 +3349,6 @@ class ShadowEclipseLabGame {
     ctx.closePath();
     ctx.fill();
 
-    // 物体背后形成的阴影锥（暗影区）
     ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
     ctx.beginPath();
     ctx.moveTo(handX, centerY - objHalfH);
@@ -1519,7 +3358,6 @@ class ShadowEclipseLabGame {
     ctx.closePath();
     ctx.fill();
 
-    // 2. 白色幕布与投影放大手影
     const screenMidX = screenX + screenW / 2;
     ctx.save();
     ctx.fillStyle = '#fefce8';
@@ -1529,7 +3367,6 @@ class ShadowEclipseLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 幕布内侧剪裁并绘制放大手影
     ctx.save();
     roundRectPath(ctx, screenX + 2, 48, screenW - 4, 268, 8);
     ctx.clip();
@@ -1539,7 +3376,6 @@ class ShadowEclipseLabGame {
     this.drawPuppetSilhouette(ctx, screenMidX, centerY, shadowScale, this.lab.puppetId, '#1e293b');
     ctx.restore();
 
-    // 第 4 关绿色目标大小框
     const cfg = this.currentConfig();
     if (!this.isSandbox && cfg.targetShadowRange) {
       const [minCm, maxCm] = cfg.targetShadowRange;
@@ -1556,14 +3392,12 @@ class ShadowEclipseLabGame {
       ctx.fillText(inZone ? '✅ 大小达标!' : '🎯 目标框', screenMidX, centerY - targetMidHalfH - 6);
     }
 
-    // 幕布顶部影高读数
     ctx.fillStyle = '#fde68a';
     ctx.font = 'bold 12px -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(`影高 ${lamp.shadowHeightCm.toFixed(1)} cm`, screenMidX, 38);
     ctx.restore();
 
-    // 3. 相似三角形边界光线引导线
     if (this.showRays) {
       ctx.save();
       ctx.strokeStyle = '#fde047';
@@ -1576,14 +3410,12 @@ class ShadowEclipseLabGame {
       ctx.lineTo(screenX, centerY + shadowHalfH);
       ctx.stroke();
 
-      // 距离标尺双向箭头
       ctx.setLineDash([]);
       this.drawMeasureBar(ctx, lampNozzleX, handX, 286, `光源→手影 ${lamp.lampDistCm} cm`, '#fcd34d');
       this.drawMeasureBar(ctx, handX, screenX, 286, `手影→幕布 ${lamp.handToScreenCm} cm`, '#93c5fd');
       ctx.restore();
     }
 
-    // 4. 手影立架与手影主体（物高 10 cm）
     ctx.strokeStyle = '#94a3b8';
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -1600,7 +3432,6 @@ class ShadowEclipseLabGame {
     ctx.textAlign = 'center';
     ctx.fillText(`${PUPPET_LABELS[this.lab.puppetId] || '🐰 小白兔'} (${lamp.objectHeightCm}cm)`, handX, centerY - objHalfH - 10);
 
-    // 5. 可拖拽手电筒
     ctx.save();
     ctx.strokeStyle = '#94a3b8';
     ctx.lineWidth = 4;
@@ -1612,7 +3443,6 @@ class ShadowEclipseLabGame {
     roundRectPath(ctx, lampNozzleX - 40, railY - 9, 32, 11, 5);
     ctx.fill();
 
-    // 手电筒机身
     const bodyX = lampNozzleX - 54;
     const lampGrad = ctx.createLinearGradient(bodyX, centerY - 14, bodyX, centerY + 14);
     lampGrad.addColorStop(0, '#fbbf24');
@@ -1622,7 +3452,6 @@ class ShadowEclipseLabGame {
     roundRectPath(ctx, bodyX, centerY - 12, 40, 24, 6);
     ctx.fill();
 
-    // 喇叭灯头与亮灯珠
     ctx.fillStyle = '#334155';
     ctx.beginPath();
     ctx.moveTo(lampNozzleX - 14, centerY - 12);
@@ -1674,7 +3503,6 @@ class ShadowEclipseLabGame {
 
     ctx.beginPath();
     if (puppetId === 'bird') {
-      // 展翅小鸟剪影（总高约 56 px: y -28..+28）
       ctx.moveTo(0, 6);
       ctx.bezierCurveTo(-12, -2, -26, -24, -10, -28);
       ctx.bezierCurveTo(-2, -16, 4, -8, 12, -14);
@@ -1685,7 +3513,6 @@ class ShadowEclipseLabGame {
       ctx.bezierCurveTo(-12, 14, -8, 10, 0, 6);
       ctx.closePath();
     } else if (puppetId === 'dog') {
-      // 旺财小狗剪影（总高约 56 px）
       ctx.moveTo(-14, 28);
       ctx.lineTo(-14, 6);
       ctx.bezierCurveTo(-18, -8, -14, -24, -4, -26);
@@ -1696,7 +3523,6 @@ class ShadowEclipseLabGame {
       ctx.bezierCurveTo(8, 16, 12, 22, 10, 28);
       ctx.closePath();
     } else {
-      // 可爱小白兔手影剪影（带一对竖起长耳朵，总高严格为 56 px: y -28..+28）
       const drawPart = (fn) => {
         ctx.beginPath();
         fn();
@@ -1720,10 +3546,7 @@ class ShadowEclipseLabGame {
   renderLunarScene(ctx, lunar) {
     this.drawSpaceBackdrop(ctx);
 
-    // 左侧面板框：太空俯视图
     this.drawPanelCard(ctx, 10, 10, SPACE_VIEW.leftW - 14, H - 20, '🌌 太空俯视图（太阳光从左侧射来）');
-
-    // 左侧太阳光边缘与平行光线
     this.drawLeftSunLimb(ctx, 12, 56, H - 56, this.showRays);
 
     const { earthX, earthY, lunarOrbitR } = SPACE_VIEW;
@@ -1731,7 +3554,6 @@ class ShadowEclipseLabGame {
     const moonX = earthX - lunarOrbitR * Math.cos(rad);
     const moonY = earthY + lunarOrbitR * Math.sin(rad);
 
-    // 月球公转虚线轨道
     ctx.save();
     ctx.strokeStyle = 'rgba(129, 140, 248, 0.55)';
     ctx.lineWidth = 2;
@@ -1741,7 +3563,6 @@ class ShadowEclipseLabGame {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // 四个基础轨道圆点（不含文字剧透）
     [0, 90, 180, 270].forEach((deg) => {
       const r = (deg * Math.PI) / 180;
       const dx = earthX - lunarOrbitR * Math.cos(r);
@@ -1752,7 +3573,6 @@ class ShadowEclipseLabGame {
       ctx.fill();
     });
 
-    // 地球看向月球的视线锥（几何引导）
     if (this.showRays) {
       ctx.strokeStyle = 'rgba(56, 189, 248, 0.58)';
       ctx.lineWidth = 1.6;
@@ -1765,25 +3585,19 @@ class ShadowEclipseLabGame {
     }
     ctx.restore();
 
-    // 绘制地球（左半日照蓝绿，右半黑夜星空）
     this.drawEarthSphere(ctx, earthX, earthY, 26);
-
-    // 绘制太空中的月球（左半始终向阳发光，右半始终背阴！）
     this.drawSpaceMoonSphere(ctx, moonX, moonY, 15, true);
 
-    // 逆时针公转方向提示
     ctx.fillStyle = 'rgba(199, 210, 254, 0.8)';
     ctx.font = 'bold 10.5px -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('↺ 拖动月球沿轨道转动', earthX, H - 22);
 
-    // 右侧面板：🔭 地球夜空望远镜视窗
     this.drawPanelCard(ctx, SPACE_VIEW.leftW + 4, 10, W - SPACE_VIEW.leftW - 14, H - 20, '🔭 地球夜空望远镜');
 
     const { scopeCx, scopeCy, scopeR } = SPACE_VIEW;
     this.drawTelescopeFrame(ctx, scopeCx, scopeCy, scopeR, '#020617');
 
-    // 在望远镜内绘制精确月相！
     ctx.save();
     ctx.beginPath();
     ctx.arc(scopeCx, scopeCy, scopeR - 3, 0, Math.PI * 2);
@@ -1792,7 +3606,6 @@ class ShadowEclipseLabGame {
     this.drawAccurateLunarDisc(ctx, scopeCx, scopeCy, 52, lunar.angleDeg);
     ctx.restore();
 
-    // 望远镜下方月相遥测牌（居中对齐 scopeCx = 520，充足内边距防裁切）
     ctx.save();
     ctx.fillStyle = 'rgba(30, 27, 75, 0.88)';
     ctx.strokeStyle = 'rgba(129, 140, 248, 0.5)';
@@ -1806,7 +3619,6 @@ class ShadowEclipseLabGame {
     ctx.textAlign = 'center';
     ctx.fillText(lunar.name, scopeCx, 293, 188);
 
-    // 亮面比例条
     const barX = SPACE_VIEW.leftW + 30;
     const barW = W - SPACE_VIEW.leftW - 64;
     ctx.fillStyle = '#1e293b';
@@ -1838,7 +3650,6 @@ class ShadowEclipseLabGame {
   renderEclipseScene(ctx, ec) {
     this.drawSpaceBackdrop(ctx);
 
-    // 左侧面板：三球排布与本影锥
     this.drawPanelCard(ctx, 10, 10, SPACE_VIEW.leftW - 14, H - 20, '🌌 三球本影几何沙盘（可拖动月球）');
 
     const sx = 42;
@@ -1848,20 +3659,16 @@ class ShadowEclipseLabGame {
     const ey = SPACE_VIEW.eclipseEarthY;
     const er = 21;
 
-    // 轨道视觉半径随 moonDistScale 动态缩放（0.86 -> 近, 1.16 -> 远）
     const orbitR = clamp(SPACE_VIEW.eclipseBaseOrbitR + (ec.moonDistScale - 1.0) * 155, 62, 110);
     const rad = (ec.moonAngleDeg * Math.PI) / 180;
     const mx = ex - orbitR * Math.cos(rad);
     const my = ey + orbitR * Math.sin(rad);
     const mr = 12;
 
-    // 1. 太阳圆盘
     this.drawGlowingSun(ctx, sx, sy, sr, false);
 
-    // 2. 地球本影与半影锥（向右侧延伸）
     if (this.showRays) {
       ctx.save();
-      // 半影锥
       ctx.fillStyle = 'rgba(15, 23, 42, 0.38)';
       ctx.beginPath();
       ctx.moveTo(ex, ey - er);
@@ -1871,7 +3678,6 @@ class ShadowEclipseLabGame {
       ctx.closePath();
       ctx.fill();
 
-      // 深邃地球本影锥（月全食时带微弱大气折射暗红辉光）
       const umbraGrad = ctx.createLinearGradient(ex, ey, SPACE_VIEW.leftW - 10, ey);
       umbraGrad.addColorStop(0, 'rgba(2, 6, 23, 0.92)');
       umbraGrad.addColorStop(0.65, ec.type === 'totalLunar' ? 'rgba(127, 29, 29, 0.72)' : 'rgba(15, 23, 42, 0.78)');
@@ -1892,7 +3698,6 @@ class ShadowEclipseLabGame {
       ctx.restore();
     }
 
-    // 3. 月球轨道圈
     ctx.save();
     ctx.strokeStyle = 'rgba(167, 139, 250, 0.48)';
     ctx.lineWidth = 1.8;
@@ -1902,10 +3707,8 @@ class ShadowEclipseLabGame {
     ctx.stroke();
     ctx.restore();
 
-    // 4. 月球自身本影锥（当月球位于日地之间时，直观呈现全食触地 vs 环食悬空！）
     if (this.showRays && mx < ex - 10) {
       ctx.save();
-      // 当 moonDistScale <= 1.0 时，本影长度 >= orbitR - er + 8，尖端稳稳触达地球；> 1.0 时尖端落在地球前方形成金环伪本影
       const coneLen = SPACE_VIEW.eclipseBaseOrbitR - er + 8;
       const tipX = mx + coneLen;
       const tiltShiftY = ec.alignmentOffsetDeg * 2.1;
@@ -1919,7 +3722,6 @@ class ShadowEclipseLabGame {
       ctx.closePath();
       ctx.fill();
 
-      // 日环食伪本影金色虚线
       if (ec.moonDistScale > 1.0 && Math.abs(my - ey) < 26) {
         ctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
         ctx.lineWidth = 1.3;
@@ -1934,7 +3736,6 @@ class ShadowEclipseLabGame {
       ctx.restore();
     }
 
-    // 5. 绘制地球（日全食时地球朝太阳面出现本影暗斑！）
     this.drawEarthSphere(ctx, ex, ey, er);
     if (ec.type === 'totalSolar') {
       ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
@@ -1943,7 +3744,6 @@ class ShadowEclipseLabGame {
       ctx.fill();
     }
 
-    // 6. 绘制太空中的月球（月全食时染成暗红色！）
     if (ec.type === 'totalLunar') {
       ctx.save();
       const redGlow = ctx.createRadialGradient(mx, my, 2, mx, my, mr + 8);
@@ -1966,10 +3766,8 @@ class ShadowEclipseLabGame {
       this.drawSpaceMoonSphere(ctx, mx, my, mr, true);
     }
 
-    // 7. 侧视白道倾角对齐仪（左下角清晰可视化为什么需要校准 alignmentOffsetDeg！）
     this.drawAlignmentMiniMeter(ctx, 20, 294, 368, 64, ec);
 
-    // 右侧面板：🔭 天文台实景望远镜
     const scopeTitle = ec.viewTarget === 'sun' ? '🔭 望远镜：观测太阳' : '🔭 望远镜：观测满月';
     this.drawPanelCard(ctx, SPACE_VIEW.leftW + 4, 10, W - SPACE_VIEW.leftW - 14, H - 20, scopeTitle);
 
@@ -1991,7 +3789,6 @@ class ShadowEclipseLabGame {
     }
     ctx.restore();
 
-    // 望远镜下方奇观解说牌（居中对齐 scopeCx = 520，充足内边距）
     ctx.save();
     const cardBg = ec.type === 'totalLunar'
       ? 'rgba(127, 29, 29, 0.88)'
@@ -2044,7 +3841,6 @@ class ShadowEclipseLabGame {
     ctx.fillText('📐 侧视白道倾角（上下高度对齐）', x + 10, y + 16);
 
     const cy = y + 40;
-    // 黄道中心共面线
     ctx.strokeStyle = ec.type !== 'none' ? '#4ade80' : 'rgba(248, 250, 252, 0.35)';
     ctx.lineWidth = 1.4;
     ctx.setLineDash([4, 4]);
@@ -2054,7 +3850,6 @@ class ShadowEclipseLabGame {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // 侧视太阳 & 地球
     ctx.fillStyle = '#fbbf24';
     ctx.beginPath();
     ctx.arc(x + 36, cy, 9, 0, Math.PI * 2);
@@ -2066,7 +3861,6 @@ class ShadowEclipseLabGame {
     ctx.arc(earthSideX, cy, 7, 0, Math.PI * 2);
     ctx.fill();
 
-    // 侧视月球位置（受 alignmentOffsetDeg 上下偏移）
     const rad = (ec.moonAngleDeg * Math.PI) / 180;
     const moonSideX = earthSideX - Math.cos(rad) * 78;
     const moonSideY = cy + (ec.alignmentOffsetDeg / 15) * 17;
@@ -2090,7 +3884,6 @@ class ShadowEclipseLabGame {
   }
 
   renderSolarEclipseTelescope(ctx, cx, cy, scopeR, ec) {
-    // 日全食或较暗时浮现白昼星辰
     if (ec.skyDarkness > 0.45) {
       ctx.save();
       ctx.globalAlpha = clamp((ec.skyDarkness - 0.45) * 1.8, 0, 1);
@@ -2099,7 +3892,6 @@ class ShadowEclipseLabGame {
     }
 
     const sunR = 40;
-    // 日全食梦幻白色日冕与放射光丝！
     if (ec.type === 'totalSolar') {
       ctx.save();
       const corona = ctx.createRadialGradient(cx, cy, sunR * 0.9, cx, cy, scopeR * 0.95);
@@ -2112,7 +3904,6 @@ class ShadowEclipseLabGame {
       ctx.arc(cx, cy, scopeR * 0.95, 0, Math.PI * 2);
       ctx.fill();
 
-      // 日冕流线
       const pulse = this.reducedMotion ? 0 : Math.sin(this.time * 2.4) * 3;
       ctx.strokeStyle = 'rgba(224, 242, 254, 0.45)';
       ctx.lineWidth = 2;
@@ -2127,7 +3918,6 @@ class ShadowEclipseLabGame {
       ctx.restore();
     }
 
-    // 太阳本体
     const sunGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, sunR + 10);
     sunGrad.addColorStop(0, '#fffbeb');
     sunGrad.addColorStop(0.75, '#fde047');
@@ -2143,7 +3933,6 @@ class ShadowEclipseLabGame {
     ctx.arc(cx, cy, sunR, 0, Math.PI * 2);
     ctx.fill();
 
-    // 黑色月球遮挡圆盘（确保视觉偏移与日全食/日环食/日偏食/无食象物理判据完全一致）
     let signedAngle = ec.moonAngleDeg;
     if (signedAngle > 180) signedAngle -= 360;
     const moonR = ec.type === 'totalSolar'
@@ -2177,7 +3966,6 @@ class ShadowEclipseLabGame {
     ctx.arc(cx + dx, cy + dy, moonR, 0, Math.PI * 2);
     ctx.fill();
 
-    // 日全食钻石环闪耀星芒
     if (ec.type === 'totalSolar') {
       const glintA = -Math.PI / 4;
       const gx = cx + Math.cos(glintA) * (sunR + 1);
@@ -2192,7 +3980,6 @@ class ShadowEclipseLabGame {
       ctx.fill();
     }
 
-    // 日环食金色光环外焰强调
     if (ec.type === 'annularSolar') {
       ctx.strokeStyle = '#fde047';
       ctx.lineWidth = 2.4;
@@ -2205,7 +3992,6 @@ class ShadowEclipseLabGame {
   renderLunarEclipseTelescope(ctx, cx, cy, scopeR, ec) {
     this.drawScopeStars(ctx, cx, cy, scopeR);
 
-    // 地球本影圆形阴影区域示意（位于望远镜正中）
     const umbraR = 54;
     ctx.save();
     ctx.fillStyle = 'rgba(127, 29, 29, 0.22)';
@@ -2223,7 +4009,6 @@ class ShadowEclipseLabGame {
     ctx.fillText('地球本影圈', cx, cy - umbraR - 6);
     ctx.restore();
 
-    // 月球相对地球本影中心的位置（与 totalLunar / none 判据精确匹配）
     const angleDiff = ec.moonAngleDeg - 180;
     const moonR = 32;
     let dx = clamp(angleDiff * 6.0, -scopeR - 24, scopeR + 24);
@@ -2244,7 +4029,6 @@ class ShadowEclipseLabGame {
     const my = cy + dy;
 
     if (ec.type === 'totalLunar') {
-      // 红月亮（古铜红大气折射辉光）
       ctx.save();
       const bloodHalo = ctx.createRadialGradient(mx, my, moonR * 0.5, mx, my, moonR * 1.55);
       bloodHalo.addColorStop(0, 'rgba(239, 68, 68, 0.65)');
@@ -2263,7 +4047,6 @@ class ShadowEclipseLabGame {
       ctx.arc(mx, my, moonR, 0, Math.PI * 2);
       ctx.fill();
 
-      // 月面环形山暗纹
       ctx.save();
       ctx.beginPath();
       ctx.arc(mx, my, moonR, 0, Math.PI * 2);
@@ -2277,7 +4060,6 @@ class ShadowEclipseLabGame {
       ctx.restore();
       ctx.restore();
     } else {
-      // 洁白明亮满月
       this.drawAccurateLunarDisc(ctx, mx, my, moonR, 180);
     }
   }
@@ -2286,19 +4068,17 @@ class ShadowEclipseLabGame {
   drawSpaceBackdrop(ctx) {
     const bg = ctx.createLinearGradient(0, 0, W, H);
     bg.addColorStop(0, '#030712');
-    bg.addColorStop(0.55, '#0f172a');
-    bg.addColorStop(1, '#1e1b4b');
+    bg.addColorStop(0.55, '#0b1322');
+    bg.addColorStop(1, '#171d38');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
-    // 柔和星云晕染
-    const neb = ctx.createRadialGradient(220, 190, 20, 220, 190, 230);
-    neb.addColorStop(0, 'rgba(79, 70, 229, 0.16)');
+    const neb = ctx.createRadialGradient(220, 190, 20, 220, 190, 240);
+    neb.addColorStop(0, 'rgba(56, 189, 248, 0.12)');
     neb.addColorStop(1, 'rgba(15, 23, 42, 0)');
     ctx.fillStyle = neb;
     ctx.fillRect(0, 0, W, H);
 
-    // 闪烁星辰
     for (const st of STARS) {
       const twinkle = this.reducedMotion ? 0.72 : 0.45 + 0.45 * Math.sin(this.time * 1.9 + st.phase);
       ctx.fillStyle = `rgba(248, 250, 252, ${twinkle.toFixed(2)})`;
@@ -2310,17 +4090,17 @@ class ShadowEclipseLabGame {
 
   drawPanelCard(ctx, x, y, w, h, title) {
     ctx.save();
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.46)';
-    ctx.strokeStyle = 'rgba(129, 140, 248, 0.36)';
-    ctx.lineWidth = 1.5;
-    roundRectPath(ctx, x, y, w, h, 14);
+    ctx.fillStyle = 'rgba(11, 19, 34, 0.56)';
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.32)';
+    ctx.lineWidth = 1.4;
+    roundRectPath(ctx, x, y, w, h, 12);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#e0e7ff';
-    ctx.font = 'bold 12px -apple-system, sans-serif';
+    ctx.fillStyle = '#e0f2fe';
+    ctx.font = 'bold 11.5px -apple-system, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(title, x + w / 2, y + 21);
+    ctx.fillText(title, x + w / 2, y + 20, w - 16);
     ctx.restore();
   }
 
@@ -2337,7 +4117,6 @@ class ShadowEclipseLabGame {
     ctx.arc(x - 10, cy, 72, -Math.PI / 2, Math.PI / 2);
     ctx.fill();
 
-    // 太阳文字标
     ctx.fillStyle = '#fef08a';
     ctx.font = 'bold 11px -apple-system, sans-serif';
     ctx.textAlign = 'left';
@@ -2353,7 +4132,6 @@ class ShadowEclipseLabGame {
         ctx.moveTo(x + 14, ry);
         ctx.lineTo(x + 74, ry);
         ctx.stroke();
-        // 小箭头
         ctx.beginPath();
         ctx.moveTo(x + 76, ry);
         ctx.lineTo(x + 68, ry - 4);
@@ -2367,7 +4145,6 @@ class ShadowEclipseLabGame {
 
   drawEarthSphere(ctx, x, y, r) {
     ctx.save();
-    // 大气光晕
     const halo = ctx.createRadialGradient(x, y, r * 0.85, x, y, r * 1.4);
     halo.addColorStop(0, 'rgba(56, 189, 248, 0.45)');
     halo.addColorStop(1, 'rgba(56, 189, 248, 0)');
@@ -2380,11 +4157,9 @@ class ShadowEclipseLabGame {
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.clip();
 
-    // 海洋底色
     ctx.fillStyle = '#0284c7';
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
 
-    // 陆地斑块
     ctx.fillStyle = '#22c55e';
     ctx.beginPath();
     ctx.ellipse(x - r * 0.35, y - r * 0.2, r * 0.36, r * 0.24, -0.3, 0, Math.PI * 2);
@@ -2392,7 +4167,6 @@ class ShadowEclipseLabGame {
     ctx.ellipse(x + r * 0.34, y - r * 0.08, r * 0.3, r * 0.34, 0.1, 0, Math.PI * 2);
     ctx.fill();
 
-    // 右半边夜半球阴影（阳光来自左侧）
     ctx.fillStyle = 'rgba(2, 6, 23, 0.72)';
     ctx.fillRect(x, y - r, r, r * 2);
 
@@ -2424,10 +4198,8 @@ class ShadowEclipseLabGame {
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.clip();
 
-    // 左半边被太阳照亮（永远朝左！）
     ctx.fillStyle = '#fef9c3';
     ctx.fillRect(x - r, y - r, r, r * 2);
-    // 右半边背向太阳（暗面）
     ctx.fillStyle = '#1e293b';
     ctx.fillRect(x, y - r, r, r * 2);
     ctx.restore();
@@ -2441,14 +4213,13 @@ class ShadowEclipseLabGame {
 
   drawTelescopeFrame(ctx, cx, cy, r, bgColor) {
     ctx.save();
-    // 金属望远镜外圈
     const rim = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
-    rim.addColorStop(0, '#818cf8');
+    rim.addColorStop(0, '#38bdf8');
     rim.addColorStop(0.5, '#312e81');
     rim.addColorStop(1, '#f59e0b');
     ctx.fillStyle = rim;
     ctx.beginPath();
-    ctx.arc(cx, cy, r + 5, 0, Math.PI * 2);
+    ctx.arc(cx, cy, r + 4, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = bgColor;
@@ -2456,7 +4227,6 @@ class ShadowEclipseLabGame {
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
 
-    // 淡十字瞄准刻度
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -2471,7 +4241,7 @@ class ShadowEclipseLabGame {
   drawScopeStars(ctx, cx, cy, r) {
     for (let i = 0; i < 24; i++) {
       const a = i * 2.39996;
-      const dist = ((i * 37) % 100) / 100 * (r - 8);
+      const dist = (((i * 37) % 100) / 100) * (r - 8);
       const sx = cx + Math.cos(a) * dist;
       const sy = cy + Math.sin(a) * dist;
       ctx.fillStyle = 'rgba(248, 250, 252, 0.75)';
@@ -2481,21 +4251,13 @@ class ShadowEclipseLabGame {
     }
   }
 
-  /**
-   * 精确渲染任意公转角（0..360°）对应的真实 3D 球面月相（含晨昏线椭圆与环形山质感）：
-   * - 0° 新月（全暗）
-   * - 90° 上弦月（右半亮）
-   * - 180° 满月（全亮）
-   * - 270° 下弦月（左半亮）
-   */
   drawAccurateLunarDisc(ctx, cx, cy, r, orbitAngleDeg) {
     const angle = normalizeAngleDeg(orbitAngleDeg);
     const rad = (angle * Math.PI) / 180;
-    const c = Math.cos(rad); // +1 at 0°, 0 at 90°/270°, -1 at 180°
+    const c = Math.cos(rad);
     const illum = (1 - c) / 2;
 
     ctx.save();
-    // 月晕微光（随亮面增大而增强）
     if (illum > 0.05) {
       const halo = ctx.createRadialGradient(cx, cy, r * 0.8, cx, cy, r * 1.48);
       halo.addColorStop(0, `rgba(254, 249, 195, ${(0.34 * illum).toFixed(2)})`);
@@ -2506,13 +4268,11 @@ class ShadowEclipseLabGame {
       ctx.fill();
     }
 
-    // 1. 暗面底盘（带微弱地球反照光）
     ctx.fillStyle = '#141c33';
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
 
-    // 暗面微弱环形山
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -2525,7 +4285,6 @@ class ShadowEclipseLabGame {
     }
     ctx.restore();
 
-    // 2. 精确被照亮区域路径（64 段参数曲线闭合，全 360° 无缝丝滑！）
     if (illum > 0.002) {
       ctx.save();
       ctx.beginPath();
@@ -2533,7 +4292,6 @@ class ShadowEclipseLabGame {
       const isWaxing = angle > 0 && angle <= 180;
       const limbSign = isWaxing ? 1 : -1;
 
-      // 沿明亮外缘从顶部 (-pi/2) 到 底部 (+pi/2)
       for (let i = 0; i <= steps; i++) {
         const t = -Math.PI / 2 + (i / steps) * Math.PI;
         const px = cx + limbSign * r * Math.cos(t);
@@ -2541,7 +4299,6 @@ class ShadowEclipseLabGame {
         if (i === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       }
-      // 沿椭圆晨昏线从底部 (+pi/2) 返回顶部 (-pi/2)
       for (let i = steps; i >= 0; i--) {
         const t = -Math.PI / 2 + (i / steps) * Math.PI;
         const px = cx + limbSign * r * c * Math.cos(t);
@@ -2551,7 +4308,6 @@ class ShadowEclipseLabGame {
       ctx.closePath();
       ctx.clip();
 
-      // 月球明亮表面渐变
       const litGrad = ctx.createRadialGradient(cx - r * 0.18, cy - r * 0.2, r * 0.1, cx, cy, r * 1.05);
       litGrad.addColorStop(0, '#fffef2');
       litGrad.addColorStop(0.65, '#fef3c7');
@@ -2559,7 +4315,6 @@ class ShadowEclipseLabGame {
       ctx.fillStyle = litGrad;
       ctx.fillRect(cx - r - 2, cy - r - 2, r * 2 + 4, r * 2 + 4);
 
-      // 亮面月海与环形山
       for (const cr of MOON_CRATERS) {
         ctx.fillStyle = `rgba(148, 130, 96, ${cr.alpha})`;
         ctx.beginPath();
@@ -2569,7 +4324,6 @@ class ShadowEclipseLabGame {
       ctx.restore();
     }
 
-    // 淡边缘轮廓（保证新月在深空中也清晰可见轮廓）
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.36)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();

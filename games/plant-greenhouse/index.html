@@ -1,9 +1,10 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-lab-theme="bench">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>植物光合温室 - 种子萌发、光合作用与生命科学实验室</title>
+  <title>植物光合温室 - 种子萌发、光合作用、昼夜光谱与气孔显微实验室</title>
+  <link rel="stylesheet" href="/portal/lab-kit/lab-kit.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -17,13 +18,13 @@
   </header>
 
   <main class="container">
-    <!-- 3 大篇章 + 自由实验台导航 -->
+    <!-- 3 大篇章 + 专业实验台与自由沙盒导航 -->
     <nav id="chapter-strip" class="chapter-strip" aria-label="篇章与自由实验台导航"></nav>
     <!-- 当前篇章 4 关直选 / 沙盒预设 -->
     <nav id="level-strip" class="level-strip" aria-label="关卡与实验预设直选"></nav>
 
     <section class="workspace">
-      <!-- 左侧玻璃温室实验舞台 -->
+      <!-- 左侧智能生态玻璃温室实验舞台 -->
       <div class="stage-card">
         <div class="question-bar">
           <div id="question-text" class="question-text">正在布置植物光合温室实验台...</div>
@@ -35,206 +36,369 @@
 
         <div class="canvas-frame">
           <canvas id="stage-canvas" width="640" height="380" role="img" aria-label="植物光合温室实时生命科学实验画布"></canvas>
+          <span id="canvas-drag-hint" class="canvas-hint-chip" hidden>✋ 拖动顶部太阳灯观察向光弯曲 · 点击叶片聚焦气孔显微</span>
         </div>
 
         <div class="stage-tools">
-          <button id="microscope-toggle-btn" class="pill-btn active" type="button" aria-pressed="true" hidden>🔬 叶绿体微观窗：开</button>
+          <div class="stage-tool-btns">
+            <button id="microscope-toggle-btn" class="pill-btn active" type="button" aria-pressed="true" hidden>🔬 叶绿体窗：开</button>
+            <button id="stomata-toggle-btn" class="pill-btn" type="button" aria-pressed="false" hidden>🔎 气孔显微：关</button>
+          </div>
           <div class="status-pills">
             <span id="status-badge-1" class="status-pill state-idle">🌱 温室就绪</span>
             <span id="status-badge-2" class="status-pill teal-pill">💧 等待观察</span>
             <span id="status-badge-3" class="status-pill warm-pill">☀️ 阳光温室</span>
           </div>
         </div>
+
+        <!-- 仿真时间控制、倍速、单步、定格对照曲线与叶片生态探针 -->
+        <div id="timebar-mount"></div>
+
+        <!-- 非阻塞 POE 先猜一猜假设验证条 -->
+        <div id="predict-mount"></div>
       </div>
 
-      <!-- 右侧温室实验控制台 -->
+      <!-- 右侧三标签精密生态实验控制台 -->
       <aside class="control-card">
-        <div class="controls-header">
-          <h2 class="panel-title">🎛️ 温室实验台</h2>
-          <span class="shortcut-tip">←/→ 调节 · M 微观窗 · Enter 验证</span>
-        </div>
+        <div id="rail-tabs-mount"></div>
 
-        <div class="controls-stack">
-          <!-- 自由实验台切换：萌发对照 / 光合温室 / 授粉与种子旅行 -->
-          <div id="ctrl-sandbox-bench" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🧪 实验台切换</span>
-              <span id="sandbox-bench-val" class="ctrl-val">光合叶绿体温室</span>
-            </div>
-            <div class="seg-group two" role="group" aria-label="选择自由实验台场景">
-              <button id="bench-germination-btn" class="seg-btn" type="button" data-bench="germination">🌱 双杯萌发</button>
-              <button id="bench-photo-btn" class="seg-btn active" type="button" data-bench="photosynthesis">🌿 光合温室</button>
-              <button id="bench-pollination-btn" class="seg-btn" type="button" data-bench="pollination">🐝 蜜蜂授粉</button>
-              <button id="bench-travel-btn" class="seg-btn" type="button" data-bench="travel">🪂 种子旅行</button>
-            </div>
+        <!-- 标签页 1：温室操控 -->
+        <div id="rail-pane-control" class="lk-rail-pane">
+          <div class="controls-header">
+            <h2 class="panel-title">🎛️ 智慧温室控制台</h2>
+            <span class="shortcut-tip">←/→ 调节 · M 显微 · Space 暂停</span>
           </div>
 
-          <!-- 篇章一：A/B 双绿豆培育杯控制变量台 -->
-          <div id="ctrl-germination" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🧪 A / B 双绿豆对照培育杯</span>
-              <span id="diff-var-badge" class="ctrl-val">两杯条件相同</span>
-            </div>
-            <div id="cup-cards-grid" class="cup-grid"></div>
-          </div>
-
-          <!-- 篇章二：太阳灯调节 -->
-          <div id="ctrl-photo-light" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <label for="light-slider" class="ctrl-label">☀️ 太阳灯强度</label>
-              <span id="light-val" class="ctrl-val warm-val">80%</span>
-            </div>
-            <div class="slider-row">
-              <button id="light-dec" class="step-btn" type="button" aria-label="减弱阳光">-10</button>
-              <input id="light-slider" class="lab-slider light-slider" type="range" min="0" max="100" step="1" value="80">
-              <button id="light-inc" class="step-btn" type="button" aria-label="增强阳光">+10</button>
-            </div>
-          </div>
-
-          <!-- 篇章二：浇水壶湿度调节 -->
-          <div id="ctrl-photo-water" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <label for="water-slider" class="ctrl-label">💧 浇水壶土壤湿度</label>
-              <span id="water-val" class="ctrl-val blue-val">80%</span>
-            </div>
-            <div class="slider-row">
-              <button id="water-dec" class="step-btn" type="button" aria-label="减少浇水">-10</button>
-              <input id="water-slider" class="lab-slider water-slider" type="range" min="0" max="100" step="1" value="80">
-              <button id="water-inc" class="step-btn" type="button" aria-label="增加浇水">+10</button>
-            </div>
-          </div>
-
-          <!-- 篇章二：CO₂ 气阀浓度调节 -->
-          <div id="ctrl-photo-co2" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <label for="co2-slider" class="ctrl-label">💨 二氧化碳 (CO₂) 气阀</label>
-              <span id="co2-val" class="ctrl-val teal-val">80%</span>
-            </div>
-            <div class="slider-row">
-              <button id="co2-dec" class="step-btn" type="button" aria-label="减少二氧化碳">-10</button>
-              <input id="co2-slider" class="lab-slider co2-slider" type="range" min="0" max="100" step="1" value="80">
-              <button id="co2-inc" class="step-btn" type="button" aria-label="增加二氧化碳">+10</button>
-            </div>
-          </div>
-
-          <!-- 篇章二：温室空调温度调节 -->
-          <div id="ctrl-photo-temp" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <label for="temp-slider" class="ctrl-label">🌡️ 温室空调温度</label>
-              <span id="temp-val" class="ctrl-val temp-val">25℃</span>
-            </div>
-            <div class="slider-row">
-              <button id="temp-dec" class="step-btn" type="button" aria-label="降低温室温度">-5℃</button>
-              <input id="temp-slider" class="lab-slider temp-slider" type="range" min="0" max="50" step="1" value="25">
-              <button id="temp-inc" class="step-btn" type="button" aria-label="升高温室温度">+5℃</button>
-            </div>
-            <div class="scale-labels">
-              <span>❄️ 0℃ 严寒</span>
-              <span>🌤️ 25℃ 温和</span>
-              <span>🔥 50℃ 酷热</span>
-            </div>
-          </div>
-
-          <!-- 篇章三：向光性太阳灯方位切换 -->
-          <div id="ctrl-light-side" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🌻 移动窗台太阳灯位置</span>
-              <span id="light-side-val" class="ctrl-val warm-val">正上方天窗</span>
-            </div>
-            <div class="seg-group" role="group" aria-label="窗台阳光方向">
-              <button id="side-left-btn" class="seg-btn" type="button" data-side="left">⬅️ 左侧窗台</button>
-              <button id="side-top-btn" class="seg-btn active" type="button" data-side="top">⬆️ 正上方</button>
-              <button id="side-right-btn" class="seg-btn" type="button" data-side="right">➡️ 右侧窗台</button>
-            </div>
-            <div id="light-side-note" class="mini-telemetry-line">阳光从正上方均匀照射，茎笔直向上生长</div>
-          </div>
-
-          <!-- 篇章三：植物器官结构分工配对 -->
-          <div id="ctrl-organs" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🌿 植物器官分工配对（点击画布可观察）</span>
-              <span id="organ-progress-val" class="ctrl-val">0 / 4 已配对</span>
-            </div>
-            <div id="organ-match-list" class="organ-match-list"></div>
-          </div>
-
-          <!-- 篇章三：小蜜蜂授粉控制台 -->
-          <div id="ctrl-bee" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🐝 指挥小蜜蜂传粉结果</span>
-              <span id="bee-status-val" class="ctrl-val warm-val">已结 0 / 3 颗果</span>
-            </div>
-            <div class="bee-action-row">
-              <button id="bee-stamen-btn" class="bee-primary-btn" type="button">🌼 ① 飞去雄蕊采花粉</button>
-              <button id="bee-pistil-btn" class="bee-secondary-btn" type="button">🌺 ② 飞去雌蕊送花粉</button>
-            </div>
-            <div id="bee-hint-line" class="mini-telemetry-line">也可以直接点击画布上的金色雄蕊和中央雌蕊哦！</div>
-            <div id="fruit-progress-dots" class="fruit-dots" aria-hidden="true"></div>
-          </div>
-
-          <!-- 篇章三：种子旅行传播实验 -->
-          <div id="ctrl-dispersal" class="control-group" hidden>
-            <div class="ctrl-label-row">
-              <span class="ctrl-label">🪂 选择种子并送上天然交通工具</span>
-              <span id="dispersal-progress-val" class="ctrl-val">0 / 4 已出发</span>
-            </div>
-            <div id="seed-tabs" class="seed-grid" role="group" aria-label="选择要观察的植物种子"></div>
-            <div id="seed-trait-box" class="mini-telemetry-line">观察种子特点，选择最合适的传播方式！</div>
-            <div id="dispersal-method-grid" class="seg-group two" role="group" aria-label="选择种子传播方式"></div>
-          </div>
-
-          <!-- 科学结论选择题 -->
-          <div id="ctrl-choice" class="control-group choice-group" hidden>
-            <div class="ctrl-label-row">
-              <span id="choice-title" class="ctrl-label">🔎 选出正确的科学结论</span>
-            </div>
-            <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学结论选项"></div>
-          </div>
-
-          <!-- 自由实验台实时光合数据仪表盘 -->
-          <div id="sandbox-telemetry" class="sandbox-telemetry" hidden>
-            <div class="tele-grid">
-              <div class="tele-item">
-                <span class="tele-k">⚡ 光合速率</span>
-                <strong id="tele-rate" class="tele-v green">0%</strong>
+          <div class="controls-stack">
+            <!-- 自由实验台切换：6 大生态实验装置 -->
+            <div id="ctrl-sandbox-bench" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🧪 精密生态实验台切换</span>
+                <span id="sandbox-bench-val" class="ctrl-val">光合叶绿体温室</span>
               </div>
-              <div class="tele-item">
-                <span class="tele-k">🫧 氧气气泡</span>
-                <strong id="tele-o2" class="tele-v blue">0.0 泡/秒</strong>
-              </div>
-              <div class="tele-item">
-                <span class="tele-k">🍬 养分合成</span>
-                <strong id="tele-glucose" class="tele-v amber">0.00 /分</strong>
-              </div>
-              <div class="tele-item">
-                <span class="tele-k">🔍 当前短板</span>
-                <strong id="tele-limit" class="tele-v teal">无短板</strong>
+              <div class="seg-group bench-grid" role="group" aria-label="选择自由实验台场景">
+                <button id="bench-germination-btn" class="seg-btn" type="button" data-bench="germination">🌱 双杯萌发</button>
+                <button id="bench-photo-btn" class="seg-btn active" type="button" data-bench="photosynthesis">🌿 光合温室</button>
+                <button id="bench-diurnal-btn" class="seg-btn" type="button" data-bench="diurnal">🌗 24h昼夜光谱</button>
+                <button id="bench-stomata-btn" class="seg-btn" type="button" data-bench="stomata">🔬 气孔显微蒸腾</button>
+                <button id="bench-pollination-btn" class="seg-btn" type="button" data-bench="pollination">🐝 蜜蜂授粉</button>
+                <button id="bench-travel-btn" class="seg-btn" type="button" data-bench="travel">🪂 种子旅行</button>
               </div>
             </div>
+
+            <!-- 24 小时昼夜循环时钟控制（24h 昼夜与光谱温室） -->
+            <div id="ctrl-diurnal" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <label for="hour-slider" class="ctrl-label">🕒 24小时昼夜时间轴</label>
+                <span id="hour-val" class="ctrl-val warm-val">☀️ 12:00 正午</span>
+              </div>
+              <div class="slider-row">
+                <button id="hour-dec" class="step-btn" type="button" aria-label="回退 1 小时">-1h</button>
+                <input id="hour-slider" class="lab-slider light-slider" type="range" min="0" max="24" step="0.25" value="12">
+                <button id="hour-inc" class="step-btn" type="button" aria-label="前进 1 小时">+1h</button>
+              </div>
+              <div class="scale-labels">
+                <span>🌙 00:00 午夜</span>
+                <span>🌅 06:30 黎明</span>
+                <span>☀️ 12:00 正午</span>
+                <span>🌇 18:30 黄昏</span>
+                <span>🌙 24:00</span>
+              </div>
+              <div class="diurnal-quick-row">
+                <button id="hour-preset-night" class="mini-btn" type="button" data-hour="2">🌙 深夜 02:00</button>
+                <button id="hour-preset-dawn" class="mini-btn" type="button" data-hour="6.5">🌅 补偿点</button>
+                <button id="hour-preset-noon" class="mini-btn" type="button" data-hour="12">☀️ 正午 12:00</button>
+                <button id="diurnal-auto-btn" class="mini-btn active" type="button" aria-pressed="true">⏱ 自动走时：开</button>
+              </div>
+              <div id="diurnal-phase-line" class="mini-telemetry-line">☀️ 白天 · 光合 &gt; 呼吸（净释放 O₂、吸收 CO₂）</div>
+            </div>
+
+            <!-- 补光灯光谱波长控制（白/红/蓝/绿） -->
+            <div id="ctrl-spectrum" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🌈 植物补光灯光谱波长</span>
+                <span id="spectrum-val" class="ctrl-val warm-val">白光 400–700nm · 100%</span>
+              </div>
+              <div class="seg-group four-spec" role="group" aria-label="选择补光灯光谱颜色">
+                <button id="spec-white-btn" class="seg-btn spec-btn active" type="button" data-color="white">☀️ 白光</button>
+                <button id="spec-red-btn" class="seg-btn spec-btn" type="button" data-color="red">🔴 红 660nm</button>
+                <button id="spec-blue-btn" class="seg-btn spec-btn" type="button" data-color="blue">🔵 蓝 450nm</button>
+                <button id="spec-green-btn" class="seg-btn spec-btn" type="button" data-color="green">🟢 绿 530nm</button>
+              </div>
+              <div id="spectrum-note" class="mini-telemetry-line">太阳白光包含红光与蓝紫光等全波段光能，叶绿素吸收最充分！</div>
+            </div>
+
+            <!-- 气孔显微快捷情境按钮 -->
+            <div id="ctrl-stomata-presets" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🔬 气孔保卫细胞实验情境</span>
+                <span id="stomata-status-val" class="ctrl-val teal-val">气孔大开 · 86%</span>
+              </div>
+              <div class="seg-group two" role="group" aria-label="气孔快速测试情境">
+                <button id="stomata-preset-moist" class="seg-btn" type="button" data-stomata-preset="moist">☀️ 湿润晴天（大开）</button>
+                <button id="stomata-preset-drought" class="seg-btn" type="button" data-stomata-preset="drought">🏜️ 极度干旱（闭孔）</button>
+                <button id="stomata-preset-dark" class="seg-btn" type="button" data-stomata-preset="dark">🌑 深夜黑暗（闭孔）</button>
+                <button id="stomata-preset-hot" class="seg-btn" type="button" data-stomata-preset="hot">🔥 45℃ 酷热午休</button>
+              </div>
+              <div id="stomata-note-line" class="mini-telemetry-line">保卫细胞吸水膨胀弯曲，张开气孔吐出水蒸气与 O₂、吸入 CO₂！</div>
+            </div>
+
+            <!-- 篇章一：A/B 双绿豆培育杯控制变量台 -->
+            <div id="ctrl-germination" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🧪 A / B 双绿豆对照培育杯</span>
+                <span id="diff-var-badge" class="ctrl-val">两杯条件相同</span>
+              </div>
+              <div id="cup-cards-grid" class="cup-grid"></div>
+            </div>
+
+            <!-- 篇章二：太阳灯调节 -->
+            <div id="ctrl-photo-light" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <label for="light-slider" class="ctrl-label">☀️ 太阳灯强度</label>
+                <span id="light-val" class="ctrl-val warm-val">80%</span>
+              </div>
+              <div class="slider-row">
+                <button id="light-dec" class="step-btn" type="button" aria-label="减弱阳光">-10</button>
+                <input id="light-slider" class="lab-slider light-slider" type="range" min="0" max="100" step="1" value="80">
+                <button id="light-inc" class="step-btn" type="button" aria-label="增强阳光">+10</button>
+              </div>
+            </div>
+
+            <!-- 篇章二：浇水壶湿度调节 -->
+            <div id="ctrl-photo-water" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <label for="water-slider" class="ctrl-label">💧 浇水壶土壤湿度</label>
+                <span id="water-val" class="ctrl-val blue-val">80%</span>
+              </div>
+              <div class="slider-row">
+                <button id="water-dec" class="step-btn" type="button" aria-label="减少浇水">-10</button>
+                <input id="water-slider" class="lab-slider water-slider" type="range" min="0" max="100" step="1" value="80">
+                <button id="water-inc" class="step-btn" type="button" aria-label="增加浇水">+10</button>
+              </div>
+            </div>
+
+            <!-- 篇章二：CO₂ 气阀浓度调节 -->
+            <div id="ctrl-photo-co2" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <label for="co2-slider" class="ctrl-label">💨 二氧化碳 (CO₂) 气阀</label>
+                <span id="co2-val" class="ctrl-val teal-val">80%</span>
+              </div>
+              <div class="slider-row">
+                <button id="co2-dec" class="step-btn" type="button" aria-label="减少二氧化碳">-10</button>
+                <input id="co2-slider" class="lab-slider co2-slider" type="range" min="0" max="100" step="1" value="80">
+                <button id="co2-inc" class="step-btn" type="button" aria-label="增加二氧化碳">+10</button>
+              </div>
+            </div>
+
+            <!-- 篇章二：温室空调温度调节 -->
+            <div id="ctrl-photo-temp" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <label for="temp-slider" class="ctrl-label">🌡️ 温室空调温度</label>
+                <span id="temp-val" class="ctrl-val temp-val">25℃</span>
+              </div>
+              <div class="slider-row">
+                <button id="temp-dec" class="step-btn" type="button" aria-label="降低温室温度">-5℃</button>
+                <input id="temp-slider" class="lab-slider temp-slider" type="range" min="0" max="50" step="1" value="25">
+                <button id="temp-inc" class="step-btn" type="button" aria-label="升高温室温度">+5℃</button>
+              </div>
+              <div class="scale-labels">
+                <span>❄️ 0℃ 严寒</span>
+                <span>🌤️ 25℃ 温和</span>
+                <span>🔥 50℃ 酷热</span>
+              </div>
+            </div>
+
+            <!-- 篇章三：向光性太阳灯方位切换 -->
+            <div id="ctrl-light-side" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🌻 移动窗台太阳灯位置（亦可直接拖画布太阳灯）</span>
+                <span id="light-side-val" class="ctrl-val warm-val">正上方天窗</span>
+              </div>
+              <div class="seg-group" role="group" aria-label="窗台阳光方向">
+                <button id="side-left-btn" class="seg-btn" type="button" data-side="left">⬅️ 左侧窗台</button>
+                <button id="side-top-btn" class="seg-btn active" type="button" data-side="top">⬆️ 正上方</button>
+                <button id="side-right-btn" class="seg-btn" type="button" data-side="right">➡️ 右侧窗台</button>
+              </div>
+              <div id="light-side-note" class="mini-telemetry-line">阳光从正上方均匀照射，茎笔直向上生长</div>
+            </div>
+
+            <!-- 篇章三：植物器官结构分工配对 -->
+            <div id="ctrl-organs" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🌿 植物器官分工配对（点击画布可观察）</span>
+                <span id="organ-progress-val" class="ctrl-val">0 / 4 已配对</span>
+              </div>
+              <div id="organ-match-list" class="organ-match-list"></div>
+            </div>
+
+            <!-- 篇章三：小蜜蜂授粉控制台 -->
+            <div id="ctrl-bee" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🐝 指挥小蜜蜂传粉结果</span>
+                <span id="bee-status-val" class="ctrl-val warm-val">已结 0 / 3 颗果</span>
+              </div>
+              <div class="bee-action-row">
+                <button id="bee-stamen-btn" class="bee-primary-btn" type="button">🌼 ① 飞去雄蕊采花粉</button>
+                <button id="bee-pistil-btn" class="bee-secondary-btn" type="button">🌺 ② 飞去雌蕊送花粉</button>
+              </div>
+              <div id="bee-hint-line" class="mini-telemetry-line">也可以直接点击画布上的金色雄蕊和中央雌蕊哦！</div>
+              <div id="fruit-progress-dots" class="fruit-dots" aria-hidden="true"></div>
+            </div>
+
+            <!-- 篇章三：种子旅行传播实验 -->
+            <div id="ctrl-dispersal" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🪂 选择种子并送上天然交通工具</span>
+                <span id="dispersal-progress-val" class="ctrl-val">0 / 4 已出发</span>
+              </div>
+              <div id="seed-tabs" class="seed-grid" role="group" aria-label="选择要观察的植物种子"></div>
+              <div id="seed-trait-box" class="mini-telemetry-line">观察种子特点，选择最合适的传播方式！</div>
+              <div id="dispersal-method-grid" class="seg-group two" role="group" aria-label="选择种子传播方式"></div>
+            </div>
+
+            <!-- 科学结论选择题 -->
+            <div id="ctrl-choice" class="control-group choice-group" hidden>
+              <div class="ctrl-label-row">
+                <span id="choice-title" class="ctrl-label">🔎 选出正确的科学结论</span>
+              </div>
+              <div id="choice-list" class="choice-list" role="radiogroup" aria-label="科学结论选项"></div>
+            </div>
+
+            <!-- 高对比度 OLED 实时生态生理数字仪表盘 -->
+            <div id="sandbox-telemetry" class="sandbox-telemetry">
+              <div class="tele-grid six">
+                <div class="tele-item">
+                  <span class="tele-k">🫧 O₂ 净释放</span>
+                  <strong id="tele-o2" class="tele-v blue">+0.0 格/秒</strong>
+                </div>
+                <div class="tele-item">
+                  <span class="tele-k">💨 CO₂ 吸收</span>
+                  <strong id="tele-co2" class="tele-v green">+0.0 格/秒</strong>
+                </div>
+                <div class="tele-item">
+                  <span class="tele-k">🌈 光色波长</span>
+                  <strong id="tele-spectrum" class="tele-v amber">白光 全谱</strong>
+                </div>
+                <div class="tele-item">
+                  <span class="tele-k">💧 蒸腾速率</span>
+                  <strong id="tele-transp" class="tele-v cyan">0.0 mL/h</strong>
+                </div>
+                <div class="tele-item">
+                  <span class="tele-k">🔬 气孔开合度</span>
+                  <strong id="tele-stomata" class="tele-v teal">0% · 闭合</strong>
+                </div>
+                <div class="tele-item">
+                  <span class="tele-k">⚡ 光合 / 短板</span>
+                  <strong id="tele-rate" class="tele-v green">0% · 无短板</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
+
+          <div class="helper-row">
+            <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
+            <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
+          </div>
+
+          <div id="feedback-box" class="feedback-box" aria-live="polite">
+            欢迎进入植物光合温室！动手调节实验条件，观察豆芽萌发、叶绿体氧气泡、24h 昼夜气体与气孔保卫细胞的生命奇迹吧！
+          </div>
+
+          <!-- 过关后展示的科学原理卡 -->
+          <section id="science-card" class="science-card" hidden aria-live="polite">
+            <div class="science-card-head">
+              <span class="science-badge">📘 科学原理卡</span>
+              <strong id="science-title" class="science-title"></strong>
+            </div>
+            <p id="science-body" class="science-body"></p>
+            <div id="science-formula" class="science-formula"></div>
+            <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+          </section>
+        </div>
+
+        <!-- 标签页 2：气体曲线与光谱 + 实验数据记录本 -->
+        <div id="rail-pane-data" class="lk-rail-pane lk-pane-hidden">
+          <div class="chart-mode-bar" role="tablist" aria-label="切换气体曲线或光合作用光谱图">
+            <button id="chart-mode-diurnal-btn" class="chart-mode-btn active" type="button" role="tab" aria-selected="true">📈 24h O₂/CO₂ 气体实时曲线</button>
+            <button id="chart-mode-spectrum-btn" class="chart-mode-btn" type="button" role="tab" aria-selected="false">🌈 红/蓝/绿/白光光合谱柱图</button>
+          </div>
+
+          <div id="diurnal-chart-panel" class="chart-panel">
+            <div id="gas-chart-mount"></div>
+            <div id="gas-chart-note" class="mini-telemetry-line">
+              正午光合 &gt; 呼吸（净释放 O₂、净吸收 CO₂）；深夜仅呼吸（净消耗 O₂、净释放 CO₂）；黎明与黄昏穿过零线光补偿点。
+            </div>
+          </div>
+
+          <div id="spectrum-chart-panel" class="chart-panel" hidden>
+            <div id="spectrum-chart-mount"></div>
+            <div class="spectrum-pill-grid">
+              <button type="button" class="spec-pill blue" data-pick-color="blue"><span>🔵 蓝光 450nm</span><strong>88%</strong></button>
+              <button type="button" class="spec-pill green" data-pick-color="green"><span>🟢 绿光 530nm</span><strong>18% 反射!</strong></button>
+              <button type="button" class="spec-pill red" data-pick-color="red"><span>🔴 红光 660nm</span><strong>92%</strong></button>
+              <button type="button" class="spec-pill white" data-pick-color="white"><span>☀️ 全光谱白光</span><strong>100%</strong></button>
+            </div>
+            <div id="spectrum-chart-note" class="mini-telemetry-line">
+              点击上方光色卡可一键切换温室补光灯：叶绿素强烈吸收红光与蓝紫光，却把绿光反射进我们的眼睛！
+            </div>
+          </div>
+
+          <div id="data-notebook-mount"></div>
+        </div>
+
+        <!-- 标签页 3：气孔显微与昼夜手册 + 已解锁原理卡 -->
+        <div id="rail-pane-guide" class="lk-rail-pane lk-pane-hidden">
+          <div class="guide-oled-card">
+            <div class="guide-card-head">
+              <div class="guide-card-title">🔬 叶片气孔与蒸腾实时生理仪</div>
+              <button id="guide-open-stomata-btn" class="mini-ghost-btn" type="button">🔎 切到气孔显微台</button>
+            </div>
+            <div class="guide-stomata-metrics">
+              <div class="gsm-cell"><span>气孔开合度</span><strong id="guide-aperture-val">86%</strong></div>
+              <div class="gsm-cell"><span>保卫细胞膨压</span><strong id="guide-turgor-val">88%</strong></div>
+              <div class="gsm-cell"><span>蒸腾速率</span><strong id="guide-transp-val">16.5 mL/h</strong></div>
+            </div>
+            <div id="guide-stomata-desc" class="guide-stomata-desc">
+              阳光充足且水分充沛！一对肾形保卫细胞吸水膨胀弯曲，张开气孔吐出水蒸气与 O₂、吸入 CO₂！
+            </div>
+          </div>
+
+          <div class="guide-ref-card">
+            <div class="guide-ref-title">🌗 植物生理核心定律与昼夜公式速查</div>
+            <div class="guide-formula-list">
+              <div class="guide-formula-row">
+                <span class="gf-name">光合作用</span>
+                <code class="gf-eq">光能 + H₂O + CO₂ → 养分 + O₂↑</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">呼吸作用 (24h)</span>
+                <code class="gf-eq">养分 + O₂ → CO₂↑ + H₂O + 能量</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">光补偿点</span>
+                <code class="gf-eq">黎明/黄昏：光合 O₂ = 呼吸 O₂（净值 0）</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">叶绿素光谱</span>
+                <code class="gf-eq">红(92%)·蓝(88%) 强吸收 ｜ 绿(18%) 被反射</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">气孔与蒸腾</span>
+                <code class="gf-eq">明湿吸水张开 · 旱暗失水闭合保水</code>
+              </div>
+            </div>
+          </div>
+
+          <div class="guide-ref-card">
+            <div class="guide-ref-title">📘 已解锁关卡科学原理卡</div>
+            <div id="guide-science-list" class="guide-science-list">
+              <div class="guide-empty">完成任意关卡后，对应的植物生命科学原理卡将自动收录在这里，方便随时复盘！</div>
+            </div>
           </div>
         </div>
-
-        <button id="submit-btn" class="submit-btn" type="button">✅ 验证实验结果</button>
-
-        <div class="helper-row">
-          <button id="hint-btn" class="hint-btn" type="button">💡 科学提示</button>
-          <button id="reset-btn" class="reset-btn" type="button">↺ 重置实验</button>
-        </div>
-
-        <div id="feedback-box" class="feedback-box" aria-live="polite">
-          欢迎进入植物光合温室！动手调节实验条件，观察豆芽萌发、叶绿体氧气泡与植物生长的奇迹吧！
-        </div>
-
-        <!-- 过关后展示的科学原理卡 -->
-        <section id="science-card" class="science-card" hidden aria-live="polite">
-          <div class="science-card-head">
-            <span class="science-badge">📘 科学原理卡</span>
-            <strong id="science-title" class="science-title"></strong>
-          </div>
-          <p id="science-body" class="science-body"></p>
-          <div id="science-formula" class="science-formula"></div>
-          <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
-        </section>
       </aside>
     </section>
   </main>

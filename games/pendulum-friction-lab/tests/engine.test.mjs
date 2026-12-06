@@ -4,11 +4,17 @@ import {
   GRAVITY,
   ROLLING_FRICTION_DIVISOR,
   SURFACES,
+  PLANET_GRAVITIES,
+  PLANET_ORDER,
+  getPlanetGravity,
   computePendulumPeriod,
+  computePendulumEnergy,
+  computeT2LRegression,
   checkControlledPendulumTest,
   computeEffectiveMu,
   computeCartMassKg,
   computeRampRun,
+  computeRampEnergy,
   computeDynamometerPull,
   computeUphillPull,
   evaluateMission,
@@ -283,6 +289,126 @@ test('Pendulum & Friction Mechanics Lab Engine', async (t) => {
     for (const item of VOICE_SCRIPTS) {
       assert.ok(typeof item.key === 'string' && item.key.length > 0);
       assert.ok(typeof item.text === 'string' && item.text.length >= 10);
+    }
+  });
+
+  await t.test('planet gravity presets (Earth/Moon/Mars/Jupiter) scale pendulum period accurately and keep mass independence', () => {
+    assert.deepEqual(PLANET_ORDER, ['earth', 'moon', 'mars', 'jupiter']);
+    assert.ok(Math.abs(PLANET_GRAVITIES.earth.g - 9.81) < 0.02);
+    assert.equal(PLANET_GRAVITIES.moon.g, 1.62);
+    assert.equal(PLANET_GRAVITIES.mars.g, 3.72);
+    assert.equal(PLANET_GRAVITIES.jupiter.g, 24.79);
+    assert.equal(getPlanetGravity('unknown').id, 'earth');
+
+    const earth = computePendulumPeriod({ lengthCm: 50, massG: 100, amplitudeDeg: 10, planetId: 'earth' });
+    const moon = computePendulumPeriod({ lengthCm: 50, massG: 100, amplitudeDeg: 10, planetId: 'moon' });
+    const moonHeavy = computePendulumPeriod({ lengthCm: 50, massG: 200, amplitudeDeg: 10, planetId: 'moon' });
+    const mars = computePendulumPeriod({ lengthCm: 50, massG: 100, amplitudeDeg: 10, planetId: 'mars' });
+    const jupiter = computePendulumPeriod({ lengthCm: 50, massG: 100, amplitudeDeg: 10, planetId: 'jupiter' });
+
+    assert.equal(moon.periodSec, moonHeavy.periodSec);
+    assert.ok(moon.periodSec > mars.periodSec && mars.periodSec > earth.periodSec && earth.periodSec > jupiter.periodSec);
+    assert.ok(Math.abs(moon.periodSec / earth.periodSec - Math.sqrt(9.81 / 1.62)) < 0.01);
+    assert.ok(Math.abs(jupiter.periodSec / earth.periodSec - Math.sqrt(9.81 / 24.79)) < 0.01);
+
+    const gravControlled = checkControlledPendulumTest(
+      { lengthCm: 50, massG: 100, amplitudeDeg: 10, planetId: 'earth' },
+      { lengthCm: 50, massG: 100, amplitudeDeg: 10, planetId: 'moon' },
+      'gravityMs2',
+    );
+    assert.equal(gravControlled.valid, true);
+    assert.equal(gravControlled.periodChanged, true);
+  });
+
+  await t.test('computePendulumEnergy strictly conserves Ek + Ep + Eth = Etotal across phase, damping, and gravity', () => {
+    const peak = computePendulumEnergy({ lengthCm: 50, massG: 100, amplitudeDeg: 20, phase: 0, planetId: 'earth' });
+    assert.equal(peak.kineticJ, 0);
+    assert.equal(peak.speedMs, 0);
+    assert.equal(peak.potentialPct, 100);
+    assert.ok(peak.totalJ > 0);
+
+    const bottom = computePendulumEnergy({ lengthCm: 50, massG: 100, amplitudeDeg: 20, phase: Math.PI / 2, planetId: 'earth' });
+    assert.ok(bottom.potentialJ < 1e-5);
+    assert.equal(bottom.kineticPct, 100);
+    assert.ok(Math.abs(bottom.speedMs - bottom.maxSpeedMs) < 0.002);
+
+    for (const ph of [0.35, 1.05, 2.2, 4.1]) {
+      const e = computePendulumEnergy({
+        lengthCm: 80,
+        massG: 200,
+        amplitudeDeg: 18,
+        phase: ph,
+        planetId: 'mars',
+        thermalFraction: 0.25,
+      });
+      assert.ok(Math.abs((e.kineticJ + e.potentialJ + e.thermalJ) - e.totalJ) < 1e-4);
+      assert.equal(e.thermalPct, 25);
+    }
+
+    const moonPeak = computePendulumEnergy({ lengthCm: 50, massG: 100, amplitudeDeg: 20, phase: 0, planetId: 'moon' });
+    assert.ok(Math.abs(moonPeak.totalJ / peak.totalJ - 1.62 / 9.81) < 0.005);
+  });
+
+  await t.test('computeRampEnergy conserves total energy across idle, ramp, flat, stopped, and stuck states', () => {
+    const baseCfg = { angleDeg: 30, surfaceId: 'wood', loadBlocks: 1, hasWheels: false };
+    const run = computeRampRun(baseCfg);
+
+    const eIdle = computeRampEnergy({ ...baseCfg, stage: 'idle' });
+    assert.equal(eIdle.potentialPct, 100);
+    assert.equal(eIdle.kineticJ, 0);
+    assert.equal(eIdle.thermalJ, 0);
+
+    const eMidRamp = computeRampEnergy({ ...baseCfg, stage: 'ramp', rampProgress: 0.5 });
+    assert.ok(Math.abs((eMidRamp.kineticJ + eMidRamp.potentialJ + eMidRamp.thermalJ) - eMidRamp.totalJ) < 0.002);
+    assert.ok(eMidRamp.kineticJ > 0 && eMidRamp.potentialJ > 0 && eMidRamp.thermalJ > 0);
+
+    const eBottom = computeRampEnergy({ ...baseCfg, stage: 'ramp', rampProgress: 1.0 });
+    assert.equal(eBottom.potentialJ, 0);
+    assert.ok(Math.abs(eBottom.speedMs - run.speedMs) < 0.005);
+
+    const eFlatMid = computeRampEnergy({ ...baseCfg, stage: 'flat', flatDistM: run.slideDistanceM * 0.5 });
+    assert.equal(eFlatMid.potentialJ, 0);
+    assert.ok(Math.abs((eFlatMid.kineticJ + eFlatMid.thermalJ) - eFlatMid.totalJ) < 0.002);
+    assert.ok(eFlatMid.thermalJ > eBottom.thermalJ);
+
+    const eStopped = computeRampEnergy({ ...baseCfg, stage: 'stopped' });
+    assert.equal(eStopped.kineticJ, 0);
+    assert.equal(eStopped.potentialJ, 0);
+    assert.equal(eStopped.thermalPct, 100);
+
+    const eStuck = computeRampEnergy({ angleDeg: 30, surfaceId: 'sandpaper', loadBlocks: 0, hasWheels: false, stage: 'stuck' });
+    assert.equal(eStuck.potentialPct, 100);
+    assert.equal(eStuck.kineticJ, 0);
+  });
+
+  await t.test('computeT2LRegression recovers Galileo straight-line slope and planet gravity', () => {
+    const earthLogs = [25, 50, 75, 100].map((lengthCm) => ({ lengthCm, massG: 100, amplitudeDeg: 5, planetId: 'earth' }));
+    const regEarth = computeT2LRegression(earthLogs, { planetId: 'earth' });
+    assert.equal(regEarth.hasFit, true);
+    assert.equal(regEarth.points.length, 4);
+    assert.ok(regEarth.rSquared > 0.9999);
+    assert.ok(Math.abs(regEarth.inferredGravityMs2 - 9.81) < 0.15);
+
+    const moonLogs = [25, 60, 100].map((lengthCm) => ({ lengthCm, massG: 100, amplitudeDeg: 5, planetId: 'moon' }));
+    const regMoon = computeT2LRegression(moonLogs, { planetId: 'moon' });
+    assert.equal(regMoon.hasFit, true);
+    assert.ok(regMoon.rSquared > 0.9999);
+    assert.ok(regMoon.theoreticalSlopeCm > regEarth.theoreticalSlopeCm * 5);
+    assert.ok(Math.abs(regMoon.inferredGravityMs2 - 1.62) < 0.05);
+  });
+
+  await t.test('all 12 levels and sandbox include valid non-blocking POE predict definitions', () => {
+    for (const level of LEVELS) {
+      assert.ok(level.predict && level.predict.prompt, `Level ${level.id} missing predict prompt`);
+      assert.ok(Array.isArray(level.predict.options) && level.predict.options.length >= 2);
+      assert.ok(
+        level.predict.options.some((o) => o.id === level.predict.correctId),
+        `Level ${level.id} predict correctId must match an option`,
+      );
+    }
+    for (const app of ['pendulum', 'ramp', 'dynamometer']) {
+      const p = SANDBOX_MODE.predictByApparatus[app];
+      assert.ok(p && p.prompt && Array.isArray(p.options) && p.options.some((o) => o.id === p.correctId));
     }
   });
 });

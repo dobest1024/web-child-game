@@ -1,8 +1,12 @@
-// 声音与振动示波台 (sound-wave-lab) - 60fps 声学实验装置 + 底部实时示波器交互引擎
+// 声音与振动示波台 (sound-wave-lab) - Pro 暗室声学实验室 + 双通道示波器 + FFT 频谱 + 钢琴/声呐/多普勒
 import {
   DRUM_NATURAL_FREQ_HZ,
+  SPEED_OF_SOUND_AIR_MS,
   MEDIA,
   NOTE_BY_ID,
+  PIANO_NOTES,
+  PIANO_NOTE_BY_ID,
+  TIMBRE_PROFILES,
   STRING_THICKNESSES,
   TWINKLE_MELODY,
   computeCupFrequency,
@@ -10,25 +14,45 @@ import {
   computeLabSnapshot,
   computeStringFrequency,
   computeVacuumTransmission,
+  computeWavelength,
+  computeHarmonicSpectrum,
+  computeEchoSonar,
+  computeDopplerShift,
+  sampleOscilloscopeWave,
+  sampleComplexWave,
+  sampleOscilloscopeProbe,
   evaluateMission,
   calculateStars,
   sanitizeProgress,
-  sampleOscilloscopeWave,
 } from './engine.js';
-import { CHAPTERS, LEVELS, SANDBOX_MODE } from './levels.js';
+import { CHAPTERS, LEVELS, SANDBOX_MODE, POE_PROMPTS, ACOUSTIC_REFERENCE_CARDS } from './levels.js';
 import { sound } from './audio.js';
+import {
+  initLabWorkbench,
+  createTimeController,
+  createLiveChart,
+  createDataNotebook,
+  createPredictGate,
+  createCanvasProbe,
+} from '/portal/lab-kit/lab-kit.js';
 
 const STORAGE_KEY = 'lpi:sound-wave-lab';
 const W = 640;
-const H = 420;
-const SPLIT_Y = 268; // 上半区：实验装置舞台 (0..268)；下半区：实时示波器 (268..420)
+const H = 440;
+const SPLIT_Y = 276; // 上半区：暗室实验舞台 (0..276)；下半区：双通道实时示波器 (276..440)
+const SCOPE_PLOT_X = 16;
+const SCOPE_PLOT_W = W - 32;
 
 const APPARATUS_NAMES = {
   drum: '跳米粒大鼓',
   vacuum: '真空罩传声',
   string: '橡皮筋吉他',
   cups: '水杯编钟',
+  piano: '八度音色钢琴',
+  sonar: '回声与多普勒',
 };
+
+const PIANO_KEY_MAP = Object.fromEntries(PIANO_NOTES.map((n) => [n.keyHint.toLowerCase(), n.id]));
 
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
@@ -54,10 +78,10 @@ class SoundWaveLabGame {
     this.progress = this.loadProgress();
     this.isSandbox = false;
     this.levelIdx = 0;
+    this.lastMissionIdx = 0;
     this.wrongAttempts = 0;
     this.hintsUsed = 0;
     this.solved = false;
-    this.waveFrozen = false;
 
     this.reducedMotion = typeof window !== 'undefined'
       && window.matchMedia
@@ -66,44 +90,59 @@ class SoundWaveLabGame {
     this.lab = this.cloneState(LEVELS[0].initialState);
     this.melodyTimers = [];
     this.cupRects = [];
+    this.pianoKeyRects = [];
     this.draggingFret = false;
+    this.draggingWall = false;
+
+    // 双通道示波器 A 通道锁定快照
+    this.pinnedTraceA = null;
+    this.testedPianoTimbres = new Set();
 
     // 实时动画状态
     this.time = 0;
     this.lastFrame = 0;
     this.rafId = null;
+    this.lastFftSyncKey = '';
 
     this.anim = {
-      // 鼓面与米粒
       drumVibAmp: 0,
       drumHoldAmp: 0,
       drumStickSwing: 0,
       drumLastPeakPx: 0,
       drumHoldTimer: 0,
-      // 真空罩与闹钟
       bellPulseTimer: 0,
       pumpPistonPos: 0,
       pumpAnimTimer: 0,
       airParticles: this.createAirParticles(56),
-      // 橡皮筋吉他
       stringVibAmp: 0,
       stringPluckTimer: 0,
-      // 水杯编钟
       cupRipples: [0, 0, 0, 0, 0, 0],
       cupStrikeIdx: -1,
       cupStrikeTimer: 0,
+      pianoGlow: 0,
+      // 回声脉冲状态
+      echoPulse: null, // { phase: 'out' | 'back' | 'done', progress: 0..1, elapsedSec: 0, roundTripSec, distanceM, speedMs }
+      echoWallFlash: 0,
+      echoReceiveFlash: 0,
+      // 多普勒波前环与状态
+      dopplerWaves: [],
+      dopplerEmitAccum: 0,
+      dopplerCrossedObserver: false,
       // 示波器平滑参数
       scopePhase: 0,
       scopeAmp: 0,
       scopeFreq: DRUM_NATURAL_FREQ_HZ,
       scopeColor: '#22d3ee',
-      // 扩散声波环
+      scopeTimbre: 'percussion',
       soundRings: [],
     };
 
     this.riceGrains = this.createRiceGrains(28);
 
     this.bindDOM();
+    this.initProToolkit();
+    this.buildPianoKeyboardDOM();
+    this.renderReferenceEncyclopedia();
     this.bindEvents();
     this.loadLevel(0, false);
     this.startLoop();
@@ -112,7 +151,7 @@ class SoundWaveLabGame {
   createRiceGrains(count) {
     const list = [];
     for (let i = 0; i < count; i++) {
-      const spread = (i / (count - 1)) * 2 - 1; // -1..1
+      const spread = (i / (count - 1)) * 2 - 1;
       list.push({
         xOffset: spread * 86 + (Math.sin(i * 12.7) * 5),
         y: 0,
@@ -160,6 +199,17 @@ class SoundWaveLabGame {
       testedCupModes: Array.isArray(src.testedCupModes) ? [...src.testedCupModes] : ['tap'],
       cups: Array.isArray(src.cups) ? [...src.cups] : [93, 78, 63],
       activeCupIndex: Number(src.activeCupIndex) || 0,
+      pianoNoteId: src.pianoNoteId || 'a4',
+      pianoTimbre: src.pianoTimbre || 'sine',
+      sonarMode: src.sonarMode === 'doppler' ? 'doppler' : 'echo',
+      echoDistanceM: src.echoDistanceM !== undefined ? Number(src.echoDistanceM) : 170,
+      echoMedium: src.echoMedium === 'water' ? 'water' : 'air',
+      dopplerSpeedMs: src.dopplerSpeedMs !== undefined ? Number(src.dopplerSpeedMs) : 55,
+      dopplerDir: src.dopplerDir === -1 ? -1 : 1,
+      dopplerFreqHz: src.dopplerFreqHz !== undefined ? Number(src.dopplerFreqHz) : 440,
+      dopplerCarX: src.dopplerCarX !== undefined ? Number(src.dopplerCarX) : -140,
+      dopplerRunning: src.dopplerRunning !== false,
+      dopplerAudioOn: Boolean(src.dopplerAudioOn),
       selectedChoice: src.selectedChoice || '',
     };
   }
@@ -209,12 +259,18 @@ class SoundWaveLabGame {
     this.canvas = document.getElementById('stage-canvas');
     this.ctx = this.canvas.getContext('2d');
 
-    this.elWaveFreezeBtn = document.getElementById('wave-freeze-btn');
+    this.elTimeMount = document.getElementById('time-controller-mount');
+    this.elPredictMount = document.getElementById('predict-gate-mount');
+    this.elFftMount = document.getElementById('fft-chart-mount');
+    this.elNotebookMount = document.getElementById('notebook-mount');
+
     this.elFreqBadge = document.getElementById('freq-badge');
     this.elDbBadge = document.getElementById('db-badge');
+    this.elLambdaBadge = document.getElementById('lambda-badge');
     this.elStateBadge = document.getElementById('state-badge');
+    this.elTraceABadge = document.getElementById('trace-a-badge');
 
-    // 控件组
+    // Tab 1 控件组
     this.ctrlSandboxApp = document.getElementById('ctrl-sandbox-apparatus');
     this.elSandboxAppVal = document.getElementById('sandbox-app-val');
 
@@ -282,14 +338,50 @@ class SoundWaveLabGame {
     this.elCupPlayAllBtn = document.getElementById('cup-play-all-btn');
     this.elCupPlayTwinkleBtn = document.getElementById('cup-play-twinkle-btn');
 
+    // Pro 钢琴台控件
+    this.ctrlPiano = document.getElementById('ctrl-piano');
+    this.elPianoNoteVal = document.getElementById('piano-note-val');
+    this.elTimbreButtons = document.getElementById('timbre-buttons');
+    this.elPianoKeyboard = document.getElementById('piano-keyboard');
+    this.elPianoDemoTimbreBtn = document.getElementById('piano-demo-timbre-btn');
+    this.elPianoDemoScaleBtn = document.getElementById('piano-demo-scale-btn');
+
+    // Pro 声呐回声 & 多普勒控件
+    this.ctrlSonarDoppler = document.getElementById('ctrl-sonar-doppler');
+    this.elSonarModeVal = document.getElementById('sonar-mode-val');
+    this.elSonarEchoBtn = document.getElementById('sonar-mode-echo-btn');
+    this.elSonarDopplerBtn = document.getElementById('sonar-mode-doppler-btn');
+    this.ctrlEchoPanel = document.getElementById('ctrl-echo-panel');
+    this.elEchoMedAirBtn = document.getElementById('echo-med-air-btn');
+    this.elEchoMedWaterBtn = document.getElementById('echo-med-water-btn');
+    this.elEchoDistSlider = document.getElementById('echo-dist-slider');
+    this.elEchoDistVal = document.getElementById('echo-dist-val');
+    this.elEchoDistDec = document.getElementById('echo-dist-dec');
+    this.elEchoDistInc = document.getElementById('echo-dist-inc');
+    this.elEchoFormulaReadout = document.getElementById('echo-formula-readout');
+    this.elEchoPingBtn = document.getElementById('echo-ping-btn');
+
+    this.ctrlDopplerPanel = document.getElementById('ctrl-doppler-panel');
+    this.elDopplerSpeedSlider = document.getElementById('doppler-speed-slider');
+    this.elDopplerSpeedVal = document.getElementById('doppler-speed-val');
+    this.elDopplerSpeedDec = document.getElementById('doppler-speed-dec');
+    this.elDopplerSpeedInc = document.getElementById('doppler-speed-inc');
+    this.elDopplerFreqSlider = document.getElementById('doppler-freq-slider');
+    this.elDopplerFreqVal = document.getElementById('doppler-freq-val');
+    this.elDopplerDirLeftBtn = document.getElementById('doppler-dir-left-btn');
+    this.elDopplerDirRightBtn = document.getElementById('doppler-dir-right-btn');
+    this.elDopplerToggleRunBtn = document.getElementById('doppler-toggle-run-btn');
+    this.elDopplerAudioBtn = document.getElementById('doppler-audio-btn');
+    this.elDopplerReadout = document.getElementById('doppler-readout');
+
     this.ctrlChoice = document.getElementById('ctrl-choice');
     this.elChoiceList = document.getElementById('choice-list');
 
     this.elSandboxTelemetry = document.getElementById('sandbox-telemetry');
     this.elTeleFreq = document.getElementById('tele-freq');
     this.elTeleDb = document.getElementById('tele-db');
+    this.elTeleLambda = document.getElementById('tele-lambda');
     this.elTeleNote = document.getElementById('tele-note');
-    this.elTeleExtra = document.getElementById('tele-extra');
 
     this.elSubmitBtn = document.getElementById('submit-btn');
     this.elHelperRow = document.querySelector('.helper-row');
@@ -302,6 +394,445 @@ class SoundWaveLabGame {
     this.elScienceBody = document.getElementById('science-body');
     this.elScienceFormula = document.getElementById('science-formula');
     this.elNextBtn = document.getElementById('next-btn');
+
+    // Tab 2 双通道 A/B 对比 + FFT 说明
+    this.elAbPinBtn = document.getElementById('ab-pin-btn');
+    this.elAbClearBtn = document.getElementById('ab-clear-btn');
+    this.elAbAMain = document.getElementById('ab-a-main');
+    this.elAbASub = document.getElementById('ab-a-sub');
+    this.elAbBMain = document.getElementById('ab-b-main');
+    this.elAbBSub = document.getElementById('ab-b-sub');
+    this.elAbDeltaLine = document.getElementById('ab-delta-line');
+    this.elFftSummaryLine = document.getElementById('fft-summary-line');
+
+    // Tab 3 声学百科与新实验
+    this.elReturnMissionBtn = document.getElementById('return-mission-btn');
+    this.elLaunchPianoBtn = document.getElementById('launch-piano-btn');
+    this.elLaunchEchoBtn = document.getElementById('launch-echo-btn');
+    this.elLaunchDopplerBtn = document.getElementById('launch-doppler-btn');
+    this.elAcousticRefList = document.getElementById('acoustic-ref-list');
+    this.elUnlockedCountVal = document.getElementById('unlocked-count-val');
+    this.elUnlockedCardsList = document.getElementById('unlocked-cards-list');
+  }
+
+  initProToolkit() {
+    // 1. 暗室声学示波工作台 + 右侧 3 标签栏
+    this.workbench = initLabWorkbench({
+      theme: 'dark',
+      labCode: 'PHY-03',
+      discipline: '声学与振动',
+      mountRoot: '#rail-tabs-mount',
+      tabs: {
+        controlEl: '#pane-control',
+        dataEl: '#pane-data',
+        guideEl: '#pane-guide',
+        defaultTab: 'control',
+        labels: {
+          control: '🎛️ 声学操控',
+          data: '📊 频谱与数据',
+          guide: '📖 声学百科与新实验',
+        },
+        onTabChange: (tabId) => {
+          if (tabId === 'data') {
+            this.fftChart?.render();
+            this.updateAbCompareUI();
+          } else if (tabId === 'guide') {
+            this.renderUnlockedCards();
+          }
+        },
+      },
+    });
+
+    // 2. 仿真时间控制栏（慢放 / 暂停 / 单步 / 定格A通道对比 / 波形游标）
+    this.timeCtrl = createTimeController(this.elTimeMount, {
+      speeds: [0.25, 0.5, 1, 2],
+      defaultSpeed: 1,
+      stepDt: 1 / 60,
+      allowSnapshot: true,
+      snapshotLabel: '定格A通道对比',
+      allowProbeToggle: true,
+      probeLabel: '波形游标',
+      keyboardShortcuts: true,
+      spaceKey: false,
+      onChange: ({ paused }) => {
+        if (paused) {
+          sound.stopDopplerSiren();
+        } else if (this.lab.apparatus === 'sonar' && this.lab.sonarMode === 'doppler' && this.lab.dopplerAudioOn && this.lab.dopplerRunning) {
+          const snap = computeLabSnapshot(this.lab);
+          sound.startDopplerSiren(snap.doppler.observedFreqHz, 0.12);
+        }
+      },
+      onStep: (dt) => {
+        this.stepSimulation(dt);
+        this.render();
+      },
+      onSnapshot: (active) => {
+        if (active) {
+          this.pinChannelA();
+        } else {
+          this.clearChannelA();
+        }
+      },
+      onProbeToggle: (active) => {
+        this.probe.setEnabled(active);
+        sound.playClick();
+      },
+    });
+
+    // 3. 实时 FFT 谐波频谱柱状图 (基频 + 2~6次谐波)
+    this.fftChart = createLiveChart(this.elFftMount, {
+      title: '实时谐波频谱 (FFT 1–6次谐波)',
+      type: 'bar',
+      xLabel: '谐波次数',
+      xUnit: '×f₀',
+      yLabel: '相对振幅',
+      yUnit: '%',
+      xRange: [0.4, 6.6],
+      yRange: [0, 105],
+      height: 175,
+      theme: 'dark',
+      series: [{ id: 'fft', label: '谐波能量', color: '#38bdf8' }],
+    });
+
+    // 4. 声学实验数据记录本 + 报告卡
+    this.notebook = createDataNotebook(this.elNotebookMount, {
+      title: '声学实验数据记录本',
+      labTitle: '声音与振动示波台 (PHY-03)',
+      columns: [
+        { key: 'source', label: '声源/实验' },
+        { key: 'freq', label: '频率', unit: 'Hz' },
+        { key: 'db', label: '响度', unit: 'dB' },
+        { key: 'wavelength', label: '波长', unit: 'cm' },
+        { key: 'timbre', label: '音色/介质' },
+      ],
+      onRecord: () => {
+        const snap = computeLabSnapshot(this.lab);
+        const prof = TIMBRE_PROFILES[snap.timbre] || TIMBRE_PROFILES.sine;
+        let sourceLabel = APPARATUS_NAMES[this.lab.apparatus] || this.lab.apparatus;
+        let timbreOrMedium = prof.shortName;
+
+        if (this.lab.apparatus === 'piano') {
+          sourceLabel = `钢琴 ${snap.piano.note.name}(${snap.piano.note.solfege})`;
+          timbreOrMedium = snap.piano.profile.name;
+        } else if (this.lab.apparatus === 'string') {
+          sourceLabel = `吉他 ${snap.string.lengthCm}cm/${snap.string.thicknessName}`;
+          timbreOrMedium = `张力${snap.string.tension} · 弦乐`;
+        } else if (this.lab.apparatus === 'cups') {
+          sourceLabel = `${this.lab.activeCupIndex + 1}号杯(${snap.activeCup.waterPct}%水)`;
+          timbreOrMedium = this.lab.cupMode === 'blow' ? '吹口·长笛' : '敲杯·编钟';
+        } else if (this.lab.apparatus === 'vacuum') {
+          sourceLabel = `闹钟(${snap.vacuum.airPressurePct}%气压)`;
+          timbreOrMedium = `${snap.vacuum.mediumName}(${snap.vacuum.speedMs}m/s)`;
+        } else if (this.lab.apparatus === 'drum') {
+          sourceLabel = `大鼓(力${snap.drum.strikeForce})`;
+          timbreOrMedium = `米粒${snap.drum.riceBouncePx.toFixed(0)}mm`;
+        } else if (this.lab.apparatus === 'sonar') {
+          if (this.lab.sonarMode === 'echo') {
+            sourceLabel = `回声 d=${snap.echo.distanceM}m`;
+            timbreOrMedium = `${snap.echo.mediumName} t=${snap.echo.roundTripSec.toFixed(2)}s`;
+          } else {
+            sourceLabel = `多普勒 v=${snap.doppler.sourceSpeedMs}m/s`;
+            timbreOrMedium = snap.doppler.state === 'approaching' ? '靠近压缩' : (snap.doppler.state === 'receding' ? '远离拉伸' : '原频');
+          }
+        }
+
+        const row = {
+          source: sourceLabel,
+          freq: snap.scope.freqHz.toFixed(1),
+          db: snap.scope.decibels.toFixed(0),
+          wavelength: snap.wavelength.wavelengthCm > 0 ? snap.wavelength.wavelengthCm.toFixed(1) : '—',
+          timbre: timbreOrMedium,
+        };
+        sound.playClick();
+        setTimeout(() => {
+          this.workbench?.setDataBadge(this.notebook.getRows().length);
+        }, 0);
+        return row;
+      },
+      onClear: () => {
+        this.workbench?.setDataBadge(0);
+      },
+      summaryBuilder: (rows) => {
+        if (!rows.length) return '暂未记录声学数据，请先在实验台上调节参数并点击「＋ 记录本次数据」。';
+        const freqs = rows.map((r) => Number(r.freq)).filter((v) => Number.isFinite(v) && v > 0);
+        const minF = freqs.length ? Math.min(...freqs) : 0;
+        const maxF = freqs.length ? Math.max(...freqs) : 0;
+        const pinned = rows.find((r) => r._pinned);
+        const extra = pinned
+          ? ` 对比基准 A 组为「${pinned.source}」（${pinned.freq} Hz，波长 ${pinned.wavelength} cm）。`
+          : '';
+        return `本次共记录 ${rows.length} 组声学实验数据，频率覆盖 ${minF.toFixed(1)} Hz ～ ${maxF.toFixed(1)} Hz，验证了“频率越高→音调越高且波长 λ = v/f 越短，振幅越大→响度越大，谐波结构决定音色”的核心声学规律。${extra}`;
+      },
+    });
+
+    // 5. Brilliant 风格非阻塞 POE 猜想条
+    this.predictGate = createPredictGate(this.elPredictMount, {
+      onLock: () => sound.playClick(),
+    });
+
+    // 6. 可拖动高精度声波游标探针 (CanvasProbe)
+    this.probe = createCanvasProbe(this.canvas, {
+      label: '声波游标',
+      style: 'crosshair',
+      enabled: false,
+      defaultPos: { nx: 0.44, ny: 0.80 },
+      onSample: (nx, ny) => this.sampleProbeAt(nx, ny),
+    });
+  }
+
+  sampleProbeAt(nx, ny) {
+    const x = nx * W;
+    const y = ny * H;
+    const snap = computeLabSnapshot(this.lab);
+    const speedMs = snap.scope.speedMs || SPEED_OF_SOUND_AIR_MS;
+
+    // 下半区：示波器精测游标（时间 t ms、瞬时声压 y、频率 f Hz、波长 λ m）
+    if (y >= SPLIT_Y) {
+      const u = clamp((x - SCOPE_PLOT_X) / SCOPE_PLOT_W, 0, 1);
+      const res = sampleOscilloscopeProbe({
+        u,
+        freqHz: this.anim.scopeFreq,
+        amplitude: this.anim.scopeAmp,
+        phase: this.anim.scopePhase,
+        timbre: this.anim.scopeTimbre,
+        speedMs,
+        channelA: this.pinnedTraceA,
+      });
+      const sign = res.yValue >= 0 ? '+' : '';
+      const wlTxt = res.wavelengthM > 0 ? `λ=${res.wavelengthM.toFixed(2)}m` : '无介质';
+      const subText = this.pinnedTraceA
+        ? `${res.freqHz.toFixed(0)}Hz · ${wlTxt} · Δf=${res.deltaFreqHz >= 0 ? '+' : ''}${res.deltaFreqHz.toFixed(0)}`
+        : `${res.freqHz.toFixed(0)}Hz · ${wlTxt} · T=${res.periodMs.toFixed(1)}ms`;
+      return {
+        valueText: `t=${res.tMs.toFixed(1)}ms · y=${sign}${res.yValue.toFixed(2)}`,
+        subText,
+        accent: '#38bdf8',
+      };
+    }
+
+    // 上半区：根据装置智能读数
+    if (this.lab.apparatus === 'sonar' && this.lab.sonarMode === 'echo') {
+      const distM = clamp(((x - 95) / 470) * 340, 0, 340);
+      const echo = computeEchoSonar({ distanceM: Math.max(17, distM), medium: this.lab.echoMedium });
+      const rt = (2 * distM) / echo.speedMs;
+      return {
+        valueText: `位置 d = ${distM.toFixed(0)} m`,
+        subText: `往返 t=${rt.toFixed(2)}s · v=${echo.speedMs}m/s`,
+        accent: '#2dd4bf',
+      };
+    }
+
+    if (this.lab.apparatus === 'sonar' && this.lab.sonarMode === 'doppler') {
+      const carCanvasX = W / 2 + this.lab.dopplerCarX;
+      const ahead = (this.lab.dopplerDir > 0 && x >= carCanvasX) || (this.lab.dopplerDir < 0 && x <= carCanvasX);
+      const dop = computeDopplerShift({
+        sourceFreqHz: this.lab.dopplerFreqHz,
+        sourceSpeedMs: this.lab.dopplerRunning ? this.lab.dopplerSpeedMs : 0,
+        waveSpeedMs: SPEED_OF_SOUND_AIR_MS,
+        approach: ahead,
+      });
+      return {
+        valueText: `局域 f′ = ${dop.observedFreqHz.toFixed(1)} Hz`,
+        subText: `${ahead ? '波前压缩' : '波前拉伸'} · λ=${dop.wavelengthObservedM.toFixed(2)}m`,
+        accent: ahead ? '#a855f7' : '#fb923c',
+      };
+    }
+
+    const wl = computeWavelength({ freqHz: this.anim.scopeFreq, speedMs });
+    return {
+      valueText: `f = ${this.anim.scopeFreq.toFixed(1)} Hz`,
+      subText: wl.wavelengthM > 0
+        ? `λ = ${wl.wavelengthM.toFixed(2)} m · ${snap.scope.decibels.toFixed(0)} dB`
+        : `真空无传播 · ${snap.scope.decibels.toFixed(0)} dB`,
+      accent: '#22d3ee',
+    };
+  }
+
+  pinChannelA() {
+    const snap = computeLabSnapshot(this.lab);
+    const prof = TIMBRE_PROFILES[snap.timbre] || TIMBRE_PROFILES.sine;
+    this.pinnedTraceA = {
+      label: snap.scope.label,
+      freqHz: this.anim.scopeFreq || snap.scope.freqHz,
+      amplitude: Math.max(0.18, this.anim.scopeAmp || snap.scope.amplitude),
+      decibels: snap.scope.decibels,
+      timbre: this.anim.scopeTimbre || snap.timbre,
+      timbreName: prof.shortName,
+      speedMs: snap.scope.speedMs || SPEED_OF_SOUND_AIR_MS,
+      wavelengthCm: snap.wavelength.wavelengthCm,
+      phase: this.anim.scopePhase,
+    };
+    this.timeCtrl?.setSnapshotActive(true);
+    // 同步在 FFT 图表锁定当前谐波参考轮廓
+    this.fftChart?.pinGhost('fft', `A通道(${prof.shortName})`);
+    sound.playClick();
+    this.updateAbCompareUI();
+    this.syncAllUI();
+  }
+
+  clearChannelA() {
+    this.pinnedTraceA = null;
+    this.timeCtrl?.setSnapshotActive(false);
+    this.fftChart?.clearGhost();
+    sound.playClick();
+    this.updateAbCompareUI();
+    this.syncAllUI();
+  }
+
+  updateAbCompareUI() {
+    const snap = computeLabSnapshot(this.lab);
+    const profB = TIMBRE_PROFILES[snap.timbre] || TIMBRE_PROFILES.sine;
+    const wlB = snap.wavelength.wavelengthCm > 0 ? `λ=${snap.wavelength.wavelengthCm.toFixed(1)}cm` : '无声波';
+
+    this.elAbBMain.textContent = `${snap.scope.freqHz.toFixed(1)} Hz · ${snap.scope.decibels.toFixed(0)} dB`;
+    this.elAbBSub.textContent = `${profB.shortName} · ${wlB}`;
+
+    if (this.pinnedTraceA) {
+      const a = this.pinnedTraceA;
+      const wlA = a.wavelengthCm > 0 ? `λ=${a.wavelengthCm.toFixed(1)}cm` : '无声波';
+      this.elAbAMain.textContent = `${a.freqHz.toFixed(1)} Hz · ${a.decibels.toFixed(0)} dB`;
+      this.elAbASub.textContent = `${a.timbreName} · ${wlA}`;
+      const df = snap.scope.freqHz - a.freqHz;
+      const ddb = snap.scope.decibels - a.decibels;
+      this.elAbDeltaLine.textContent = `Δf = ${df >= 0 ? '+' : ''}${df.toFixed(1)} Hz ｜ Δ响度 = ${ddb >= 0 ? '+' : ''}${ddb.toFixed(0)} dB ｜ 琥珀虚线(A) vs 青色实线(B)`;
+      this.elTraceABadge.hidden = false;
+      this.elTraceABadge.textContent = `📌 CH-A ${a.freqHz.toFixed(0)}Hz·${a.timbreName}`;
+    } else {
+      this.elAbAMain.textContent = '尚未锁定参考波';
+      this.elAbASub.textContent = '点击 📌 定格当前波形作对比';
+      this.elAbDeltaLine.textContent = 'Δf = — ｜ 提示：锁定 A 通道后再改音调、响度或音色，两道波同屏对比！';
+      this.elTraceABadge.hidden = true;
+    }
+  }
+
+  updateFftChart(snap, force = false) {
+    if (!this.fftChart) return;
+    const amp = clamp(this.anim.scopeAmp > 0.01 ? this.anim.scopeAmp : snap.scope.amplitude, 0, 1);
+    const freq = Math.round(snap.scope.freqHz * 10) / 10;
+    const timbre = snap.timbre;
+    const key = `${timbre}:${Math.round(freq)}:${Math.round(amp * 20)}`;
+    if (!force && key === this.lastFftSyncKey) return;
+    this.lastFftSyncKey = key;
+
+    const spec = computeHarmonicSpectrum({
+      freqHz: freq,
+      timbre,
+      amplitude: amp,
+      harmonicCount: 6,
+    });
+    const points = spec.harmonics.map((h) => ({ x: h.order, y: h.energyPct }));
+    this.fftChart.setSeriesData('fft', points);
+
+    const h1 = spec.harmonics[0]?.freqHz || 0;
+    const h2 = spec.harmonics[1]?.freqHz || 0;
+    const h3 = spec.harmonics[2]?.freqHz || 0;
+    this.elFftSummaryLine.textContent = `${spec.timbreName}：f₀=${h1}Hz · 2次=${h2}Hz · 3次=${h3}Hz ｜ ${spec.desc}`;
+  }
+
+  buildPianoKeyboardDOM() {
+    this.elPianoKeyboard.innerHTML = '';
+    const whiteNotes = PIANO_NOTES.filter((n) => !n.isBlack);
+    // 按白键顺序定位 5 个黑键在 8 个白键中的横向百分比中心
+    const blackLeftPct = {
+      cs4: 12.5,
+      ds4: 25.0,
+      fs4: 50.0,
+      gs4: 62.5,
+      as4: 75.0,
+    };
+
+    for (const n of whiteNotes) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'piano-key-white';
+      btn.dataset.noteId = n.id;
+      btn.setAttribute('aria-label', `${n.name} ${n.solfege} ${n.freqHz} Hz`);
+      btn.innerHTML = `<span class="pk-sol">${n.solfege}</span><span class="pk-name">${n.name}</span>`;
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.playPianoNote(n.id);
+      });
+      this.elPianoKeyboard.appendChild(btn);
+    }
+
+    for (const n of PIANO_NOTES.filter((item) => item.isBlack)) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'piano-key-black';
+      btn.dataset.noteId = n.id;
+      btn.style.left = `${blackLeftPct[n.id]}%`;
+      btn.setAttribute('aria-label', `${n.name} ${n.freqHz} Hz`);
+      btn.textContent = n.name.replace('4', '');
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.playPianoNote(n.id);
+      });
+      this.elPianoKeyboard.appendChild(btn);
+    }
+  }
+
+  renderReferenceEncyclopedia() {
+    this.elAcousticRefList.innerHTML = '';
+    for (const item of ACOUSTIC_REFERENCE_CARDS) {
+      const card = document.createElement('div');
+      card.className = 'ref-item';
+      card.innerHTML = `
+        <div class="ref-item-head">${item.icon} ${item.title}</div>
+        <div class="ref-item-formula">${item.formula}</div>
+        <div class="ref-item-desc">${item.desc}</div>
+      `;
+      this.elAcousticRefList.appendChild(card);
+    }
+  }
+
+  renderUnlockedCards() {
+    const solvedLevels = LEVELS.filter((lv) => (this.progress[lv.id] || 0) > 0);
+    this.elUnlockedCountVal.textContent = `${solvedLevels.length} / ${LEVELS.length}`;
+    this.workbench?.setGuideBadge(solvedLevels.length);
+    this.elUnlockedCardsList.innerHTML = '';
+
+    if (solvedLevels.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'unlocked-empty';
+      empty.textContent = '通关各关科学探究后，解锁的声学原理卡将自动收藏在这里！';
+      this.elUnlockedCardsList.appendChild(empty);
+      return;
+    }
+
+    for (const lv of solvedLevels) {
+      const stars = this.progress[lv.id] || 1;
+      const item = document.createElement('div');
+      item.className = 'ref-item';
+      item.innerHTML = `
+        <div class="ref-item-head">第 ${lv.id} 关 · ${lv.scienceCard.title} ${'⭐'.repeat(stars)}</div>
+        <div class="ref-item-formula">${lv.scienceCard.formula}</div>
+        <div class="ref-item-desc">${lv.scienceCard.body}</div>
+      `;
+      this.elUnlockedCardsList.appendChild(item);
+    }
+  }
+
+  syncPredictGateForContext() {
+    if (!this.predictGate) return;
+    if (!this.isSandbox) {
+      const level = LEVELS[this.levelIdx];
+      const poe = POE_PROMPTS[level.id];
+      if (poe) this.predictGate.setQuestion(poe);
+      return;
+    }
+    if (this.lab.apparatus === 'piano') {
+      this.predictGate.setQuestion(POE_PROMPTS.piano);
+    } else if (this.lab.apparatus === 'sonar') {
+      this.predictGate.setQuestion(this.lab.sonarMode === 'doppler' ? POE_PROMPTS.doppler : POE_PROMPTS.echo);
+    } else if (this.lab.apparatus === 'drum') {
+      this.predictGate.setQuestion(POE_PROMPTS[2]);
+    } else if (this.lab.apparatus === 'vacuum') {
+      this.predictGate.setQuestion(POE_PROMPTS[4]);
+    } else if (this.lab.apparatus === 'string') {
+      this.predictGate.setQuestion(POE_PROMPTS[5]);
+    } else {
+      this.predictGate.setQuestion(POE_PROMPTS[12]);
+    }
   }
 
   bindEvents() {
@@ -309,6 +840,10 @@ class SoundWaveLabGame {
       const muted = sound.toggleMute();
       this.elMuteBtn.textContent = muted ? '🔇 静音' : '🔊 声音';
       this.elMuteBtn.classList.toggle('active', muted);
+      if (muted && this.lab.dopplerAudioOn) {
+        this.lab.dopplerAudioOn = false;
+        this.syncAllUI();
+      }
     });
 
     this.elSpeakBtn.addEventListener('click', () => {
@@ -316,31 +851,44 @@ class SoundWaveLabGame {
       sound.speak(null, this.currentConfig().question);
     });
 
-    this.elWaveFreezeBtn.addEventListener('click', () => {
-      this.waveFrozen = !this.waveFrozen;
-      this.elWaveFreezeBtn.classList.toggle('active', this.waveFrozen);
-      this.elWaveFreezeBtn.setAttribute('aria-pressed', String(this.waveFrozen));
-      this.elWaveFreezeBtn.textContent = this.waveFrozen ? '▶️ 恢复实时波形' : '⏸️ 定格波形';
-      sound.playClick();
+    // Tab 2 双通道 A/B 快捷按钮
+    this.elAbPinBtn.addEventListener('click', () => this.pinChannelA());
+    this.elAbClearBtn.addEventListener('click', () => this.clearChannelA());
+
+    // Tab 3 快捷启动 Pro 新实验台
+    this.elLaunchPianoBtn.addEventListener('click', () => this.launchProBench('piano'));
+    this.elLaunchEchoBtn.addEventListener('click', () => this.launchProBench('sonar', 'echo'));
+    this.elLaunchDopplerBtn.addEventListener('click', () => this.launchProBench('sonar', 'doppler'));
+    this.elReturnMissionBtn.addEventListener('click', () => {
+      this.loadLevel(this.lastMissionIdx, true);
+      this.workbench?.setTab('control');
     });
 
-    // 沙盒装置切换
+    // 沙盒六大装置切换
     this.ctrlSandboxApp.querySelectorAll('[data-app]').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (!this.isSandbox) return;
         this.clearMelodyTimers();
+        sound.stopDopplerSiren();
         const app = btn.dataset.app;
         this.lab.apparatus = app;
+        this.anim.soundRings = [];
+        this.anim.echoPulse = null;
         if (app === 'vacuum' && !this.lab.medium) this.lab.medium = 'air';
+        if (app === 'sonar' && this.lab.sonarMode === 'doppler') {
+          this.anim.dopplerWaves = [];
+        }
         sound.playClick();
+        this.syncPredictGateForContext();
         this.syncAllUI();
+        if (app === 'piano') this.playPianoNote(this.lab.pianoNoteId);
+        else if (app === 'sonar' && this.lab.sonarMode === 'echo') this.fireEchoPulse();
       });
     });
 
     // 跳米粒大鼓事件
     this.elDrumForceSlider.addEventListener('input', () => {
-      const f = Number(this.elDrumForceSlider.value);
-      this.triggerDrumStrike(f);
+      this.triggerDrumStrike(Number(this.elDrumForceSlider.value));
     });
     this.elDrumForceDec.addEventListener('click', () => {
       const cur = this.lab.strikeForce || Number(this.elDrumForceSlider.value) || 50;
@@ -354,8 +902,7 @@ class SoundWaveLabGame {
     this.elDrumMidBtn.addEventListener('click', () => this.triggerDrumStrike(55));
     this.elDrumHardBtn.addEventListener('click', () => this.triggerDrumStrike(90));
     this.elDrumStrikeBtn.addEventListener('click', () => {
-      const f = Number(this.elDrumForceSlider.value) || 60;
-      this.triggerDrumStrike(f);
+      this.triggerDrumStrike(Number(this.elDrumForceSlider.value) || 60);
     });
     this.elDrumStopBtn.addEventListener('click', () => this.stopDrumVibration());
 
@@ -434,6 +981,100 @@ class SoundWaveLabGame {
     this.elCupPlayAllBtn.addEventListener('click', () => this.playAllCupsSequential());
     this.elCupPlayTwinkleBtn.addEventListener('click', () => this.playTwinkleMelody());
 
+    // Pro 新实验台 ①：八度音色钢琴事件
+    this.elTimbreButtons.querySelectorAll('[data-timbre]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.lab.pianoTimbre = btn.dataset.timbre;
+        this.playPianoNote(this.lab.pianoNoteId);
+      });
+    });
+    this.elPianoDemoTimbreBtn.addEventListener('click', () => this.playTimbreCompareDemo());
+    this.elPianoDemoScaleBtn.addEventListener('click', () => this.playPianoScaleDemo());
+
+    // Pro 新实验台 ②：声呐回声 & 多普勒小车事件
+    this.elSonarEchoBtn.addEventListener('click', () => this.setSonarMode('echo'));
+    this.elSonarDopplerBtn.addEventListener('click', () => this.setSonarMode('doppler'));
+
+    this.elEchoMedAirBtn.addEventListener('click', () => {
+      this.lab.echoMedium = 'air';
+      this.anim.echoPulse = null;
+      sound.playClick();
+      this.syncAllUI();
+    });
+    this.elEchoMedWaterBtn.addEventListener('click', () => {
+      this.lab.echoMedium = 'water';
+      this.anim.echoPulse = null;
+      sound.playClick();
+      this.syncAllUI();
+    });
+    this.elEchoDistSlider.addEventListener('input', () => {
+      this.lab.echoDistanceM = clamp(Number(this.elEchoDistSlider.value), 17, 340);
+      this.syncAllUI();
+    });
+    this.elEchoDistDec.addEventListener('click', () => {
+      this.lab.echoDistanceM = clamp(this.lab.echoDistanceM - 17, 17, 340);
+      sound.playClick();
+      this.syncAllUI();
+    });
+    this.elEchoDistInc.addEventListener('click', () => {
+      this.lab.echoDistanceM = clamp(this.lab.echoDistanceM + 17, 17, 340);
+      sound.playClick();
+      this.syncAllUI();
+    });
+    this.elEchoPingBtn.addEventListener('click', () => this.fireEchoPulse());
+
+    this.elDopplerSpeedSlider.addEventListener('input', () => {
+      this.lab.dopplerSpeedMs = clamp(Number(this.elDopplerSpeedSlider.value), 0, 120);
+      this.syncAllUI();
+    });
+    this.elDopplerSpeedDec.addEventListener('click', () => {
+      this.lab.dopplerSpeedMs = clamp(this.lab.dopplerSpeedMs - 10, 0, 120);
+      sound.playClick();
+      this.syncAllUI();
+    });
+    this.elDopplerSpeedInc.addEventListener('click', () => {
+      this.lab.dopplerSpeedMs = clamp(this.lab.dopplerSpeedMs + 10, 0, 120);
+      sound.playClick();
+      this.syncAllUI();
+    });
+    this.elDopplerFreqSlider.addEventListener('input', () => {
+      this.lab.dopplerFreqHz = clamp(Number(this.elDopplerFreqSlider.value), 300, 600);
+      this.syncAllUI();
+    });
+    this.elDopplerDirLeftBtn.addEventListener('click', () => {
+      this.lab.dopplerDir = -1;
+      if (this.lab.dopplerCarX < -180) this.lab.dopplerCarX = 240;
+      sound.playClick();
+      this.syncAllUI();
+    });
+    this.elDopplerDirRightBtn.addEventListener('click', () => {
+      this.lab.dopplerDir = 1;
+      if (this.lab.dopplerCarX > 180) this.lab.dopplerCarX = -240;
+      sound.playClick();
+      this.syncAllUI();
+    });
+    this.elDopplerToggleRunBtn.addEventListener('click', () => {
+      this.lab.dopplerRunning = !this.lab.dopplerRunning;
+      if (!this.lab.dopplerRunning) sound.stopDopplerSiren();
+      else if (this.lab.dopplerAudioOn) {
+        const snap = computeLabSnapshot(this.lab);
+        sound.startDopplerSiren(snap.doppler.observedFreqHz, 0.12);
+      }
+      sound.playClick();
+      this.syncAllUI();
+    });
+    this.elDopplerAudioBtn.addEventListener('click', () => {
+      this.lab.dopplerAudioOn = !this.lab.dopplerAudioOn;
+      if (this.lab.dopplerAudioOn && this.lab.dopplerRunning && !this.timeCtrl?.getState().paused) {
+        const snap = computeLabSnapshot(this.lab);
+        sound.startDopplerSiren(snap.doppler.observedFreqHz, 0.12);
+      } else {
+        sound.stopDopplerSiren();
+      }
+      sound.playClick();
+      this.syncAllUI();
+    });
+
     // 主按钮事件
     this.elSubmitBtn.addEventListener('click', () => this.handleSubmit());
     this.elHintBtn.addEventListener('click', () => this.handleHint());
@@ -447,6 +1088,9 @@ class SoundWaveLabGame {
       if (this.draggingFret) {
         this.draggingFret = false;
         this.triggerStringPluck(true);
+      }
+      if (this.draggingWall) {
+        this.draggingWall = false;
       }
     });
 
@@ -465,15 +1109,16 @@ class SoundWaveLabGame {
   handleCanvasPointerDown(e) {
     const { x, y } = this.getCanvasPoint(e);
     if (y > SPLIT_Y) {
-      // 点击示波器区域可定格/恢复波形
-      this.elWaveFreezeBtn.click();
+      // 点击示波器区域可快速暂停/继续波形
+      const paused = this.timeCtrl?.getState().paused;
+      this.timeCtrl?.setPaused(!paused);
+      sound.playClick();
       return;
     }
 
     const app = this.lab.apparatus;
     if (app === 'drum') {
-      const f = Number(this.elDrumForceSlider.value) || 60;
-      this.triggerDrumStrike(f);
+      this.triggerDrumStrike(Number(this.elDrumForceSlider.value) || 60);
     } else if (app === 'vacuum') {
       const cfg = this.currentConfig();
       const canPump = this.isSandbox || cfg.controls.includes('vacuumPump');
@@ -485,9 +1130,8 @@ class SoundWaveLabGame {
     } else if (app === 'string') {
       const cfg = this.currentConfig();
       const canLength = this.isSandbox || cfg.controls.includes('stringLength');
-      // 判断是否点中琴码附近
       const fretX = this.lengthToFretX(this.lab.lengthCm);
-      if (canLength && Math.abs(x - fretX) < 28 && y > 90 && y < 225) {
+      if (canLength && Math.abs(x - fretX) < 28 && y > 90 && y < 235) {
         this.draggingFret = true;
       } else {
         this.triggerStringPluck(true);
@@ -501,21 +1145,62 @@ class SoundWaveLabGame {
           return;
         }
       }
+    } else if (app === 'piano') {
+      // 先检测黑键（上层），再检测白键
+      for (const kr of this.pianoKeyRects.filter((r) => r.isBlack)) {
+        if (x >= kr.x && x <= kr.x + kr.w && y >= kr.y && y <= kr.y + kr.h) {
+          this.playPianoNote(kr.id);
+          return;
+        }
+      }
+      for (const kr of this.pianoKeyRects.filter((r) => !r.isBlack)) {
+        if (x >= kr.x && x <= kr.x + kr.w && y >= kr.y && y <= kr.y + kr.h) {
+          this.playPianoNote(kr.id);
+          return;
+        }
+      }
+      this.playPianoNote(this.lab.pianoNoteId);
+    } else if (app === 'sonar') {
+      if (this.lab.sonarMode === 'echo') {
+        const wallX = this.echoDistToX(this.lab.echoDistanceM);
+        if (Math.abs(x - wallX) < 34 && y > 50 && y < SPLIT_Y - 22) {
+          this.draggingWall = true;
+        } else {
+          this.fireEchoPulse();
+        }
+      } else {
+        // 多普勒小车：点击画布切换行驶方向或重新发车
+        this.lab.dopplerRunning = !this.lab.dopplerRunning;
+        if (!this.lab.dopplerRunning) sound.stopDopplerSiren();
+        else if (this.lab.dopplerAudioOn) {
+          const snap = computeLabSnapshot(this.lab);
+          sound.startDopplerSiren(snap.doppler.observedFreqHz, 0.12);
+        }
+        sound.playClick();
+        this.syncAllUI();
+      }
     }
   }
 
   handleCanvasPointerMove(e) {
-    if (!this.draggingFret) return;
-    const { x } = this.getCanvasPoint(e);
-    const lengthCm = this.fretXToLength(x);
-    if (lengthCm !== this.lab.lengthCm) {
-      this.lab.lengthCm = lengthCm;
-      this.syncAllUI();
+    if (this.draggingFret) {
+      const { x } = this.getCanvasPoint(e);
+      const lengthCm = this.fretXToLength(x);
+      if (lengthCm !== this.lab.lengthCm) {
+        this.lab.lengthCm = lengthCm;
+        this.syncAllUI();
+      }
+    } else if (this.draggingWall) {
+      const { x } = this.getCanvasPoint(e);
+      const dist = this.echoXToDist(x);
+      if (dist !== this.lab.echoDistanceM) {
+        this.lab.echoDistanceM = dist;
+        this.syncAllUI();
+      }
     }
   }
 
   lengthToFretX(lengthCm) {
-    // 琴弦右端点 x=560，长度 18..60 cm 对应有效弦宽 126..420 px
     const pxPerCm = 6.8;
     return clamp(560 - lengthCm * pxPerCm, 140, 445);
   }
@@ -525,9 +1210,28 @@ class SoundWaveLabGame {
     return clamp(Math.round((560 - x) / pxPerCm), 18, 60);
   }
 
+  echoDistToX(distM) {
+    // 发射器在 x=104；距离 17..340m 映射到 x=156..576
+    return clamp(134 + (distM / 340) * 442, 156, 576);
+  }
+
+  echoXToDist(x) {
+    return clamp(Math.round(((x - 134) / 442) * 340), 17, 340);
+  }
+
   handleKeyDown(e) {
     const tag = e.target?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+    // 钢琴模式电脑键盘弹奏 A W S E D F T G Y H U J K
+    if (this.lab.apparatus === 'piano' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const noteId = PIANO_KEY_MAP[e.key.toLowerCase()];
+      if (noteId) {
+        e.preventDefault();
+        this.playPianoNote(noteId);
+        return;
+      }
+    }
 
     if (e.key === ' ') {
       e.preventDefault();
@@ -539,6 +1243,11 @@ class SoundWaveLabGame {
         this.triggerStringPluck(true);
       } else if (this.lab.apparatus === 'cups') {
         this.playCup(this.lab.activeCupIndex);
+      } else if (this.lab.apparatus === 'piano') {
+        this.playPianoNote(this.lab.pianoNoteId);
+      } else if (this.lab.apparatus === 'sonar') {
+        if (this.lab.sonarMode === 'echo') this.fireEchoPulse();
+        else this.elDopplerToggleRunBtn.click();
       }
       return;
     }
@@ -575,11 +1284,19 @@ class SoundWaveLabGame {
         e.preventDefault();
         const cur = this.lab.cups[this.lab.activeCupIndex] ?? 50;
         this.setActiveCupWater(clamp(cur + dir * 5, 0, 100), true);
+      } else if (this.lab.apparatus === 'sonar') {
+        e.preventDefault();
+        if (this.lab.sonarMode === 'echo') {
+          this.lab.echoDistanceM = clamp(this.lab.echoDistanceM + dir * 17, 17, 340);
+          this.syncAllUI();
+        } else {
+          this.lab.dopplerSpeedMs = clamp(this.lab.dopplerSpeedMs + dir * 10, 0, 120);
+          this.syncAllUI();
+        }
       }
       return;
     }
 
-    // 数字键 1..6 快速敲响/选中水杯
     if (this.lab.apparatus === 'cups' && /^[1-6]$/.test(e.key)) {
       const idx = Number(e.key) - 1;
       if (idx < this.lab.cups.length) {
@@ -608,14 +1325,12 @@ class SoundWaveLabGame {
     this.anim.scopeFreq = metrics.freqHz;
     this.anim.scopeAmp = metrics.amplitude;
     this.anim.scopeColor = '#fb923c';
+    this.anim.scopeTimbre = 'percussion';
 
-    // 弹射鼓面小米粒（弹跳高度匹配 riceBouncePx！）
-    // h = v^2 / (2g), 取重力 g = 680 px/s^2
     const g = 680;
     const baseV = Math.sqrt(2 * g * metrics.riceBouncePx);
     for (let i = 0; i < this.riceGrains.length; i++) {
       const grain = this.riceGrains[i];
-      // 鼓心振幅最大，靠近鼓边略小
       const radialFactor = 1 - 0.35 * Math.abs(grain.xOffset / 92);
       const jitter = 0.86 + ((i * 19) % 10) * 0.028;
       grain.vy = -baseV * radialFactor * jitter;
@@ -624,7 +1339,7 @@ class SoundWaveLabGame {
 
     this.anim.soundRings.push({
       x: 320,
-      y: 138,
+      y: 146,
       r: 34,
       maxR: 130 + metrics.amplitude * 95,
       alpha: 0.35 + metrics.amplitude * 0.55,
@@ -682,6 +1397,7 @@ class SoundWaveLabGame {
     this.anim.scopeAmp = tx.gain;
     this.anim.scopeFreq = 523.25;
     this.anim.scopeColor = tx.canHear ? '#38bdf8' : '#64748b';
+    this.anim.scopeTimbre = 'sine';
     if (tx.canHear) {
       setTimeout(() => {
         if (this.lab.apparatus === 'vacuum') {
@@ -700,11 +1416,12 @@ class SoundWaveLabGame {
     this.anim.bellPulseTimer = 0.65;
     this.anim.scopeFreq = 523.25;
     this.anim.scopeAmp = tx.gain;
-    this.anim.scopeColor = tx.medium === 'wood' ? '#f59e0b' : (tx.medium === 'water' ? '#0ea5e9' : '#38bdf8');
+    this.anim.scopeColor = tx.medium === 'wood' ? '#fbbf24' : (tx.medium === 'water' ? '#0ea5e9' : '#38bdf8');
+    this.anim.scopeTimbre = 'sine';
 
     if (tx.canHear) {
       const originX = this.isMediumChamberView() ? 185 : 265;
-      const originY = this.isMediumChamberView() ? 142 : 162;
+      const originY = this.isMediumChamberView() ? 148 : 166;
       this.anim.soundRings.push({
         x: originX,
         y: originY,
@@ -739,6 +1456,7 @@ class SoundWaveLabGame {
     this.anim.scopeFreq = info.freqHz;
     this.anim.scopeAmp = 0.85;
     this.anim.scopeColor = '#c084fc';
+    this.anim.scopeTimbre = 'violin';
     sound.playStringPluck(info.freqHz, 0.24);
     this.syncAllUI();
   }
@@ -764,6 +1482,7 @@ class SoundWaveLabGame {
       this.anim.scopeFreq = info.freqHz;
       this.anim.scopeAmp = 0.52;
       this.anim.scopeColor = info.noteColor;
+      this.anim.scopeTimbre = this.lab.cupMode === 'blow' ? 'flute' : 'glass';
       this.anim.cupRipples[idx] = 0.55;
       sound.playWaterPour();
     }
@@ -780,6 +1499,7 @@ class SoundWaveLabGame {
     this.anim.scopeFreq = info.freqHz;
     this.anim.scopeAmp = 0.82;
     this.anim.scopeColor = info.noteColor;
+    this.anim.scopeTimbre = this.lab.cupMode === 'blow' ? 'flute' : 'glass';
     sound.playCupNote(info.freqHz, 0.25, this.lab.cupMode);
   }
 
@@ -816,12 +1536,152 @@ class SoundWaveLabGame {
     }
   }
 
+  // -------------------- Pro 新实验台 ①：八度音色钢琴 --------------------
+
+  playPianoNote(noteId) {
+    const note = PIANO_NOTE_BY_ID[noteId] || PIANO_NOTE_BY_ID.a4;
+    const timbre = TIMBRE_PROFILES[this.lab.pianoTimbre] ? this.lab.pianoTimbre : 'sine';
+    const prof = TIMBRE_PROFILES[timbre];
+    this.lab.pianoNoteId = note.id;
+    this.anim.pianoGlow = 1.0;
+    this.anim.scopeFreq = note.freqHz;
+    this.anim.scopeAmp = 0.88;
+    this.anim.scopeColor = prof.color;
+    this.anim.scopeTimbre = timbre;
+
+    this.anim.soundRings.push({
+      x: 320,
+      y: 88,
+      r: 18,
+      maxR: 130,
+      alpha: 0.72,
+      color: prof.color,
+    });
+
+    sound.playTimbreNote(note.freqHz, timbre, 0.26, 0.68);
+    this.testedPianoTimbres.add(timbre);
+    if (this.testedPianoTimbres.size >= 2 && this.isSandbox && this.lab.apparatus === 'piano') {
+      this.predictGate?.reveal('diff_shape');
+    }
+    this.syncAllUI();
+  }
+
+  playTimbreCompareDemo() {
+    this.clearMelodyTimers();
+    const timbres = ['sine', 'flute', 'violin', 'square'];
+    timbres.forEach((tm, idx) => {
+      const tid = setTimeout(() => {
+        if (this.lab.apparatus !== 'piano') return;
+        this.lab.pianoTimbre = tm;
+        this.playPianoNote('a4');
+        this.setFeedback(`🎼 同一音高 A4 (440 Hz) · 当前音色：${TIMBRE_PROFILES[tm].name} — 观察示波器波形与 FFT 谐波剧变！`, 'ok');
+      }, idx * 780);
+      this.melodyTimers.push(tid);
+    });
+  }
+
+  playPianoScaleDemo() {
+    this.clearMelodyTimers();
+    const scaleIds = ['c4', 'd4', 'e4', 'f4', 'g4', 'a4', 'b4', 'c5'];
+    scaleIds.forEach((id, idx) => {
+      const tid = setTimeout(() => {
+        if (this.lab.apparatus !== 'piano') return;
+        this.playPianoNote(id);
+      }, idx * 320);
+      this.melodyTimers.push(tid);
+    });
+  }
+
+  // -------------------- Pro 新实验台 ②：声呐回声 & 多普勒小车 --------------------
+
+  setSonarMode(mode) {
+    this.clearMelodyTimers();
+    sound.stopDopplerSiren();
+    this.lab.sonarMode = mode === 'doppler' ? 'doppler' : 'echo';
+    this.anim.echoPulse = null;
+    this.anim.dopplerWaves = [];
+    this.anim.dopplerCrossedObserver = false;
+    sound.playClick();
+    this.syncPredictGateForContext();
+    this.syncAllUI();
+    if (this.lab.sonarMode === 'echo') {
+      this.fireEchoPulse();
+    }
+  }
+
+  fireEchoPulse() {
+    const echo = computeEchoSonar({
+      distanceM: this.lab.echoDistanceM,
+      medium: this.lab.echoMedium,
+    });
+    // 为了孩子清晰看清慢动作波前（尤其海底声呐 1480 m/s 很快），视觉飞行时长做合理慢放映射，而计时器严格按真实物理时间 t 累加！
+    const visualDurSec = clamp(echo.roundTripSec * (echo.medium === 'water' ? 5.2 : 1.55), 0.72, 2.8);
+    this.anim.echoPulse = {
+      phase: 'out',
+      progress: 0, // 0..1 单程进度
+      visualHalfDur: visualDurSec / 2,
+      elapsedSec: 0,
+      roundTripSec: echo.roundTripSec,
+      distanceM: echo.distanceM,
+      speedMs: echo.speedMs,
+      medium: echo.medium,
+    };
+    this.anim.scopeFreq = echo.medium === 'water' ? 620 : 520;
+    this.anim.scopeAmp = 0.88;
+    this.anim.scopeColor = '#22d3ee';
+    this.anim.scopeTimbre = 'sine';
+    sound.playSonarPing(echo.medium === 'water' ? 1480 : 1080, 0.22, false);
+    this.setFeedback(`📡 已向 ${echo.distanceM} m 处发射声波脉冲！观察波前撞击反射面并返回，计时器正在实时测算往返时间 t...`, '');
+    this.syncAllUI();
+  }
+
+  launchProBench(apparatus, sonarMode = 'echo') {
+    if (!this.isSandbox) {
+      this.lastMissionIdx = this.levelIdx;
+    }
+    this.clearMelodyTimers();
+    sound.stopDopplerSiren();
+    this.isSandbox = true;
+    this.solved = false;
+    this.lab = this.cloneState({
+      ...SANDBOX_MODE.initialState,
+      apparatus,
+      sonarMode,
+      pianoNoteId: 'a4',
+      pianoTimbre: 'violin',
+      dopplerCarX: -180,
+      dopplerDir: 1,
+      dopplerRunning: true,
+    });
+    this.resetAnimForState();
+    this.elScienceCard.hidden = true;
+    this.elSubmitBtn.hidden = true;
+    this.elHintBtn.hidden = true;
+    this.elHelperRow.classList.add('single');
+    this.renderChapterNav();
+    this.renderLevelNav();
+    this.syncPredictGateForContext();
+    this.workbench?.setTab('control');
+    this.syncAllUI();
+
+    if (apparatus === 'piano') {
+      this.playPianoNote('a4');
+      this.setFeedback('🎹 欢迎来到八度音色合成钢琴台！弹奏 C4–C5 并切换 4 种乐器音色，去「📊 频谱与数据」看 FFT 谐波变化吧！', 'ok');
+    } else if (sonarMode === 'echo') {
+      this.fireEchoPulse();
+    } else {
+      this.setFeedback('🚑 欢迎来到多普勒警笛车实验台！观察前方压缩波前与后方拉伸波前，点击「警笛声」亲耳听变调！', 'ok');
+    }
+  }
+
   // ==================== 关卡与沙盒切换 ====================
 
   loadLevel(idx, announce = true) {
     this.clearMelodyTimers();
+    sound.stopDopplerSiren();
     this.isSandbox = false;
     this.levelIdx = clamp(idx, 0, LEVELS.length - 1);
+    this.lastMissionIdx = this.levelIdx;
     const level = LEVELS[this.levelIdx];
 
     this.wrongAttempts = 0;
@@ -835,9 +1695,11 @@ class SoundWaveLabGame {
     this.elHintBtn.hidden = false;
     this.elHelperRow.classList.remove('single');
 
-    this.setFeedback('动手操作实验装置，一边听真实声音变化，一边盯着底部实时示波器吧！');
+    this.setFeedback('动手操作实验装置，一边听真实声音变化，一边盯着底部双通道示波器与游标探针吧！');
     this.renderChapterNav();
     this.renderLevelNav();
+    this.syncPredictGateForContext();
+    this.renderUnlockedCards();
     this.syncAllUI();
 
     if (announce) {
@@ -847,6 +1709,7 @@ class SoundWaveLabGame {
 
   enterSandbox() {
     this.clearMelodyTimers();
+    sound.stopDopplerSiren();
     this.isSandbox = true;
     this.solved = false;
     this.lab = this.cloneState(SANDBOX_MODE.initialState);
@@ -857,18 +1720,21 @@ class SoundWaveLabGame {
     this.elHintBtn.hidden = true;
     this.elHelperRow.classList.add('single');
 
-    this.setFeedback('🧪 自由实验台已就绪！点击上方快捷实验预设，或自由切换四大声学装置尽情探索！');
+    this.setFeedback('🧪 自由实验台已就绪！除四大经典装置外，全新开放「🎹 音色合成钢琴」与「📡 回声/多普勒实验室」！');
     this.renderChapterNav();
     this.renderLevelNav();
+    this.syncPredictGateForContext();
     this.syncAllUI();
     sound.speak('sandbox');
   }
 
   applySandboxPreset(preset) {
     this.clearMelodyTimers();
+    sound.stopDopplerSiren();
     this.lab = this.cloneState({ ...this.lab, ...preset.state });
     this.resetAnimForState();
     this.setFeedback(`🧪 ${preset.tip}`, 'ok');
+    this.syncPredictGateForContext();
     this.syncAllUI();
     if (this.lab.apparatus === 'drum') {
       this.triggerDrumStrike(this.lab.strikeForce || 75);
@@ -878,6 +1744,10 @@ class SoundWaveLabGame {
       this.triggerBellPing(true);
     } else if (this.lab.apparatus === 'cups') {
       this.playTwinkleMelody();
+    } else if (this.lab.apparatus === 'piano') {
+      this.playPianoNote(this.lab.pianoNoteId || 'a4');
+    } else if (this.lab.apparatus === 'sonar') {
+      if (this.lab.sonarMode === 'echo') this.fireEchoPulse();
     }
   }
 
@@ -891,9 +1761,18 @@ class SoundWaveLabGame {
     this.anim.cupRipples = [0, 0, 0, 0, 0, 0];
     this.anim.cupStrikeIdx = -1;
     this.anim.cupStrikeTimer = 0;
+    this.anim.pianoGlow = 0;
+    this.anim.echoPulse = null;
+    this.anim.echoWallFlash = 0;
+    this.anim.echoReceiveFlash = 0;
+    this.anim.dopplerWaves = [];
+    this.anim.dopplerEmitAccum = 0;
     this.anim.soundRings = [];
     this.anim.scopeFreq = snap.scope.freqHz || 261.6;
-    this.anim.scopeAmp = this.lab.apparatus === 'drum' ? snap.drum.amplitude : (this.lab.apparatus === 'vacuum' ? snap.vacuum.gain : 0.42);
+    this.anim.scopeTimbre = snap.timbre;
+    this.anim.scopeAmp = this.lab.apparatus === 'drum'
+      ? snap.drum.amplitude
+      : (this.lab.apparatus === 'vacuum' ? snap.vacuum.gain : 0.45);
     for (const grain of this.riceGrains) {
       grain.y = 0;
       grain.vy = 0;
@@ -912,6 +1791,8 @@ class SoundWaveLabGame {
       this.saveProgress(level.id, stars);
       this.setFeedback(`🎉 ${res.feedback}（获得 ${'⭐'.repeat(stars)}）`, 'ok');
 
+      this.predictGate?.reveal();
+
       this.elScienceTitle.textContent = level.scienceCard.title;
       this.elScienceBody.textContent = level.scienceCard.body;
       this.elScienceFormula.textContent = level.scienceCard.formula;
@@ -921,6 +1802,7 @@ class SoundWaveLabGame {
       sound.playWin();
       sound.speak('win');
       this.renderLevelNav();
+      this.renderUnlockedCards();
       this.updateStarBadge();
       return;
     }
@@ -988,7 +1870,7 @@ class SoundWaveLabGame {
     const sbBtn = document.createElement('button');
     sbBtn.type = 'button';
     sbBtn.className = `chap-btn sandbox-tab${this.isSandbox ? ' active' : ''}`;
-    sbBtn.textContent = '🧪 自由实验台';
+    sbBtn.textContent = '🧪 自由实验台 & Pro新实验';
     sbBtn.addEventListener('click', () => this.enterSandbox());
     this.elChapterStrip.appendChild(sbBtn);
   }
@@ -1038,12 +1920,16 @@ class SoundWaveLabGame {
 
     this.updateStarBadge();
     this.elQuestion.textContent = cfg.question;
-    this.elLevelTag.textContent = this.isSandbox ? '🧪 自由探索' : `第 ${cfg.id} / ${LEVELS.length} 关`;
+    this.elLevelTag.textContent = this.isSandbox ? '🧪 自由实验室' : `第 ${cfg.id} / ${LEVELS.length} 关`;
     this.elLevelTag.classList.toggle('sandbox', this.isSandbox);
+    this.elReturnMissionBtn.hidden = !this.isSandbox;
 
     // 底部状态胶囊
-    this.elFreqBadge.textContent = `〰️ 频率 ${snap.scope.freqHz.toFixed(1)} Hz`;
-    this.elDbBadge.textContent = `🔊 响度 ${snap.scope.decibels.toFixed(0)} dB`;
+    this.elFreqBadge.textContent = `〰️ ${snap.scope.freqHz.toFixed(1)} Hz`;
+    this.elDbBadge.textContent = `🔊 ${snap.scope.decibels.toFixed(0)} dB`;
+    this.elLambdaBadge.textContent = snap.wavelength.wavelengthCm > 0
+      ? `📏 λ ${snap.wavelength.wavelengthCm.toFixed(1)} cm`
+      : '📏 λ 无介质';
     this.elStateBadge.textContent = `🎵 ${snap.scope.label}`;
 
     // 显隐各控制面板
@@ -1064,6 +1950,8 @@ class SoundWaveLabGame {
     const showCupMode = app === 'cups' && (this.isSandbox || ctrls.includes('cupsMode'));
     const showCupWater = app === 'cups' && (this.isSandbox || ctrls.includes('cupsWater'));
     const showCupPlay = app === 'cups' && (this.isSandbox || ctrls.includes('cupsPlay'));
+    const showPiano = app === 'piano' && this.isSandbox;
+    const showSonar = app === 'sonar' && this.isSandbox;
     const showChoice = !this.isSandbox && ctrls.includes('choice') && Array.isArray(cfg.choices);
 
     this.ctrlDrum.hidden = !showDrum;
@@ -1077,9 +1965,10 @@ class SoundWaveLabGame {
     this.ctrlCupsMode.hidden = !showCupMode;
     this.ctrlCupsWater.hidden = !showCupWater;
     this.ctrlCupsPlay.hidden = !showCupPlay;
+    this.ctrlPiano.hidden = !showPiano;
+    this.ctrlSonarDoppler.hidden = !showSonar;
     this.ctrlChoice.hidden = !showChoice;
 
-    // 沙盒装置按钮高亮
     if (this.isSandbox) {
       this.elSandboxAppVal.textContent = APPARATUS_NAMES[app] || app;
       this.ctrlSandboxApp.querySelectorAll('[data-app]').forEach((btn) => {
@@ -1087,26 +1976,24 @@ class SoundWaveLabGame {
       });
       this.elTeleFreq.textContent = `${snap.scope.freqHz.toFixed(1)} Hz`;
       this.elTeleDb.textContent = `${snap.scope.decibels.toFixed(0)} dB`;
+      this.elTeleLambda.textContent = snap.wavelength.wavelengthCm > 0
+        ? `${snap.wavelength.wavelengthCm.toFixed(1)} cm`
+        : '—';
       this.elTeleNote.textContent = app === 'string'
         ? `${snap.string.solfege} (${snap.string.numeral})`
-        : (app === 'cups' ? `${snap.activeCup.solfege} (${snap.activeCup.numeral})` : snap.scope.label);
-      this.elTeleExtra.textContent = app === 'vacuum'
-        ? `${snap.vacuum.speedMs} m/s`
-        : (app === 'drum' ? `米粒 ${snap.drum.riceBouncePx.toFixed(0)} px` : (app === 'string' ? `弦长 ${snap.string.lengthCm} cm` : (this.lab.cupMode === 'tap' ? '敲击模式' : '吹瓶口模式')));
+        : (app === 'cups'
+          ? `${snap.activeCup.solfege} (${snap.activeCup.numeral})`
+          : (app === 'piano' ? `${snap.piano.note.name} · ${snap.piano.profile.shortName}` : snap.scope.label));
     }
 
-    // 大鼓控件同步
     if (showDrum) {
-      if (this.lab.strikeForce > 0) {
-        this.elDrumForceSlider.value = String(this.lab.strikeForce);
-      }
+      if (this.lab.strikeForce > 0) this.elDrumForceSlider.value = String(this.lab.strikeForce);
       this.elDrumForceVal.textContent = `${this.lab.strikeForce} · ${snap.drum.loudnessLabel}`;
       this.elDrumSoftBtn.classList.toggle('active', this.lab.strikeForce > 0 && this.lab.strikeForce <= 35);
       this.elDrumMidBtn.classList.toggle('active', this.lab.strikeForce > 35 && this.lab.strikeForce < 70);
       this.elDrumHardBtn.classList.toggle('active', this.lab.strikeForce >= 70);
     }
 
-    // 介质按钮同步
     if (showMedium) {
       const avail = cfg.availableMedia || ['air', 'water', 'wood'];
       this.elMediumButtons.className = `seg-group ${avail.length === 4 ? 'four' : 'three'}`;
@@ -1124,7 +2011,6 @@ class SoundWaveLabGame {
       this.elMediumVal.textContent = `${snap.vacuum.mediumName} · ${snap.vacuum.speedMs} m/s`;
     }
 
-    // 真空抽气同步
     if (showPump) {
       const p = this.lab.medium === 'vacuum' ? 0 : this.lab.airPressurePct;
       this.elAirPressureSlider.value = String(p);
@@ -1137,7 +2023,6 @@ class SoundWaveLabGame {
         : '🔇 0%（无声）';
     }
 
-    // 橡皮筋吉他控件同步
     if (showStrLen) {
       this.elStringLengthSlider.value = String(this.lab.lengthCm);
       this.elStringLengthVal.textContent = `${this.lab.lengthCm} cm`;
@@ -1153,7 +2038,6 @@ class SoundWaveLabGame {
       });
     }
 
-    // 水杯编钟同步
     if (showCupMode) {
       this.elCupsModeVal.textContent = this.lab.cupMode === 'blow' ? '💨 吹瓶口' : '🔨 敲击杯身';
       this.elCupModeTapBtn.classList.toggle('active', this.lab.cupMode === 'tap');
@@ -1200,7 +2084,50 @@ class SoundWaveLabGame {
       this.elCupPlayTwinkleBtn.hidden = !showTwinkle;
     }
 
-    // 科学结论选择题同步
+    // 同步 Pro 钢琴面板
+    if (showPiano) {
+      const note = snap.piano.note;
+      this.elPianoNoteVal.textContent = `${note.name} (${note.solfege}) · ${note.freqHz} Hz`;
+      this.elTimbreButtons.querySelectorAll('[data-timbre]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.timbre === this.lab.pianoTimbre);
+      });
+      this.elPianoKeyboard.querySelectorAll('[data-note-id]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.noteId === note.id);
+      });
+    }
+
+    // 同步 Pro 声呐回声 & 多普勒面板
+    if (showSonar) {
+      const isEcho = this.lab.sonarMode === 'echo';
+      this.elSonarModeVal.textContent = isEcho ? '📡 回声测距' : '🚑 多普勒效应';
+      this.elSonarEchoBtn.classList.toggle('active', isEcho);
+      this.elSonarDopplerBtn.classList.toggle('active', !isEcho);
+      this.ctrlEchoPanel.hidden = !isEcho;
+      this.ctrlDopplerPanel.hidden = isEcho;
+
+      if (isEcho) {
+        const echo = snap.echo;
+        this.elEchoMedAirBtn.classList.toggle('active', echo.medium === 'air');
+        this.elEchoMedWaterBtn.classList.toggle('active', echo.medium === 'water');
+        this.elEchoDistSlider.value = String(this.lab.echoDistanceM);
+        this.elEchoDistVal.textContent = `${echo.distanceM} m · t=${echo.roundTripSec.toFixed(2)}s`;
+        this.elEchoFormulaReadout.textContent = `d = v·t / 2 = ${echo.speedMs} × ${echo.roundTripSec.toFixed(3)} / 2 = ${echo.distanceM.toFixed(1)} m (${echo.echoStatusLabel})`;
+      } else {
+        const dop = snap.doppler;
+        this.elDopplerSpeedSlider.value = String(this.lab.dopplerSpeedMs);
+        this.elDopplerSpeedVal.textContent = `${this.lab.dopplerSpeedMs} m/s`;
+        this.elDopplerFreqSlider.value = String(this.lab.dopplerFreqHz);
+        this.elDopplerFreqVal.textContent = `${this.lab.dopplerFreqHz} Hz`;
+        this.elDopplerDirLeftBtn.classList.toggle('active', this.lab.dopplerDir === -1);
+        this.elDopplerDirRightBtn.classList.toggle('active', this.lab.dopplerDir === 1);
+        this.elDopplerToggleRunBtn.textContent = this.lab.dopplerRunning ? '⏸ 暂停小车' : '▶ 启动小车';
+        this.elDopplerAudioBtn.textContent = this.lab.dopplerAudioOn ? '🔊 警笛声：开' : '🔇 警笛声：关';
+        this.elDopplerAudioBtn.classList.toggle('active', this.lab.dopplerAudioOn);
+        const sign = dop.shiftHz >= 0 ? '+' : '';
+        this.elDopplerReadout.textContent = `f₀=${dop.sourceFreqHz}Hz → f′=${dop.observedFreqHz.toFixed(1)}Hz (${sign}${dop.shiftHz.toFixed(1)}Hz) ｜ λ前=${dop.wavelengthFrontM.toFixed(2)}m · λ后=${dop.wavelengthBackM.toFixed(2)}m`;
+      }
+    }
+
     if (showChoice) {
       this.elChoiceList.innerHTML = '';
       for (const ch of cfg.choices) {
@@ -1219,6 +2146,9 @@ class SoundWaveLabGame {
         this.elChoiceList.appendChild(btn);
       }
     }
+
+    this.updateAbCompareUI();
+    this.updateFftChart(snap, true);
   }
 
   // ==================== 60fps 物理模拟与画布渲染 ====================
@@ -1226,16 +2156,22 @@ class SoundWaveLabGame {
   startLoop() {
     this.lastFrame = performance.now();
     const tick = (now) => {
-      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrame) / 1000));
+      const rawDt = Math.min(0.05, Math.max(0.001, (now - this.lastFrame) / 1000));
       this.lastFrame = now;
-      this.update(dt);
+      const dt = this.timeCtrl ? this.timeCtrl.effectiveDt(rawDt) : rawDt;
+      if (dt > 0) {
+        this.stepSimulation(dt);
+      }
       this.render();
+      if (this.probe?.isEnabled()) {
+        this.probe.refresh();
+      }
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
   }
 
-  update(dt) {
+  stepSimulation(dt) {
     this.time += dt;
     const snap = computeLabSnapshot(this.lab);
 
@@ -1280,41 +2216,133 @@ class SoundWaveLabGame {
       if (this.anim.bellPulseTimer > 0) {
         this.anim.bellPulseTimer = Math.max(0, this.anim.bellPulseTimer - dt);
       } else if (!this.reducedMotion && snap.vacuum.canHear && Math.floor(this.time * 1.4) !== Math.floor((this.time - dt) * 1.4)) {
-        // 持续视觉声环提示闹钟在响
         const originX = this.isMediumChamberView() ? 185 : 265;
-        const originY = this.isMediumChamberView() ? 142 : 162;
+        const originY = this.isMediumChamberView() ? 148 : 166;
         this.anim.soundRings.push({
           x: originX,
           y: originY,
           r: 22,
           maxR: 85 + snap.vacuum.gain * 105,
           alpha: 0.22 + snap.vacuum.gain * 0.48,
-          color: snap.vacuum.medium === 'wood' ? '#f59e0b' : (snap.vacuum.medium === 'water' ? '#0ea5e9' : '#38bdf8'),
+          color: snap.vacuum.medium === 'wood' ? '#fbbf24' : (snap.vacuum.medium === 'water' ? '#0ea5e9' : '#38bdf8'),
         });
       }
     }
 
-    // 3. 琴弦衰减
-    if (this.anim.stringVibAmp > 0.005) {
-      this.anim.stringVibAmp *= Math.exp(-dt * 2.4);
-    } else {
-      this.anim.stringVibAmp = 0;
-    }
+    // 3. 琴弦、水杯、钢琴衰减
+    if (this.anim.stringVibAmp > 0.005) this.anim.stringVibAmp *= Math.exp(-dt * 2.4);
+    else this.anim.stringVibAmp = 0;
 
-    // 4. 水杯波纹衰减
+    if (this.anim.pianoGlow > 0.005) this.anim.pianoGlow *= Math.exp(-dt * 2.3);
+    else this.anim.pianoGlow = 0;
+
     for (let i = 0; i < this.anim.cupRipples.length; i++) {
-      if (this.anim.cupRipples[i] > 0.005) {
-        this.anim.cupRipples[i] *= Math.exp(-dt * 2.5);
-      } else {
-        this.anim.cupRipples[i] = 0;
-      }
+      if (this.anim.cupRipples[i] > 0.005) this.anim.cupRipples[i] *= Math.exp(-dt * 2.5);
+      else this.anim.cupRipples[i] = 0;
     }
     if (this.anim.cupStrikeTimer > 0) {
       this.anim.cupStrikeTimer = Math.max(0, this.anim.cupStrikeTimer - dt);
       if (this.anim.cupStrikeTimer === 0) this.anim.cupStrikeIdx = -1;
     }
 
-    // 5. 扩散声波环
+    // 4. 声呐回声脉冲动画与真实物理往返计时
+    if (this.anim.echoWallFlash > 0) this.anim.echoWallFlash = Math.max(0, this.anim.echoWallFlash - dt * 2.4);
+    if (this.anim.echoReceiveFlash > 0) this.anim.echoReceiveFlash = Math.max(0, this.anim.echoReceiveFlash - dt * 2.0);
+    if (this.lab.apparatus === 'sonar' && this.lab.sonarMode === 'echo' && this.anim.echoPulse) {
+      const ep = this.anim.echoPulse;
+      if (ep.phase === 'out' || ep.phase === 'back') {
+        ep.progress += dt / ep.visualHalfDur;
+        const totalFrac = ep.phase === 'out'
+          ? clamp(ep.progress, 0, 1) * 0.5
+          : 0.5 + clamp(ep.progress, 0, 1) * 0.5;
+        ep.elapsedSec = totalFrac * ep.roundTripSec;
+        if (ep.progress >= 1) {
+          if (ep.phase === 'out') {
+            ep.phase = 'back';
+            ep.progress = 0;
+            this.anim.echoWallFlash = 1.0;
+          } else {
+            ep.phase = 'done';
+            ep.progress = 1;
+            ep.elapsedSec = ep.roundTripSec;
+            this.anim.echoReceiveFlash = 1.0;
+            sound.playSonarPing(ep.medium === 'water' ? 1480 : 1080, 0.2, true);
+            this.setFeedback(
+              `✅ 收到回声！测得往返时间 t = ${ep.roundTripSec.toFixed(3)} s，代入公式 d = v·t / 2 = ${ep.speedMs} × ${ep.roundTripSec.toFixed(3)} / 2 = ${ep.distanceM.toFixed(1)} m！`,
+              'ok',
+            );
+            this.predictGate?.reveal('double');
+          }
+        }
+      }
+    }
+
+    // 5. 多普勒小车运动、波前扩散与实时变调音频
+    if (this.lab.apparatus === 'sonar' && this.lab.sonarMode === 'doppler') {
+      const waveSpeedPx = 155; // 对应 340 m/s 声速的画布视觉扩散速率
+      const carSpeedPx = this.lab.dopplerRunning
+        ? waveSpeedPx * (this.lab.dopplerSpeedMs / SPEED_OF_SOUND_AIR_MS)
+        : 0;
+      const prevX = this.lab.dopplerCarX;
+      this.lab.dopplerCarX += this.lab.dopplerDir * carSpeedPx * dt;
+
+      // 经过中心观察者 x=0 时自动揭示 POE 猜想！
+      if ((prevX < 0 && this.lab.dopplerCarX >= 0) || (prevX > 0 && this.lab.dopplerCarX <= 0)) {
+        this.anim.dopplerCrossedObserver = true;
+        this.predictGate?.reveal('high_to_low');
+      }
+
+      if (this.lab.dopplerCarX > 275) {
+        this.lab.dopplerCarX = -275;
+        this.anim.dopplerWaves = [];
+      } else if (this.lab.dopplerCarX < -275) {
+        this.lab.dopplerCarX = 275;
+        this.anim.dopplerWaves = [];
+      }
+
+      // 周期发射波前圆环（圆心固定在发射点，真实产生前方压缩、后方拉伸！）
+      const emitInterval = 0.24 * (440 / Math.max(260, this.lab.dopplerFreqHz));
+      this.anim.dopplerEmitAccum += dt;
+      if (this.anim.dopplerEmitAccum >= emitInterval) {
+        this.anim.dopplerEmitAccum -= emitInterval;
+        this.anim.dopplerWaves.push({
+          x: W / 2 + this.lab.dopplerCarX,
+          y: 162,
+          r: 8,
+          alpha: 0.92,
+          dir: this.lab.dopplerDir,
+        });
+      }
+
+      for (let i = this.anim.dopplerWaves.length - 1; i >= 0; i--) {
+        const wv = this.anim.dopplerWaves[i];
+        wv.r += waveSpeedPx * dt;
+        wv.alpha = clamp(1 - wv.r / 290, 0, 0.95);
+        if (wv.r > 290) {
+          this.anim.dopplerWaves.splice(i, 1);
+        }
+      }
+
+      // 更新实时多普勒频率读数与音频变调
+      const liveDop = computeLabSnapshot(this.lab).doppler;
+      if (this.lab.dopplerAudioOn && this.lab.dopplerRunning) {
+        const distNorm = Math.abs(this.lab.dopplerCarX) / 275;
+        const vol = clamp(0.18 * (1 - 0.65 * distNorm), 0.04, 0.18);
+        sound.startDopplerSiren(liveDop.observedFreqHz, vol);
+      }
+      // 实时刷新多普勒遥测文字
+      const sign = liveDop.shiftHz >= 0 ? '+' : '';
+      this.elFreqBadge.textContent = `〰️ ${liveDop.observedFreqHz.toFixed(1)} Hz`;
+      this.elLambdaBadge.textContent = `📏 λ ${(liveDop.wavelengthObservedM * 100).toFixed(1)} cm`;
+      this.elStateBadge.textContent = `🚑 ${liveDop.state === 'approaching' ? '靠近变高' : (liveDop.state === 'receding' ? '远离变低' : '原音调')}`;
+      this.elDopplerReadout.textContent = `f₀=${liveDop.sourceFreqHz}Hz → f′=${liveDop.observedFreqHz.toFixed(1)}Hz (${sign}${liveDop.shiftHz.toFixed(1)}Hz) ｜ λ前=${liveDop.wavelengthFrontM.toFixed(2)}m · λ后=${liveDop.wavelengthBackM.toFixed(2)}m`;
+      if (this.isSandbox) {
+        this.elTeleFreq.textContent = `${liveDop.observedFreqHz.toFixed(1)} Hz`;
+        this.elTeleLambda.textContent = `${(liveDop.wavelengthObservedM * 100).toFixed(1)} cm`;
+      }
+    }
+
+    // 6. 扩散声波环
     for (let i = this.anim.soundRings.length - 1; i >= 0; i--) {
       const ring = this.anim.soundRings[i];
       ring.r += dt * 135;
@@ -1324,9 +2352,11 @@ class SoundWaveLabGame {
       }
     }
 
-    // 6. 示波器平滑目标与相位滚动
+    // 7. 示波器平滑目标与相位滚动
     let targetAmp = 0;
     let targetFreq = snap.scope.freqHz || 261.6;
+    this.anim.scopeTimbre = snap.timbre;
+
     if (this.lab.apparatus === 'drum') {
       const activeAmp = Math.max(this.anim.drumVibAmp, this.anim.drumHoldTimer > 0 ? this.anim.drumHoldAmp * 0.65 : 0);
       targetAmp = this.lab.strikeForce > 0 ? Math.max(activeAmp, snap.drum.amplitude * 0.48) : 0;
@@ -1346,12 +2376,37 @@ class SoundWaveLabGame {
       targetAmp = 0.34 + cupRipple * 0.52;
       targetFreq = snap.activeCup.freqHz;
       this.anim.scopeColor = snap.activeCup.noteColor || '#2dd4bf';
+    } else if (this.lab.apparatus === 'piano') {
+      targetAmp = 0.36 + this.anim.pianoGlow * 0.54;
+      targetFreq = snap.piano.note.freqHz;
+      this.anim.scopeColor = snap.piano.profile.color;
+    } else if (this.lab.apparatus === 'sonar') {
+      if (this.lab.sonarMode === 'echo') {
+        const ep = this.anim.echoPulse;
+        const burst = ep && (ep.phase === 'out' || ep.phase === 'back')
+          ? 0.72
+          : Math.max(0.22, this.anim.echoReceiveFlash * 0.85);
+        targetAmp = burst;
+        targetFreq = snap.echo.medium === 'water' ? 620 : 520;
+        this.anim.scopeColor = ep?.phase === 'back' ? '#fbbf24' : '#22d3ee';
+      } else {
+        targetAmp = this.lab.dopplerRunning ? 0.78 : 0.42;
+        targetFreq = snap.doppler.observedFreqHz;
+        this.anim.scopeColor = snap.doppler.state === 'approaching'
+          ? '#a855f7'
+          : (snap.doppler.state === 'receding' ? '#fb923c' : '#38bdf8');
+      }
     }
 
     this.anim.scopeFreq = lerp(this.anim.scopeFreq, targetFreq, clamp(dt * 12, 0, 1));
     this.anim.scopeAmp = lerp(this.anim.scopeAmp, targetAmp, clamp(dt * 10, 0, 1));
-    if (!this.waveFrozen && !this.reducedMotion) {
+    if (!this.reducedMotion) {
       this.anim.scopePhase += dt * (4.2 + (this.anim.scopeFreq / 180));
+    }
+
+    // 在数据页打开时实时跟随振动衰减更新 FFT
+    if (this.workbench?.getTab() === 'data') {
+      this.updateFftChart(snap, false);
     }
   }
 
@@ -1359,16 +2414,16 @@ class SoundWaveLabGame {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, W, H);
 
-    // 上半区：实验装置舞台背景
+    // 上半区：暗室声学实验舞台背景
     const bgGrad = ctx.createLinearGradient(0, 0, 0, SPLIT_Y);
-    bgGrad.addColorStop(0, '#f8fafc');
-    bgGrad.addColorStop(0.75, '#eef2ff');
-    bgGrad.addColorStop(1, '#e0e7ff');
+    bgGrad.addColorStop(0, '#0a1426');
+    bgGrad.addColorStop(0.7, '#10203a');
+    bgGrad.addColorStop(1, '#0c182c');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, SPLIT_Y);
 
-    // 淡雅实验室声学格栅纹理
-    ctx.strokeStyle = 'rgba(99, 102, 241, 0.08)';
+    // 暗室精密蓝图格栅纹理
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
     ctx.lineWidth = 1;
     for (let x = 32; x < W; x += 32) {
       ctx.beginPath();
@@ -1383,28 +2438,30 @@ class SoundWaveLabGame {
       ctx.stroke();
     }
 
-    // 木质实验台桌面
-    const benchGrad = ctx.createLinearGradient(0, SPLIT_Y - 30, 0, SPLIT_Y);
-    benchGrad.addColorStop(0, '#d9a46d');
-    benchGrad.addColorStop(1, '#b67d43');
+    // 暗室抗震金属声学实验台桌面
+    const benchGrad = ctx.createLinearGradient(0, SPLIT_Y - 28, 0, SPLIT_Y);
+    benchGrad.addColorStop(0, '#1e2f4d');
+    benchGrad.addColorStop(1, '#0e1729');
     ctx.fillStyle = benchGrad;
-    ctx.fillRect(0, SPLIT_Y - 30, W, 30);
-    ctx.fillStyle = '#925e2a';
-    ctx.fillRect(0, SPLIT_Y - 30, W, 3);
+    ctx.fillRect(0, SPLIT_Y - 28, W, 28);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.fillRect(0, SPLIT_Y - 28, W, 2);
 
     // 渲染当前实验装置
     if (this.lab.apparatus === 'drum') {
       this.drawDrumStage(ctx);
     } else if (this.lab.apparatus === 'vacuum') {
-      if (this.isMediumChamberView()) {
-        this.drawMediumChamberStage(ctx);
-      } else {
-        this.drawVacuumJarStage(ctx);
-      }
+      if (this.isMediumChamberView()) this.drawMediumChamberStage(ctx);
+      else this.drawVacuumJarStage(ctx);
     } else if (this.lab.apparatus === 'string') {
       this.drawGuitarStringStage(ctx);
     } else if (this.lab.apparatus === 'cups') {
       this.drawWaterCupsStage(ctx);
+    } else if (this.lab.apparatus === 'piano') {
+      this.drawPianoStage(ctx);
+    } else if (this.lab.apparatus === 'sonar') {
+      if (this.lab.sonarMode === 'echo') this.drawEchoSonarStage(ctx);
+      else this.drawDopplerStage(ctx);
     }
 
     // 渲染扩散声波环（限制在上半区）
@@ -1417,12 +2474,12 @@ class SoundWaveLabGame {
       ctx.arc(ring.x, ring.y, ring.r, 0, Math.PI * 2);
       ctx.strokeStyle = ring.color;
       ctx.globalAlpha = clamp(ring.alpha, 0, 1);
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 2.4;
       ctx.stroke();
     }
     ctx.restore();
 
-    // 下半区：实时示波器面板
+    // 下半区：双通道实时示波器面板
     this.drawOscilloscope(ctx);
   }
 
@@ -1430,45 +2487,41 @@ class SoundWaveLabGame {
   drawDrumStage(ctx) {
     const metrics = computeDrumMetrics({ strikeForce: this.lab.strikeForce });
     const cx = 320;
-    const drumTopY = 148;
+    const drumTopY = 152;
     const drumW = 228;
     const drumH = 88;
-    const vibOffset = this.reducedMotion
-      ? 0
-      : Math.sin(this.time * 58) * this.anim.drumVibAmp * 11;
+    const vibOffset = this.reducedMotion ? 0 : Math.sin(this.time * 58) * this.anim.drumVibAmp * 11;
 
-    // 左侧信息卡
-    this.drawStageBadge(ctx, 16, 14, 178, 72, '#fff7ed', '#fdba74', [
-      { text: `🥁 状态：${metrics.loudnessLabel}`, color: '#c2410c', bold: true },
-      { text: `响度：${metrics.decibels.toFixed(0)} dB`, color: '#334155' },
-      { text: `米粒最大弹跳：${metrics.riceBouncePx.toFixed(0)} mm`, color: '#ea580c' },
+    this.drawStageBadge(ctx, 16, 14, 184, 72, 'rgba(7,13,24,0.88)', 'rgba(251,146,60,0.65)', [
+      { text: `🥁 状态：${metrics.loudnessLabel}`, color: '#fdba74', bold: true },
+      { text: `响度：${metrics.decibels.toFixed(0)} dB · 140 Hz`, color: '#e2e8f0' },
+      { text: `米粒最大弹跳：${metrics.riceBouncePx.toFixed(0)} mm`, color: '#fb923c', bold: true },
     ]);
 
-    // 右侧点击提示
-    this.drawStagePill(ctx, W - 182, 16, '👆 点击鼓面直接敲响', '#eef2ff', '#4f46e5');
+    this.drawStagePill(ctx, W - 182, 16, '👆 点击鼓面直接敲响', 'rgba(15,26,45,0.9)', '#7dd3fc');
 
     // 鼓架支撑脚
-    ctx.strokeStyle = '#78350f';
+    ctx.strokeStyle = '#92400e';
     ctx.lineWidth = 8;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(cx - 86, drumTopY + drumH - 6);
-    ctx.lineTo(cx - 104, SPLIT_Y - 14);
+    ctx.lineTo(cx - 104, SPLIT_Y - 12);
     ctx.moveTo(cx + 86, drumTopY + drumH - 6);
-    ctx.lineTo(cx + 104, SPLIT_Y - 14);
+    ctx.lineTo(cx + 104, SPLIT_Y - 12);
     ctx.stroke();
 
     // 红色大鼓鼓身
     const bodyGrad = ctx.createLinearGradient(cx - drumW / 2, 0, cx + drumW / 2, 0);
-    bodyGrad.addColorStop(0, '#b91c1c');
+    bodyGrad.addColorStop(0, '#991b1b');
     bodyGrad.addColorStop(0.25, '#ef4444');
     bodyGrad.addColorStop(0.55, '#dc2626');
-    bodyGrad.addColorStop(1, '#991b1b');
+    bodyGrad.addColorStop(1, '#7f1d1d');
     ctx.fillStyle = bodyGrad;
     roundRectPath(ctx, cx - drumW / 2, drumTopY, drumW, drumH, 16);
     ctx.fill();
-    ctx.strokeStyle = '#7f1d1d';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#fca5a5';
+    ctx.lineWidth = 1.6;
     ctx.stroke();
 
     // 金色装饰箍与铆钉
@@ -1477,7 +2530,7 @@ class SoundWaveLabGame {
     ctx.fillRect(cx - drumW / 2 - 3, drumTopY + drumH - 18, drumW + 6, 8);
     for (let i = -3; i <= 3; i++) {
       const lx = cx + i * 32;
-      ctx.strokeStyle = '#fef3c7';
+      ctx.strokeStyle = 'rgba(254, 243, 199, 0.78)';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(lx, drumTopY + 18);
@@ -1487,8 +2540,8 @@ class SoundWaveLabGame {
 
     // 弹性振动的鼓皮顶面
     ctx.fillStyle = '#fef3c7';
-    ctx.strokeStyle = '#b45309';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.moveTo(cx - drumW / 2, drumTopY + 2);
     ctx.quadraticCurveTo(cx, drumTopY - 12 + vibOffset, cx + drumW / 2, drumTopY + 2);
@@ -1497,12 +2550,12 @@ class SoundWaveLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 振幅标注线（敲击后清晰对比轻敲 vs 重敲高度！）
+    // 振幅标尺
     if (this.anim.drumLastPeakPx > 2) {
       const refX = cx + drumW / 2 + 28;
       const baseLineY = drumTopY;
-      const peakY = Math.max(36, baseLineY - this.anim.drumLastPeakPx * 1.35);
-      ctx.strokeStyle = '#ea580c';
+      const peakY = Math.max(40, baseLineY - this.anim.drumLastPeakPx * 1.35);
+      ctx.strokeStyle = '#fb923c';
       ctx.lineWidth = 2;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
@@ -1511,17 +2564,16 @@ class SoundWaveLabGame {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // 双向高度箭尺
       ctx.beginPath();
       ctx.moveTo(refX, baseLineY);
       ctx.lineTo(refX, peakY);
       ctx.stroke();
-      ctx.fillStyle = '#c2410c';
+      ctx.fillStyle = '#fdba74';
       ctx.font = 'bold 11.5px sans-serif';
       ctx.fillText('弹跳高度', refX + 8, (baseLineY + peakY) / 2 + 4);
     }
 
-    // 28 粒小米粒渲染
+    // 28 粒小米粒
     for (const grain of this.riceGrains) {
       const gx = cx + grain.xOffset;
       const surfaceCurve = vibOffset * (1 - Math.abs(grain.xOffset) / 120);
@@ -1529,8 +2581,8 @@ class SoundWaveLabGame {
       ctx.save();
       ctx.translate(gx, gy);
       ctx.rotate(grain.rot);
-      ctx.fillStyle = '#fffbeb';
-      ctx.strokeStyle = '#d97706';
+      ctx.fillStyle = '#fef9c3';
+      ctx.strokeStyle = '#f59e0b';
       ctx.lineWidth = 1.1;
       ctx.beginPath();
       ctx.ellipse(0, 0, grain.rx, grain.ry, 0, 0, Math.PI * 2);
@@ -1544,7 +2596,7 @@ class SoundWaveLabGame {
     ctx.save();
     ctx.translate(cx + 150, drumTopY - 46);
     ctx.rotate(stickAngle);
-    ctx.strokeStyle = '#92400e';
+    ctx.strokeStyle = '#d97706';
     ctx.lineWidth = 6;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -1552,7 +2604,7 @@ class SoundWaveLabGame {
     ctx.lineTo(-108, 34);
     ctx.stroke();
     ctx.fillStyle = '#fde68a';
-    ctx.strokeStyle = '#b45309';
+    ctx.strokeStyle = '#f59e0b';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(-112, 35, 11, 0, Math.PI * 2);
@@ -1569,92 +2621,83 @@ class SoundWaveLabGame {
     });
     const pressure = this.lab.medium === 'vacuum' ? 0 : this.lab.airPressurePct;
     const jarCx = 265;
-    const baseY = SPLIT_Y - 26;
+    const baseY = SPLIT_Y - 24;
 
-    // 金属真空底座
     const baseGrad = ctx.createLinearGradient(jarCx - 126, baseY - 18, jarCx + 126, baseY);
-    baseGrad.addColorStop(0, '#475569');
-    baseGrad.addColorStop(0.5, '#94a3b8');
-    baseGrad.addColorStop(1, '#334155');
+    baseGrad.addColorStop(0, '#334155');
+    baseGrad.addColorStop(0.5, '#64748b');
+    baseGrad.addColorStop(1, '#1e293b');
     ctx.fillStyle = baseGrad;
     roundRectPath(ctx, jarCx - 126, baseY - 18, 252, 22, 8);
     ctx.fill();
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.6;
     ctx.stroke();
 
-    // 真空玻璃罩内部背景（空气越稀薄越深邃偏星空感）
     const vacuumRatio = 1 - pressure / 100;
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(jarCx - 102, baseY - 18);
-    ctx.lineTo(jarCx - 102, 116);
-    ctx.arc(jarCx, 116, 102, Math.PI, 0, false);
+    ctx.lineTo(jarCx - 102, 120);
+    ctx.arc(jarCx, 120, 102, Math.PI, 0, false);
     ctx.lineTo(jarCx + 102, baseY - 18);
     ctx.closePath();
 
-    const domeGrad = ctx.createRadialGradient(jarCx - 25, 95, 16, jarCx, 140, 140);
-    domeGrad.addColorStop(0, `rgba(14, 24, 52, ${0.06 + vacuumRatio * 0.72})`);
-    domeGrad.addColorStop(1, `rgba(15, 23, 42, ${0.12 + vacuumRatio * 0.82})`);
+    const domeGrad = ctx.createRadialGradient(jarCx - 25, 98, 16, jarCx, 144, 140);
+    domeGrad.addColorStop(0, `rgba(56, 189, 248, ${0.18 - vacuumRatio * 0.14})`);
+    domeGrad.addColorStop(1, `rgba(2, 6, 23, ${0.42 + vacuumRatio * 0.52})`);
     ctx.fillStyle = domeGrad;
     ctx.fill();
     ctx.clip();
 
-    // 罩内空气分子（数量随气压真实减少，0% 时完全清空！）
     const visibleAirCount = Math.round((pressure / 100) * this.anim.airParticles.length);
     for (let i = 0; i < visibleAirCount; i++) {
       const p = this.anim.airParticles[i];
       const wobble = this.reducedMotion ? 0 : this.time * p.speed * 1.4;
       const px = jarCx + Math.cos(p.baseAngle + wobble * 0.35) * p.baseRadius * 88 + Math.sin(wobble + p.phase) * 5;
-      const py = 148 + Math.sin(p.baseAngle + wobble * 0.25) * p.baseRadius * 72 + Math.cos(wobble + p.phase) * 4;
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.78)';
+      const py = 152 + Math.sin(p.baseAngle + wobble * 0.25) * p.baseRadius * 72 + Math.cos(wobble + p.phase) * 4;
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.85)';
       ctx.beginPath();
       ctx.arc(px, py, 3.1, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // 真空状态下的星星闪烁视觉隐喻
     if (pressure <= 5) {
-      ctx.fillStyle = 'rgba(254, 240, 138, 0.75)';
-      const stars = [[200, 68], [322, 64], [240, 44], [304, 92], [218, 102]];
+      ctx.fillStyle = 'rgba(254, 240, 138, 0.85)';
+      const stars = [[200, 72], [322, 68], [240, 48], [304, 96], [218, 106]];
       for (const [sx, sy] of stars) {
         ctx.beginPath();
-        ctx.arc(sx, sy, 1.8, 0, Math.PI * 2);
+        ctx.arc(sx, sy, 2.0, 0, Math.PI * 2);
         ctx.fill();
       }
     }
     ctx.restore();
 
-    // 罩内双铃小闹钟（无论是否真空，只要开启响铃，铃锤都剧烈抖动！）
     this.drawAlarmClock(ctx, jarCx, baseY - 64, this.lab.bellRinging);
 
-    // 玻璃罩轮廓与高光
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.95)';
-    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = 'rgba(148, 184, 232, 0.78)';
+    ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(jarCx - 102, baseY - 18);
-    ctx.lineTo(jarCx - 102, 116);
-    ctx.arc(jarCx, 116, 102, Math.PI, 0, false);
+    ctx.lineTo(jarCx - 102, 120);
+    ctx.arc(jarCx, 120, 102, Math.PI, 0, false);
     ctx.lineTo(jarCx + 102, baseY - 18);
     ctx.stroke();
 
-    // 顶部玻璃圆把手
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.65)';
     ctx.beginPath();
-    ctx.arc(jarCx, 14, 9, 0, Math.PI * 2);
+    ctx.arc(jarCx, 18, 9, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // 玻璃反光弧
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+    ctx.lineWidth = 3.5;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(jarCx, 116, 89, Math.PI * 1.15, Math.PI * 1.48);
+    ctx.arc(jarCx, 120, 89, Math.PI * 1.15, Math.PI * 1.48);
     ctx.stroke();
 
-    // 橡胶导气管连接到右侧抽气泵
-    ctx.strokeStyle = '#334155';
+    ctx.strokeStyle = '#64748b';
     ctx.lineWidth = 8;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -1662,74 +2705,77 @@ class SoundWaveLabGame {
     ctx.bezierCurveTo(jarCx + 158, baseY - 8, 435, baseY - 36, 466, baseY - 36);
     ctx.stroke();
 
-    // 右侧抽气泵与气压表
-    this.drawVacuumPump(ctx, 470, 108, baseY - 4, pressure);
+    this.drawVacuumPump(ctx, 470, 112, baseY - 4, pressure);
 
-    // 左侧信息卡（强调“铃锤在振动”与“是否听见声音”的反差！）
-    this.drawStageBadge(ctx, 14, 14, 154, 86, tx.canHear ? '#f0f9ff' : '#1e293b', tx.canHear ? '#7dd3fc' : '#64748b', [
-      { text: '🔔 铃锤：高速振动中！', color: tx.canHear ? '#0369a1' : '#fde047', bold: true },
-      { text: `罩内空气：${pressure}%`, color: tx.canHear ? '#334155' : '#e2e8f0' },
-      { text: tx.canHear ? `可听音量：${tx.audibilityPct}%` : '🔇 真空无声！', color: tx.canHear ? '#0284c7' : '#f87171', bold: true },
-    ]);
+    this.drawStageBadge(
+      ctx,
+      14,
+      14,
+      154,
+      86,
+      'rgba(7,13,24,0.9)',
+      tx.canHear ? 'rgba(56,189,248,0.65)' : 'rgba(248,113,113,0.72)',
+      [
+        { text: '🔔 铃锤：高速振动中！', color: '#fde047', bold: true },
+        { text: `罩内空气：${pressure}%`, color: '#cbd5e1' },
+        { text: tx.canHear ? `可听音量：${tx.audibilityPct}%` : '🔇 真空无声！', color: tx.canHear ? '#38bdf8' : '#f87171', bold: true },
+      ],
+    );
   }
 
   drawVacuumPump(ctx, x, y, bottomY, pressure) {
     const h = bottomY - y;
     const pistonOffset = this.anim.pumpPistonPos * Math.sin((this.anim.pumpAnimTimer / 0.38) * Math.PI) * 26;
 
-    // 气压仪表盘
     const gx = x + 64;
     const gy = y - 22;
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 2.5;
+    ctx.fillStyle = '#070d18';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.arc(gx, gy, 27, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // 指针（0% 指向左侧，100% 指向右侧）
     const needleAngle = Math.PI * 0.8 + (pressure / 100) * Math.PI * 1.4;
-    ctx.strokeStyle = pressure <= 5 ? '#ef4444' : '#0284c7';
+    ctx.strokeStyle = pressure <= 5 ? '#f87171' : '#38bdf8';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.moveTo(gx, gy);
     ctx.lineTo(gx + Math.cos(needleAngle) * 19, gy + Math.sin(needleAngle) * 19);
     ctx.stroke();
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 9.5px sans-serif';
+    ctx.fillStyle = '#eaf2ff';
+    ctx.font = 'bold 9.5px monospace';
     ctx.textAlign = 'center';
     ctx.fillText(`${pressure}%`, gx, gy + 16);
     ctx.textAlign = 'left';
 
-    // 抽气筒机身
     const pumpGrad = ctx.createLinearGradient(x + 28, 0, x + 100, 0);
-    pumpGrad.addColorStop(0, '#4f46e5');
+    pumpGrad.addColorStop(0, '#4338ca');
     pumpGrad.addColorStop(0.5, '#6366f1');
-    pumpGrad.addColorStop(1, '#3730a3');
+    pumpGrad.addColorStop(1, '#312e81');
     ctx.fillStyle = pumpGrad;
     roundRectPath(ctx, x + 32, y + 26, 64, h - 26, 10);
     ctx.fill();
-    ctx.strokeStyle = '#312e81';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#818cf8';
+    ctx.lineWidth = 1.8;
     ctx.stroke();
 
-    // 活塞杆与 T 型把手
     const handleY = y + 8 + pistonOffset;
     ctx.fillStyle = '#cbd5e1';
     ctx.fillRect(x + 60, handleY, 8, 28 - pistonOffset);
     ctx.fillStyle = '#f59e0b';
     roundRectPath(ctx, x + 28, handleY - 8, 72, 13, 6);
     ctx.fill();
-    ctx.strokeStyle = '#b45309';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 1.4;
     ctx.stroke();
 
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 11.5px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('真空抽气泵', x + 64, y + 66);
-    ctx.fillStyle = '#e0e7ff';
+    ctx.fillStyle = '#c7d2fe';
     ctx.font = 'bold 10px sans-serif';
     ctx.fillText('点击抽气', x + 64, y + 84);
     ctx.textAlign = 'left';
@@ -1743,41 +2789,38 @@ class SoundWaveLabGame {
     });
     const mInfo = MEDIA[tx.medium] || MEDIA.air;
 
-    // 传声通道箱体
     const boxX = 94;
-    const boxY = 64;
+    const boxY = 68;
     const boxW = 452;
     const boxH = 162;
 
     if (tx.medium === 'wood') {
       const woodGrad = ctx.createLinearGradient(boxX, boxY, boxX, boxY + boxH);
-      woodGrad.addColorStop(0, '#f59e0b');
-      woodGrad.addColorStop(0.5, '#d97706');
-      woodGrad.addColorStop(1, '#b45309');
+      woodGrad.addColorStop(0, '#d97706');
+      woodGrad.addColorStop(0.5, '#b45309');
+      woodGrad.addColorStop(1, '#78350f');
       ctx.fillStyle = woodGrad;
     } else if (tx.medium === 'water') {
       const waterGrad = ctx.createLinearGradient(boxX, boxY, boxX, boxY + boxH);
-      waterGrad.addColorStop(0, '#bae6fd');
-      waterGrad.addColorStop(0.3, '#38bdf8');
-      waterGrad.addColorStop(1, '#0284c7');
+      waterGrad.addColorStop(0, '#0284c7');
+      waterGrad.addColorStop(0.5, '#0369a1');
+      waterGrad.addColorStop(1, '#0c4a6e');
       ctx.fillStyle = waterGrad;
     } else {
-      ctx.fillStyle = 'rgba(224, 242, 254, 0.72)';
+      ctx.fillStyle = 'rgba(30, 58, 95, 0.52)';
     }
     roundRectPath(ctx, boxX, boxY, boxW, boxH, 16);
     ctx.fill();
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
+    ctx.lineWidth = 2.2;
     ctx.stroke();
 
-    // 介质内部纹路 / 分子紧密程度可视化
     ctx.save();
     roundRectPath(ctx, boxX + 2, boxY + 2, boxW - 4, boxH - 4, 14);
     ctx.clip();
 
     if (tx.medium === 'wood') {
-      // 紧密排列的固体分子点阵 + 疾速传播的纵波压缩脉冲
-      ctx.strokeStyle = 'rgba(255, 247, 237, 0.25)';
+      ctx.strokeStyle = 'rgba(254, 243, 199, 0.22)';
       ctx.lineWidth = 2;
       for (let row = 0; row < 6; row++) {
         ctx.beginPath();
@@ -1786,8 +2829,7 @@ class SoundWaveLabGame {
         ctx.stroke();
       }
     } else if (tx.medium === 'water') {
-      // 水波高光
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.35)';
       for (let i = 0; i < 14; i++) {
         const bx = boxX + 60 + i * 28;
         const by = boxY + 30 + ((i * 37 + this.time * 28) % (boxH - 46));
@@ -1797,7 +2839,6 @@ class SoundWaveLabGame {
       }
     }
 
-    // 沿传声通道从左到右奔跑的声波波前（速度直观对应声速！）
     const speedPx = tx.medium === 'wood' ? 320 : (tx.medium === 'water' ? 185 : 92);
     const waveCount = 5;
     for (let i = 0; i < waveCount; i++) {
@@ -1806,22 +2847,20 @@ class SoundWaveLabGame {
         : ((this.time * speedPx + i * (260 / waveCount)) % 260);
       const wx = 210 + offset;
       const alpha = (1 - offset / 260) * tx.gain;
-      ctx.strokeStyle = tx.medium === 'wood' ? '#fef08a' : '#ffffff';
-      ctx.globalAlpha = clamp(alpha, 0.1, 0.95);
+      ctx.strokeStyle = tx.medium === 'wood' ? '#fde047' : '#7dd3fc';
+      ctx.globalAlpha = clamp(alpha, 0.12, 0.95);
       ctx.lineWidth = 3.5;
       ctx.beginPath();
-      ctx.arc(wx - 22, 144, 34, -0.75, 0.75);
+      ctx.arc(wx - 22, 148, 34, -0.75, 0.75);
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
     ctx.restore();
 
-    // 左侧声源闹钟 + 右侧听音耳麦传感器
-    this.drawAlarmClock(ctx, 165, 152, true);
+    this.drawAlarmClock(ctx, 165, 156, true);
 
-    // 右侧声学接收器
-    ctx.fillStyle = '#0f172a';
-    roundRectPath(ctx, 466, 114, 58, 62, 12);
+    ctx.fillStyle = '#070d18';
+    roundRectPath(ctx, 466, 118, 58, 62, 12);
     ctx.fill();
     ctx.strokeStyle = '#38bdf8';
     ctx.lineWidth = 2;
@@ -1829,38 +2868,36 @@ class SoundWaveLabGame {
     ctx.fillStyle = '#ffffff';
     ctx.font = '24px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('🎧', 495, 148);
+    ctx.fillText('🎧', 495, 152);
     ctx.fillStyle = '#38bdf8';
-    ctx.font = 'bold 11px sans-serif';
-    ctx.fillText(`${tx.audibilityPct}%`, 495, 166);
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(`${tx.audibilityPct}%`, 495, 170);
     ctx.textAlign = 'left';
 
-    // 顶部声速仪表条
-    this.drawStageBadge(ctx, 18, 12, 232, 44, '#ffffff', '#93c5fd', [
-      { text: `${mInfo.emoji} 当前介质：${mInfo.name}`, color: '#0f172a', bold: true },
-      { text: `⚡ 声音传播速度：约 ${tx.speedMs} m/s`, color: '#0284c7', bold: true },
+    this.drawStageBadge(ctx, 18, 12, 232, 46, 'rgba(7,13,24,0.9)', 'rgba(125,211,252,0.55)', [
+      { text: `${mInfo.emoji} 当前介质：${mInfo.name}`, color: '#eaf2ff', bold: true },
+      { text: `⚡ 声音传播速度：约 ${tx.speedMs} m/s`, color: '#38bdf8', bold: true },
     ]);
 
-    // 声速进度对比条
     const barX = 274;
-    const barY = 16;
+    const barY = 14;
     const barW = 344;
-    ctx.fillStyle = '#ffffff';
-    roundRectPath(ctx, barX, barY, barW, 38, 10);
+    ctx.fillStyle = 'rgba(7,13,24,0.9)';
+    roundRectPath(ctx, barX, barY, barW, 42, 10);
     ctx.fill();
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = 'rgba(148,184,232,0.35)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    ctx.fillStyle = '#475569';
+    ctx.fillStyle = '#9eb4d4';
     ctx.font = 'bold 11px sans-serif';
-    ctx.fillText('声速指示条', barX + 10, barY + 15);
-    ctx.fillStyle = '#e2e8f0';
-    roundRectPath(ctx, barX + 10, barY + 21, barW - 20, 10, 5);
+    ctx.fillText('声速相对指示条（木桌 3400 m/s 满格）', barX + 10, barY + 16);
+    ctx.fillStyle = '#1e293b';
+    roundRectPath(ctx, barX + 10, barY + 23, barW - 20, 10, 5);
     ctx.fill();
     const fillW = Math.max(12, ((tx.speedMs / 3400) * (barW - 20)));
-    ctx.fillStyle = tx.medium === 'wood' ? '#ea580c' : (tx.medium === 'water' ? '#0284c7' : '#38bdf8');
-    roundRectPath(ctx, barX + 10, barY + 21, fillW, 10, 5);
+    ctx.fillStyle = tx.medium === 'wood' ? '#fb923c' : (tx.medium === 'water' ? '#0ea5e9' : '#38bdf8');
+    roundRectPath(ctx, barX + 10, barY + 23, fillW, 10, 5);
     ctx.fill();
   }
 
@@ -1871,8 +2908,7 @@ class SoundWaveLabGame {
     ctx.save();
     ctx.translate(cx + jitter * 0.4, cy);
 
-    // 闹钟双脚
-    ctx.strokeStyle = '#475569';
+    ctx.strokeStyle = '#94a3b8';
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.moveTo(-18, 22);
@@ -1881,7 +2917,6 @@ class SoundWaveLabGame {
     ctx.lineTo(24, 34);
     ctx.stroke();
 
-    // 左右两个金属铃铛
     ctx.fillStyle = '#fbbf24';
     ctx.strokeStyle = '#b45309';
     ctx.lineWidth = 2;
@@ -1897,11 +2932,10 @@ class SoundWaveLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 居中摆动的小铃锤
     ctx.save();
     ctx.translate(0, -20);
     ctx.rotate(hammerSwing);
-    ctx.strokeStyle = '#334155';
+    ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(0, 0);
@@ -1913,21 +2947,19 @@ class SoundWaveLabGame {
     ctx.fill();
     ctx.restore();
 
-    // 闹钟红色圆壳与白色表盘
     ctx.fillStyle = '#ef4444';
-    ctx.strokeStyle = '#991b1b';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#fca5a5';
+    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(0, 0, 27, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = '#f8fafc';
     ctx.beginPath();
     ctx.arc(0, 0, 20, 0, Math.PI * 2);
     ctx.fill();
 
-    // 时针分针
     ctx.strokeStyle = '#0f172a';
     ctx.lineWidth = 2.5;
     ctx.lineCap = 'round';
@@ -1938,10 +2970,9 @@ class SoundWaveLabGame {
     ctx.lineTo(9, 4);
     ctx.stroke();
 
-    // 铃锤高速抖动视觉括弧（即使在真空中也持续显示！）
     if (ringing) {
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.arc(-10, -34, 8, Math.PI * 0.7, Math.PI * 1.3);
       ctx.stroke();
@@ -1963,58 +2994,55 @@ class SoundWaveLabGame {
     });
     const thickStyle = STRING_THICKNESSES[info.thicknessId] || STRING_THICKNESSES.medium;
 
-    // 吉他木质共鸣琴箱
     const boxX = 64;
-    const boxY = 92;
+    const boxY = 96;
     const boxW = 520;
     const boxH = 128;
     const woodGrad = ctx.createLinearGradient(boxX, boxY, boxX, boxY + boxH);
-    woodGrad.addColorStop(0, '#fcd34d');
-    woodGrad.addColorStop(0.5, '#f59e0b');
-    woodGrad.addColorStop(1, '#d97706');
+    woodGrad.addColorStop(0, '#b45309');
+    woodGrad.addColorStop(0.5, '#92400e');
+    woodGrad.addColorStop(1, '#78350f');
     ctx.fillStyle = woodGrad;
     roundRectPath(ctx, boxX, boxY, boxW, boxH, 18);
     ctx.fill();
-    ctx.strokeStyle = '#92400e';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 2.2;
     ctx.stroke();
 
-    // 共鸣音孔
-    ctx.fillStyle = '#451a03';
+    ctx.fillStyle = '#0b1220';
     ctx.beginPath();
-    ctx.arc(415, 156, 40, 0, Math.PI * 2);
+    ctx.arc(415, 160, 40, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#fef3c7';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.arc(415, 156, 45, 0, Math.PI * 2);
+    ctx.arc(415, 160, 45, 0, Math.PI * 2);
     ctx.stroke();
 
-    // 刻度尺（有效弦长 cm）
-    const stringY = 156;
+    const stringY = 160;
     const leftPegX = 104;
     const rightBridgeX = 560;
     const fretX = this.lengthToFretX(this.lab.lengthCm);
 
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-    roundRectPath(ctx, 134, 194, 430, 20, 6);
+    ctx.fillStyle = 'rgba(7, 13, 24, 0.85)';
+    roundRectPath(ctx, 134, 198, 430, 20, 6);
     ctx.fill();
-    ctx.fillStyle = '#475569';
-    ctx.font = 'bold 10px sans-serif';
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = 'bold 10px monospace';
     ctx.textAlign = 'center';
     for (let cm = 20; cm <= 60; cm += 10) {
       const tx = this.lengthToFretX(cm);
-      ctx.fillRect(tx, 194, 1.5, 7);
-      ctx.fillText(`${cm}cm`, tx, 211);
+      ctx.fillRect(tx, 198, 1.5, 6);
+      ctx.fillText(`${cm}cm`, tx, 214);
     }
     ctx.textAlign = 'left';
 
-    // 左侧调音弦钮（随 tension 旋转！）
+    // 调音弦钮
     ctx.save();
     ctx.translate(leftPegX, stringY);
     const pegAngle = ((this.lab.tension - 10) / 90) * Math.PI * 2.5;
     ctx.rotate(pegAngle);
-    ctx.fillStyle = '#475569';
+    ctx.fillStyle = '#94a3b8';
     roundRectPath(ctx, -16, -6, 32, 12, 5);
     ctx.fill();
     ctx.restore();
@@ -2026,27 +3054,29 @@ class SoundWaveLabGame {
     ctx.fill();
     ctx.stroke();
 
-    // 右侧固定琴桥
-    ctx.fillStyle = '#1e293b';
+    // 固定琴桥
+    ctx.fillStyle = '#0f172a';
     roundRectPath(ctx, rightBridgeX - 5, stringY - 24, 12, 48, 4);
     ctx.fill();
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
 
-    // 左侧非振动段（弦钮到琴码，灰色虚线感）
-    ctx.strokeStyle = 'rgba(100, 116, 139, 0.72)';
+    // 左侧非振动段
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
     ctx.lineWidth = Math.max(2, thickStyle.lineWidth * 0.75);
     ctx.beginPath();
     ctx.moveTo(leftPegX, stringY);
     ctx.lineTo(fretX, stringY);
     ctx.stroke();
 
-    // 右侧有效振动段（琴码到固定桥，带实时驻波残影！）
+    // 右侧有效振动段
     const activeLenPx = rightBridgeX - fretX;
     const vibMax = this.reducedMotion ? 0 : this.anim.stringVibAmp * 16;
     const vibFreq = 26 + (info.freqHz / 18);
 
     if (vibMax > 0.4) {
-      // 振动包络阴影
-      ctx.fillStyle = 'rgba(192, 132, 252, 0.28)';
+      ctx.fillStyle = 'rgba(192, 132, 252, 0.34)';
       ctx.beginPath();
       for (let i = 0; i <= 32; i++) {
         const u = i / 32;
@@ -2065,7 +3095,6 @@ class SoundWaveLabGame {
       ctx.fill();
     }
 
-    // 振动橡皮筋本体
     ctx.strokeStyle = thickStyle.color;
     ctx.lineWidth = thickStyle.lineWidth;
     ctx.lineCap = 'round';
@@ -2081,23 +3110,22 @@ class SoundWaveLabGame {
     }
     ctx.stroke();
 
-    // 有效振动弦长双向标注
-    ctx.strokeStyle = '#4f46e5';
+    ctx.strokeStyle = '#7dd3fc';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(fretX + 4, 114);
-    ctx.lineTo(rightBridgeX - 4, 114);
+    ctx.moveTo(fretX + 4, 118);
+    ctx.lineTo(rightBridgeX - 4, 118);
     ctx.stroke();
-    ctx.fillStyle = '#312e81';
+    ctx.fillStyle = '#e0f2fe';
     ctx.font = 'bold 11.5px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`有效振动弦长 ${info.lengthCm} cm`, (fretX + rightBridgeX) / 2, 108);
+    ctx.fillText(`有效振动弦长 ${info.lengthCm} cm`, (fretX + rightBridgeX) / 2, 112);
     ctx.textAlign = 'left';
 
-    // 可移动三角琴码（青色高亮）
-    ctx.fillStyle = '#0d9488';
-    ctx.strokeStyle = '#115e59';
-    ctx.lineWidth = 2;
+    // 可移动三角琴码
+    ctx.fillStyle = '#14b8a6';
+    ctx.strokeStyle = '#99f6e4';
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(fretX, stringY - 2);
     ctx.lineTo(fretX - 13, stringY + 28);
@@ -2105,23 +3133,22 @@ class SoundWaveLabGame {
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = '#07131e';
     ctx.font = 'bold 9.5px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('琴码', fretX, stringY + 22);
     ctx.textAlign = 'left';
 
-    // 顶部控制变量参考卡片（第 8 关）或目标音高对准提示（第 5、6 关）
     if (cfg.controlVariableRef) {
       const ref = cfg.controlVariableRef;
       const refFreq = computeStringFrequency(ref).freqHz;
       const thickOk = info.thicknessId === ref.thickness;
       const tensionOk = Math.abs(info.tension - ref.tension) <= 2;
       const lenOk = info.lengthCm <= (cfg.goal?.maxLengthCm || 35);
-      this.drawStageBadge(ctx, 16, 12, 342, 66, '#f5f3ff', '#c4b5fd', [
-        { text: `📌 ${ref.label}：中弦 · 松紧 ${ref.tension} · 弦长 ${ref.lengthCm} cm (${refFreq} Hz)`, color: '#4c1d95', bold: true },
-        { text: `对比状态：${thickOk ? '✅ 粗细一致' : '⚠️ 粗细不同'}  ${tensionOk ? '✅ 松紧一致' : '⚠️ 松紧不同'}`, color: thickOk && tensionOk ? '#15803d' : '#b45309' },
-        { text: `研究变量：${lenOk ? '✅ 弦长已明显缩短！' : '📏 请缩短实验弦长'}`, color: lenOk ? '#15803d' : '#6d28d9' },
+      this.drawStageBadge(ctx, 16, 12, 348, 66, 'rgba(7,13,24,0.9)', 'rgba(192,132,252,0.65)', [
+        { text: `📌 ${ref.label}：中弦 · 松紧 ${ref.tension} · 弦长 ${ref.lengthCm} cm (${refFreq} Hz)`, color: '#e9d5ff', bold: true },
+        { text: `对比状态：${thickOk ? '✅ 粗细一致' : '⚠️ 粗细不同'}  ${tensionOk ? '✅ 松紧一致' : '⚠️ 松紧不同'}`, color: thickOk && tensionOk ? '#34d399' : '#fbbf24' },
+        { text: `研究变量：${lenOk ? '✅ 弦长已明显缩短！' : '📏 请缩短实验弦长'}`, color: lenOk ? '#34d399' : '#c084fc' },
       ]);
     } else if (cfg.targetFreqHz) {
       const tol = cfg.freqToleranceHz || 24;
@@ -2130,18 +3157,18 @@ class SoundWaveLabGame {
       const statusTxt = locked
         ? '🎯 精准对准金色目标音高线！'
         : (diff < 0 ? '📉 当前音调偏低（波形偏疏），需要提高频率！' : '📈 当前音调偏高（波形偏密），稍微调低一点！');
-      this.drawStageBadge(ctx, 16, 12, 336, 60, locked ? '#f0fdf4' : '#fffbeb', locked ? '#86efac' : '#fde047', [
-        { text: '🎯 调音目标：让示波器青色波形与金色虚线重合', color: '#0f172a', bold: true },
-        { text: statusTxt, color: locked ? '#15803d' : '#b45309', bold: true },
+      this.drawStageBadge(ctx, 16, 12, 342, 60, 'rgba(7,13,24,0.9)', locked ? 'rgba(52,211,153,0.7)' : 'rgba(251,191,36,0.7)', [
+        { text: '🎯 调音目标：让示波器青色波形与金色虚线重合', color: '#eaf2ff', bold: true },
+        { text: statusTxt, color: locked ? '#34d399' : '#fde047', bold: true },
       ]);
     } else {
-      this.drawStageBadge(ctx, 16, 12, 232, 62, '#f5f3ff', '#c4b5fd', [
-        { text: `🎸 ${info.thicknessName} · 张力 ${info.tension} · 弦长 ${info.lengthCm} cm`, color: '#4c1d95', bold: true },
-        { text: `音高：${info.solfege} (${info.freqHz} Hz) · ${info.waveDensityLabel}`, color: '#6d28d9' },
+      this.drawStageBadge(ctx, 16, 12, 248, 60, 'rgba(7,13,24,0.9)', 'rgba(192,132,252,0.55)', [
+        { text: `🎸 ${info.thicknessName} · 张力 ${info.tension} · 弦长 ${info.lengthCm} cm`, color: '#e9d5ff', bold: true },
+        { text: `音高：${info.solfege} (${info.freqHz} Hz) · ${info.waveDensityLabel}`, color: '#c084fc' },
       ]);
     }
 
-    this.drawStagePill(ctx, W - 186, 16, '👆 点击琴弦直接拨弦', '#f3e8ff', '#6d28d9');
+    this.drawStagePill(ctx, W - 186, 16, '👆 点击琴弦直接拨弦', 'rgba(15,26,45,0.9)', '#d8b4fe');
   }
 
   // -------------------- 装置 4：彩虹水杯编钟 --------------------
@@ -2150,25 +3177,23 @@ class SoundWaveLabGame {
     const snap = computeLabSnapshot(this.lab);
     const count = snap.cups.length;
     const targets = cfg.targetCupNotes || null;
-
-    // 顶部模式指示
     const isBlow = this.lab.cupMode === 'blow';
+
     this.drawStagePill(
       ctx,
       16,
       12,
       isBlow ? '💨 当前模式：吹瓶口（点击水杯吹响，观察上方空气柱）' : '🔨 当前模式：敲击杯身（点击任意水杯直接敲响试听）',
-      isBlow ? '#ecfeff' : '#f0fdfa',
-      isBlow ? '#0e7490' : '#0f766e',
+      'rgba(7,13,24,0.9)',
+      isBlow ? '#38bdf8' : '#2dd4bf',
     );
 
-    // 计算每个玻璃杯的位置
     const totalSpan = Math.min(540, count * 98);
     const cupW = count >= 6 ? 62 : (count === 5 ? 68 : 74);
     const cupH = 128;
     const gap = count > 1 ? (totalSpan - cupW * count) / (count - 1) : 0;
     const startX = (W - totalSpan) / 2;
-    const cupBottomY = SPLIT_Y - 28;
+    const cupBottomY = SPLIT_Y - 26;
     const cupTopY = cupBottomY - cupH;
 
     this.cupRects = [];
@@ -2183,17 +3208,15 @@ class SoundWaveLabGame {
 
       this.cupRects.push({ index: i, x: cx, y: cupTopY, w: cupW, h: cupH });
 
-      // 选中高亮光圈
       if (isSelected) {
-        ctx.fillStyle = 'rgba(20, 184, 166, 0.16)';
+        ctx.fillStyle = 'rgba(45, 212, 191, 0.16)';
         roundRectPath(ctx, cx - 7, cupTopY - 8, cupW + 14, cupH + 14, 14);
         ctx.fill();
-        ctx.strokeStyle = '#0d9488';
+        ctx.strokeStyle = '#2dd4bf';
         ctx.lineWidth = 2;
         ctx.stroke();
       }
 
-      // 透明玻璃杯内腔裁剪
       ctx.save();
       roundRectPath(ctx, cx + 3, cupTopY + 3, cupW - 6, cupH - 6, 8);
       ctx.clip();
@@ -2201,18 +3224,16 @@ class SoundWaveLabGame {
       const waterH = (cup.waterPct / 100) * (cupH - 12);
       const waterY = cupBottomY - 4 - waterH;
 
-      // 吹瓶口模式：高亮显示水面上方的“振动空气柱”！
       if (isBlow && cup.airColumnPct > 4) {
         const airGrad = ctx.createLinearGradient(cx, cupTopY, cx, waterY);
-        airGrad.addColorStop(0, `rgba(56, 189, 248, ${0.14 + ripple * 0.25})`);
-        airGrad.addColorStop(1, `rgba(186, 230, 253, ${0.08 + ripple * 0.18})`);
+        airGrad.addColorStop(0, `rgba(56, 189, 248, ${0.22 + ripple * 0.3})`);
+        airGrad.addColorStop(1, `rgba(125, 211, 252, ${0.1 + ripple * 0.2})`);
         ctx.fillStyle = airGrad;
         ctx.fillRect(cx + 3, cupTopY + 3, cupW - 6, Math.max(0, waterY - cupTopY - 3));
 
-        // 空气柱上下箭头线
         if (waterY - cupTopY > 26) {
           const midX = cx + cupW / 2;
-          ctx.strokeStyle = 'rgba(2, 132, 199, 0.65)';
+          ctx.strokeStyle = 'rgba(125, 211, 252, 0.85)';
           ctx.lineWidth = 1.5;
           ctx.setLineDash([3, 3]);
           ctx.beginPath();
@@ -2223,10 +3244,9 @@ class SoundWaveLabGame {
         }
       }
 
-      // 彩色水柱与水面涟漪
       if (waterH > 1) {
         ctx.fillStyle = cup.noteColor;
-        ctx.globalAlpha = 0.72;
+        ctx.globalAlpha = 0.78;
         ctx.beginPath();
         ctx.moveTo(cx, cupBottomY);
         ctx.lineTo(cx, waterY);
@@ -2240,8 +3260,7 @@ class SoundWaveLabGame {
         ctx.fill();
         ctx.globalAlpha = 1;
 
-        // 液面反光带
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(cx + 5, waterY + 1);
@@ -2250,68 +3269,61 @@ class SoundWaveLabGame {
       }
       ctx.restore();
 
-      // 玻璃杯轮廓与刻度线
-      ctx.strokeStyle = isSelected ? '#0f766e' : '#64748b';
-      ctx.lineWidth = isSelected ? 3 : 2.2;
+      ctx.strokeStyle = isSelected ? '#5eead4' : 'rgba(148, 184, 232, 0.65)';
+      ctx.lineWidth = isSelected ? 2.8 : 2;
       roundRectPath(ctx, cx, cupTopY, cupW, cupH, 9);
       ctx.stroke();
 
-      // 左侧玻璃高光条
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
-      ctx.fillRect(cx + 6, cupTopY + 10, 5, cupH - 22);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.fillRect(cx + 6, cupTopY + 10, 4, cupH - 22);
 
-      // 杯身水量百分比标签
-      ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 10.5px sans-serif';
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = 'bold 10.5px monospace';
       ctx.textAlign = 'center';
       ctx.fillText(`${cup.waterPct}%`, cx + cupW / 2, cupBottomY + 16);
 
-      // 杯顶音名徽章 + 目标槽位
       const badgeY = cupTopY - 34;
-      ctx.fillStyle = matched ? '#dcfce7' : (isSelected ? '#ffffff' : 'rgba(255,255,255,0.9)');
+      ctx.fillStyle = matched ? 'rgba(16, 185, 129, 0.28)' : 'rgba(7, 13, 24, 0.9)';
       roundRectPath(ctx, cx + 2, badgeY, cupW - 4, 28, 8);
       ctx.fill();
-      ctx.strokeStyle = matched ? '#16a34a' : cup.noteColor;
+      ctx.strokeStyle = matched ? '#34d399' : cup.noteColor;
       ctx.lineWidth = matched ? 2.2 : 1.6;
       ctx.stroke();
 
       ctx.fillStyle = cup.noteColor;
       ctx.font = 'bold 13px sans-serif';
       ctx.fillText(`${cup.solfege}`, cx + cupW / 2, badgeY + 14);
-      ctx.fillStyle = '#475569';
-      ctx.font = 'bold 9.5px sans-serif';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = 'bold 9.5px monospace';
       ctx.fillText(`${Math.round(cup.freqHz)}Hz`, cx + cupW / 2, badgeY + 25);
 
       if (wantId) {
         const wantNote = NOTE_BY_ID[wantId];
-        ctx.fillStyle = matched ? '#15803d' : '#64748b';
+        ctx.fillStyle = matched ? '#34d399' : '#9eb4d4';
         ctx.font = 'bold 10.5px sans-serif';
         ctx.fillText(matched ? `✓ ${wantNote.solfege}` : `目标 ${wantNote.solfege}`, cx + cupW / 2, badgeY - 6);
       }
       ctx.textAlign = 'left';
 
-      // 敲击木槌或吹瓶口气流动画
       if (this.anim.cupStrikeIdx === i && this.anim.cupStrikeTimer > 0) {
         const p = this.anim.cupStrikeTimer / 0.42;
         if (!isBlow) {
-          // 小木槌轻敲杯壁
           ctx.save();
           ctx.translate(cx + cupW + 20, cupTopY + 52);
           ctx.rotate(-0.35 + Math.sin(p * Math.PI) * 0.48);
-          ctx.strokeStyle = '#92400e';
+          ctx.strokeStyle = '#d97706';
           ctx.lineWidth = 4;
           ctx.beginPath();
           ctx.moveTo(16, 16);
           ctx.lineTo(-18, -6);
           ctx.stroke();
-          ctx.fillStyle = '#f59e0b';
+          ctx.fillStyle = '#fbbf24';
           ctx.beginPath();
           ctx.arc(-20, -7, 6.5, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
         } else {
-          // 吹瓶口气流飘带
-          ctx.strokeStyle = `rgba(14, 165, 233, ${p * 0.9})`;
+          ctx.strokeStyle = `rgba(56, 189, 248, ${p * 0.95})`;
           ctx.lineWidth = 2.5;
           ctx.beginPath();
           ctx.moveTo(cx - 12, cupTopY - 4);
@@ -2322,35 +3334,464 @@ class SoundWaveLabGame {
     }
   }
 
-  // -------------------- 底部实时示波器 --------------------
+  // -------------------- Pro 新实验台 ①：八度音色合成钢琴 --------------------
+  drawPianoStage(ctx) {
+    const snap = computeLabSnapshot(this.lab);
+    const note = snap.piano.note;
+    const prof = snap.piano.profile;
+    const glow = this.anim.pianoGlow;
+
+    // 顶部信息徽章
+    this.drawStageBadge(ctx, 16, 12, 238, 62, 'rgba(7,13,24,0.9)', prof.color, [
+      { text: `${prof.emoji} 音色：${prof.name}`, color: prof.color, bold: true },
+      { text: `音符：${note.name} (${note.solfege}) · ${note.freqHz} Hz`, color: '#eaf2ff', bold: true },
+    ]);
+
+    // 右上角：当前音色微型 6 谐波能量指示卡
+    const spec = computeHarmonicSpectrum({ freqHz: note.freqHz, timbre: prof.id, amplitude: 0.45 + glow * 0.55 });
+    const miniX = W - 190;
+    const miniY = 12;
+    const miniW = 174;
+    const miniH = 62;
+    ctx.fillStyle = 'rgba(7,13,24,0.9)';
+    roundRectPath(ctx, miniX, miniY, miniW, miniH, 10);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(125,211,252,0.4)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = '#9eb4d4';
+    ctx.font = 'bold 9.5px sans-serif';
+    ctx.fillText('实时 1–6 次谐波特征', miniX + 10, miniY + 14);
+    spec.harmonics.forEach((h, idx) => {
+      const bx = miniX + 14 + idx * 25;
+      const barH = Math.max(3, (h.energyPct / 100) * 32);
+      ctx.fillStyle = idx === 0 ? prof.color : 'rgba(125, 211, 252, 0.78)';
+      roundRectPath(ctx, bx, miniY + 52 - barH, 14, barH, 3);
+      ctx.fill();
+    });
+
+    // 中央发声乐器动态共振视窗
+    const rx = 272;
+    const ry = 22;
+    const rw = 166;
+    const rh = 114;
+    ctx.fillStyle = 'rgba(7,13,24,0.75)';
+    roundRectPath(ctx, rx, ry, rw, rh, 12);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(148,184,232,0.28)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    const vib = this.reducedMotion ? 0 : Math.sin(this.time * 42) * glow * 6;
+    const cx = rx + rw / 2;
+    const cy = ry + rh / 2;
+
+    if (prof.id === 'sine') {
+      // 发光音叉
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - 22 - vib * 0.5, ry + 20);
+      ctx.lineTo(cx - 22, cy + 12);
+      ctx.arc(cx, cy + 12, 22, Math.PI, 0, true);
+      ctx.lineTo(cx + 22 + vib * 0.5, ry + 20);
+      ctx.moveTo(cx, cy + 34);
+      ctx.lineTo(cx, ry + rh - 12);
+      ctx.stroke();
+    } else if (prof.id === 'flute') {
+      // 银色长笛 + 驻波气流
+      ctx.fillStyle = '#cbd5e1';
+      roundRectPath(ctx, rx + 16, cy - 8, rw - 32, 16, 8);
+      ctx.fill();
+      ctx.fillStyle = '#0f172a';
+      for (let i = 0; i < 6; i++) {
+        ctx.beginPath();
+        ctx.arc(rx + 42 + i * 19, cy, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = '#2dd4bf';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      for (let i = 0; i <= 28; i++) {
+        const u = i / 28;
+        const px = rx + 20 + u * (rw - 40);
+        const py = cy + Math.sin(u * Math.PI * 3) * (6 + vib * 1.4);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    } else if (prof.id === 'violin') {
+      // 提琴弦与琴弓动画
+      ctx.fillStyle = '#92400e';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 6, 52, 34, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.strokeStyle = '#e9d5ff';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(rx + 18, cy + 6);
+      ctx.quadraticCurveTo(cx, cy + 6 + vib * 2.2, rx + rw - 18, cy + 6);
+      ctx.stroke();
+      // 移动琴弓
+      const bowY = cy - 18 + Math.sin(this.time * 5) * 14 * Math.max(0.2, glow);
+      ctx.strokeStyle = '#fef3c7';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx - 28, bowY - 12);
+      ctx.lineTo(cx + 28, bowY + 26);
+      ctx.stroke();
+    } else {
+      // 电子合成器方波屏
+      ctx.strokeStyle = '#f472b6';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      const sw = rw - 34;
+      for (let i = 0; i <= 40; i++) {
+        const u = i / 40;
+        const sq = Math.sin(u * Math.PI * 6 + this.time * 12) >= 0 ? -1 : 1;
+        const px = rx + 17 + u * sw;
+        const py = cy + sq * (14 + glow * 16);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+
+    // 舞台底部可点击 1 八度钢琴键盘 (C4-C5)
+    const kbX = 64;
+    const kbY = 148;
+    const kbW = 512;
+    const kbH = 104;
+    const whiteNotes = PIANO_NOTES.filter((n) => !n.isBlack);
+    const keyW = kbW / whiteNotes.length;
+    this.pianoKeyRects = [];
+
+    whiteNotes.forEach((n, idx) => {
+      const kx = kbX + idx * keyW;
+      const active = n.id === note.id;
+      this.pianoKeyRects.push({ id: n.id, x: kx, y: kbY, w: keyW - 2, h: kbH, isBlack: false });
+
+      ctx.fillStyle = active ? prof.color : '#e2e8f0';
+      roundRectPath(ctx, kx + 1, kbY, keyW - 3, kbH, 7);
+      ctx.fill();
+      ctx.strokeStyle = active ? '#ffffff' : '#475569';
+      ctx.lineWidth = active ? 2.2 : 1.4;
+      ctx.stroke();
+
+      ctx.fillStyle = active ? '#07131e' : '#0f172a';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(n.solfege, kx + keyW / 2, kbY + kbH - 22);
+      ctx.font = 'bold 10px monospace';
+      ctx.fillStyle = active ? '#07131e' : '#475569';
+      ctx.fillText(n.name, kx + keyW / 2, kbY + kbH - 8);
+    });
+
+    // 5 个黑键
+    const blackOffsets = { cs4: 1, ds4: 2, fs4: 4, gs4: 5, as4: 6 };
+    for (const n of PIANO_NOTES.filter((item) => item.isBlack)) {
+      const bW = keyW * 0.58;
+      const bH = kbH * 0.6;
+      const bx = kbX + blackOffsets[n.id] * keyW - bW / 2;
+      const active = n.id === note.id;
+      this.pianoKeyRects.push({ id: n.id, x: bx, y: kbY, w: bW, h: bH, isBlack: true });
+
+      ctx.fillStyle = active ? '#a855f7' : '#0f172a';
+      roundRectPath(ctx, bx, kbY, bW, bH, 5);
+      ctx.fill();
+      ctx.strokeStyle = active ? '#e9d5ff' : '#475569';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = active ? '#ffffff' : '#94a3b8';
+      ctx.font = 'bold 9.5px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(n.name.replace('4', ''), bx + bW / 2, kbY + bH - 8);
+    }
+    ctx.textAlign = 'left';
+  }
+
+  // -------------------- Pro 新实验台 ②A：声呐回声测距 --------------------
+  drawEchoSonarStage(ctx) {
+    const echo = computeEchoSonar({
+      distanceM: this.lab.echoDistanceM,
+      medium: this.lab.echoMedium,
+    });
+    const isWater = echo.medium === 'water';
+    const emitterX = 94;
+    const emitterY = 152;
+    const wallX = this.echoDistToX(echo.distanceM);
+
+    // 海底声呐深海氛围叠层
+    if (isWater) {
+      const seaGrad = ctx.createLinearGradient(0, 56, 0, SPLIT_Y - 28);
+      seaGrad.addColorStop(0, 'rgba(2, 132, 199, 0.22)');
+      seaGrad.addColorStop(1, 'rgba(12, 74, 110, 0.48)');
+      ctx.fillStyle = seaGrad;
+      ctx.fillRect(0, 56, W, SPLIT_Y - 84);
+    }
+
+    // 顶部信息卡 + 实时往返秒表
+    const ep = this.anim.echoPulse;
+    const inFlight = ep && (ep.phase === 'out' || ep.phase === 'back');
+    const shownT = ep ? ep.elapsedSec : echo.roundTripSec;
+    const line2 = inFlight
+      ? `计时中 t = ${shownT.toFixed(3)} s (${ep.phase === 'out' ? '去程发射中' : '回声返回中'})`
+      : `往返 t = ${echo.roundTripSec.toFixed(3)} s ｜ d = v·t/2 = ${echo.distanceM.toFixed(1)} m`;
+    this.drawStageBadge(ctx, 16, 12, 290, 62, 'rgba(7,13,24,0.9)', isWater ? '#38bdf8' : '#2dd4bf', [
+      { text: `${isWater ? '🌊 海底声呐' : '🏔️ 峡谷回声'} · 声速 v = ${echo.speedMs} m/s`, color: '#7dd3fc', bold: true },
+      { text: line2, color: '#fde047', bold: true },
+    ]);
+
+    this.drawStagePill(ctx, W - 216, 14, '↔ 拖动右侧反射墙或点击发脉冲', 'rgba(7,13,24,0.9)', '#5eead4');
+
+    // 发射站 / 声呐探头
+    ctx.fillStyle = this.anim.echoReceiveFlash > 0.05 ? 'rgba(52, 211, 153, 0.35)' : 'rgba(15, 26, 45, 0.92)';
+    roundRectPath(ctx, 28, emitterY - 36, 66, 72, 12);
+    ctx.fill();
+    ctx.strokeStyle = this.anim.echoReceiveFlash > 0.05 ? '#34d399' : '#38bdf8';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    ctx.font = '26px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(isWater ? '🚢' : '📡', 61, emitterY + 2);
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText(this.anim.echoReceiveFlash > 0.05 ? '收到回声!' : '声呐收发', 61, emitterY + 24);
+    ctx.textAlign = 'left';
+
+    // 距离双箭头标线
+    ctx.strokeStyle = 'rgba(148, 184, 232, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(emitterX + 4, 218);
+    ctx.lineTo(wallX - 4, 218);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = 'bold 11.5px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`距离 d = ${echo.distanceM.toFixed(0)} m`, (emitterX + wallX) / 2, 212);
+    ctx.textAlign = 'left';
+
+    // 可拖动悬崖 / 海底暗礁反射墙
+    const wallGrad = ctx.createLinearGradient(wallX, 74, wallX + 42, SPLIT_Y - 28);
+    if (isWater) {
+      wallGrad.addColorStop(0, '#0f766e');
+      wallGrad.addColorStop(1, '#134e4a');
+    } else {
+      wallGrad.addColorStop(0, '#64748b');
+      wallGrad.addColorStop(1, '#334155');
+    }
+    ctx.fillStyle = wallGrad;
+    ctx.beginPath();
+    ctx.moveTo(wallX, 82);
+    ctx.lineTo(wallX + 26, 76);
+    ctx.lineTo(wallX + 42, SPLIT_Y - 28);
+    ctx.lineTo(wallX, SPLIT_Y - 28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = this.anim.echoWallFlash > 0.05 ? '#fbbf24' : '#94a3b8';
+    ctx.lineWidth = this.anim.echoWallFlash > 0.05 ? 3.5 : 2;
+    ctx.stroke();
+
+    // 墙面反射高亮标签
+    ctx.fillStyle = '#eaf2ff';
+    ctx.font = 'bold 10.5px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(isWater ? '海底墙' : '反射崖', wallX + 19, 152);
+    ctx.fillStyle = '#5eead4';
+    ctx.fillText('↔', wallX + 19, 168);
+    ctx.textAlign = 'left';
+
+    // 底部距离刻度尺 (0..340m)
+    ctx.fillStyle = '#9eb4d4';
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'center';
+    for (let dm = 0; dm <= 340; dm += 68) {
+      const tx = dm === 0 ? emitterX : this.echoDistToX(dm);
+      ctx.fillRect(tx, SPLIT_Y - 28, 1.5, 6);
+      ctx.fillText(`${dm}m`, tx, SPLIT_Y - 10);
+    }
+    ctx.textAlign = 'left';
+
+    // 飞行中的声波脉冲（去程青色右行弧，回程琥珀色左行弧！）
+    if (ep && (ep.phase === 'out' || ep.phase === 'back')) {
+      const span = wallX - emitterX;
+      const curX = ep.phase === 'out'
+        ? emitterX + ep.progress * span
+        : wallX - ep.progress * span;
+      const isReturn = ep.phase === 'back';
+      const color = isReturn ? '#fbbf24' : '#22d3ee';
+
+      // 三道层叠脉冲波前
+      for (let k = 0; k < 3; k++) {
+        const offset = (isReturn ? 1 : -1) * k * 14;
+        const arcX = curX + offset;
+        if (arcX < emitterX || arcX > wallX) continue;
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.95 - k * 0.25;
+        ctx.lineWidth = 3.6 - k * 0.7;
+        ctx.beginPath();
+        if (!isReturn) {
+          ctx.arc(arcX - 28, emitterY, 34, -0.78, 0.78);
+        } else {
+          ctx.arc(arcX + 28, emitterY, 34, Math.PI - 0.78, Math.PI + 0.78);
+        }
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      ctx.fillStyle = color;
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(isReturn ? '◀ 反射回声波' : '发射声波 ▶', curX, emitterY - 42);
+      ctx.textAlign = 'left';
+    }
+  }
+
+  // -------------------- Pro 新实验台 ②B：多普勒警笛小车 --------------------
+  drawDopplerStage(ctx) {
+    const snap = computeLabSnapshot(this.lab);
+    const dop = snap.doppler;
+    const obsX = W / 2;
+    const roadY = 186;
+    const carX = obsX + this.lab.dopplerCarX;
+    const carY = 162;
+
+    // 渲染所有正在扩散的多普勒同心波前（真实呈现前方压缩 vs 后方拉伸！）
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, W, SPLIT_Y - 28);
+    ctx.clip();
+    for (const wv of this.anim.dopplerWaves) {
+      // 前方半圆（压缩·高频紫青）
+      ctx.lineWidth = 2.1;
+      ctx.strokeStyle = `rgba(168, 85, 247, ${wv.alpha * 0.92})`;
+      ctx.beginPath();
+      if (wv.dir > 0) ctx.arc(wv.x, wv.y, wv.r, -Math.PI / 2, Math.PI / 2);
+      else ctx.arc(wv.x, wv.y, wv.r, Math.PI / 2, Math.PI * 1.5);
+      ctx.stroke();
+
+      // 后方半圆（拉伸·低频琥珀）
+      ctx.strokeStyle = `rgba(251, 146, 60, ${wv.alpha * 0.85})`;
+      ctx.beginPath();
+      if (wv.dir > 0) ctx.arc(wv.x, wv.y, wv.r, Math.PI / 2, Math.PI * 1.5);
+      else ctx.arc(wv.x, wv.y, wv.r, -Math.PI / 2, Math.PI / 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 公路车道线
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, roadY, W, 38);
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([16, 12]);
+    ctx.beginPath();
+    ctx.moveTo(0, roadY + 19);
+    ctx.lineTo(W, roadY + 19);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 中央静止观察者 + 实时频移气泡
+    ctx.fillStyle = 'rgba(7,13,24,0.92)';
+    roundRectPath(ctx, obsX - 58, roadY + 4, 116, 46, 10);
+    ctx.fill();
+    ctx.strokeStyle = dop.state === 'approaching' ? '#a855f7' : (dop.state === 'receding' ? '#fb923c' : '#38bdf8');
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.font = '18px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('🧑‍🔬', obsX - 34, roadY + 29);
+    ctx.fillStyle = '#eaf2ff';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(`f′=${dop.observedFreqHz.toFixed(0)}Hz`, obsX + 14, roadY + 22);
+    ctx.fillStyle = dop.state === 'approaching' ? '#d8b4fe' : (dop.state === 'receding' ? '#fdba74' : '#7dd3fc');
+    ctx.font = 'bold 10px sans-serif';
+    ctx.fillText(dop.state === 'approaching' ? '变尖(高)' : (dop.state === 'receding' ? '变沉(低)' : '原频'), obsX + 14, roadY + 38);
+    ctx.textAlign = 'left';
+
+    // 疾驰的警笛救护车
+    ctx.save();
+    ctx.translate(carX, carY);
+    if (this.lab.dopplerDir < 0) ctx.scale(-1, 1);
+    ctx.fillStyle = '#f8fafc';
+    roundRectPath(ctx, -30, -16, 60, 28, 7);
+    ctx.fill();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // 红色急救十字
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(-16, -8, 12, 4);
+    ctx.fillRect(-12, -12, 4, 12);
+    // 驾驶窗
+    ctx.fillStyle = '#0ea5e9';
+    roundRectPath(ctx, 8, -12, 16, 11, 3);
+    ctx.fill();
+    // 车顶红蓝爆闪警灯
+    const flash = Math.floor(this.time * 10) % 2 === 0;
+    ctx.fillStyle = flash ? '#ef4444' : '#38bdf8';
+    roundRectPath(ctx, -6, -23, 14, 7, 3);
+    ctx.fill();
+    // 车轮
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(-16, 14, 7, 0, Math.PI * 2);
+    ctx.arc(16, 14, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // 顶部信息卡（清晰标示前方压缩 vs 后方拉伸）
+    const sign = dop.shiftHz >= 0 ? '+' : '';
+    this.drawStageBadge(ctx, 16, 12, 276, 62, 'rgba(7,13,24,0.9)', '#a855f7', [
+      { text: `🚑 车速 ${dop.sourceSpeedMs} m/s · 源频 f₀=${dop.sourceFreqHz} Hz`, color: '#eaf2ff', bold: true },
+      { text: `实测 f′=${dop.observedFreqHz.toFixed(1)} Hz (${sign}${dop.shiftHz.toFixed(1)} Hz)`, color: dop.shiftHz > 1 ? '#d8b4fe' : (dop.shiftHz < -1 ? '#fdba74' : '#7dd3fc'), bold: true },
+    ]);
+
+    this.drawStageBadge(ctx, W - 216, 12, 200, 62, 'rgba(7,13,24,0.9)', 'rgba(148,184,232,0.45)', [
+      { text: `🟣 前方压缩 λ前 = ${dop.wavelengthFrontM.toFixed(2)} m`, color: '#d8b4fe', bold: true },
+      { text: `🟠 后方拉伸 λ后 = ${dop.wavelengthBackM.toFixed(2)} m`, color: '#fdba74', bold: true },
+    ]);
+  }
+
+  // -------------------- 底部双通道 A/B 实时示波器 --------------------
   drawOscilloscope(ctx) {
     const cfg = this.currentConfig();
     const snap = computeLabSnapshot(this.lab);
     const scopeY = SPLIT_Y;
     const scopeH = H - SPLIT_Y;
+    const paused = Boolean(this.timeCtrl?.getState().paused);
 
-    // 金属分隔条与深色示波器外壳
-    ctx.fillStyle = '#0b1220';
+    // 示波器暗黑仪器面板底座
+    ctx.fillStyle = '#070d18';
     ctx.fillRect(0, scopeY, W, scopeH);
-    ctx.fillStyle = '#334155';
-    ctx.fillRect(0, scopeY, W, 3);
+    ctx.fillStyle = '#1e3a5f';
+    ctx.fillRect(0, scopeY, W, 2.5);
 
-    // 示波器网格区域
-    const plotX = 16;
+    const plotX = SCOPE_PLOT_X;
     const plotY = scopeY + 30;
-    const plotW = W - 32;
+    const plotW = SCOPE_PLOT_W;
     const plotH = scopeH - 50;
     const midY = plotY + plotH / 2;
 
-    // 示波器微暗荧光底屏
-    ctx.fillStyle = '#07131e';
+    ctx.fillStyle = '#040a14';
     roundRectPath(ctx, plotX, plotY, plotW, plotH, 10);
     ctx.fill();
-    ctx.strokeStyle = '#1e3a5f';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // 网格刻度
+    // 示波器刻度网格（12 格 = 15.38 ms -> 约 1.28 ms/格）
     ctx.strokeStyle = 'rgba(34, 211, 238, 0.12)';
     ctx.lineWidth = 1;
     const cols = 12;
@@ -2369,39 +3810,45 @@ class SoundWaveLabGame {
       ctx.stroke();
     }
 
-    // 零点中轴线
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.34)';
     ctx.beginPath();
     ctx.moveTo(plotX, midY);
     ctx.lineTo(plotX + plotW, midY);
     ctx.stroke();
 
-    // 顶栏读数
-    ctx.fillStyle = this.anim.scopeAmp > 0.02 ? (this.waveFrozen ? '#fbbf24' : '#22c55e') : '#64748b';
+    // 顶栏 OLED 读数
+    ctx.fillStyle = this.anim.scopeAmp > 0.02 ? (paused ? '#fbbf24' : '#34d399') : '#64748b';
     ctx.beginPath();
     ctx.arc(24, scopeY + 17, 4.5, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = 'bold 12px sans-serif';
-    ctx.fillText(this.waveFrozen ? '📈 实时示波器（已定格）' : '📈 实时示波器', 35, scopeY + 21);
+    ctx.fillStyle = '#eaf2ff';
+    ctx.font = 'bold 11.5px sans-serif';
+    ctx.fillText(
+      paused ? '📈 双通道示波器 (已暂停)' : '📈 双通道实时示波器 (15.4 ms)',
+      35,
+      scopeY + 21,
+    );
 
     ctx.textAlign = 'right';
     ctx.fillStyle = '#38bdf8';
     ctx.font = 'bold 11.5px monospace';
-    ctx.fillText(`频率 ${this.anim.scopeFreq.toFixed(1)} Hz`, W - 245, scopeY + 21, 120);
-    ctx.fillStyle = '#fbbf24';
-    ctx.fillText(`响度 ${snap.scope.decibels.toFixed(0)} dB`, W - 155, scopeY + 21, 82);
-    ctx.fillStyle = '#4ade80';
-    ctx.font = 'bold 11.5px sans-serif';
-    ctx.fillText(snap.scope.label, W - 16, scopeY + 21, 130);
+    ctx.fillText(`CH-B ${this.anim.scopeFreq.toFixed(1)}Hz`, W - 240, scopeY + 21, 115);
+    ctx.fillStyle = '#fb923c';
+    ctx.fillText(`${snap.scope.decibels.toFixed(0)}dB`, W - 180, scopeY + 21, 55);
+    ctx.fillStyle = '#2dd4bf';
+    const wlStr = snap.wavelength.wavelengthCm > 0 ? `λ=${snap.wavelength.wavelengthCm.toFixed(0)}cm` : 'λ=0';
+    ctx.fillText(wlStr, W - 110, scopeY + 21, 66);
+    ctx.fillStyle = '#a7f3d0';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(TIMBRE_PROFILES[this.anim.scopeTimbre]?.shortName || '正弦', W - 16, scopeY + 21, 90);
     ctx.textAlign = 'left';
 
-    // 如果当前关卡有目标音高线（第 5、6 关），绘制金色虚线参考波！
     ctx.save();
     roundRectPath(ctx, plotX + 2, plotY + 2, plotW - 4, plotH - 4, 8);
     ctx.clip();
 
+    // 1. 关卡 5/6 目标音高金色虚线
     if (!this.isSandbox && cfg.targetFreqHz && this.lab.apparatus === 'string') {
       const refSamples = sampleOscilloscopeWave({
         freqHz: cfg.targetFreqHz,
@@ -2409,8 +3856,8 @@ class SoundWaveLabGame {
         phase: this.anim.scopePhase * (cfg.targetFreqHz / Math.max(80, this.anim.scopeFreq)),
         sampleCount: 180,
       });
-      ctx.strokeStyle = 'rgba(250, 204, 21, 0.78)';
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.8)';
+      ctx.lineWidth = 2;
       ctx.setLineDash([7, 5]);
       ctx.beginPath();
       for (let i = 0; i < refSamples.length; i++) {
@@ -2421,21 +3868,56 @@ class SoundWaveLabGame {
       }
       ctx.stroke();
       ctx.setLineDash([]);
-
       ctx.fillStyle = '#fde047';
       ctx.font = 'bold 10.5px sans-serif';
-      ctx.fillText('--- 金色虚线：目标音高波形', plotX + 10, plotY + 15);
+      ctx.fillText('--- 🎯 目标音高线', plotX + 10, plotY + 15);
     }
 
-    // 绘制实时发光主波形
-    const liveSamples = sampleOscilloscopeWave({
+    // 2. 双通道 A 通道（琥珀虚线参考波）
+    if (this.pinnedTraceA) {
+      const chA = this.pinnedTraceA;
+      const samplesA = sampleComplexWave({
+        freqHz: chA.freqHz,
+        amplitude: chA.amplitude,
+        phase: chA.phase,
+        timbre: chA.timbre,
+        sampleCount: 200,
+      });
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.88)';
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      for (let i = 0; i < samplesA.length; i++) {
+        const sx = plotX + (i / (samplesA.length - 1)) * plotW;
+        const sy = midY - samplesA[i] * (plotH * 0.42);
+        if (i === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // CH-A 铭牌水印
+      ctx.fillStyle = 'rgba(7, 13, 24, 0.82)';
+      roundRectPath(ctx, plotX + 8, plotY + 6, 212, 18, 5);
+      ctx.fill();
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = 'bold 10px monospace';
+      ctx.fillText(
+        `CH-A(参考): ${chA.freqHz.toFixed(1)}Hz · ${chA.decibels.toFixed(0)}dB · ${chA.timbreName}`,
+        plotX + 14,
+        plotY + 18,
+      );
+    }
+
+    // 3. 双通道 B 通道（实时多谐波主波形，带发光光晕）
+    const liveSamples = sampleComplexWave({
       freqHz: this.anim.scopeFreq,
       amplitude: this.anim.scopeAmp,
       phase: this.anim.scopePhase,
-      sampleCount: 200,
+      timbre: this.anim.scopeTimbre,
+      sampleCount: 220,
     });
 
-    // 外层荧光光晕
     ctx.strokeStyle = this.anim.scopeColor;
     ctx.globalAlpha = 0.28;
     ctx.lineWidth = 7;
@@ -2448,13 +3930,56 @@ class SoundWaveLabGame {
     }
     ctx.stroke();
 
-    // 锐利核心波形线
     ctx.globalAlpha = 1;
     ctx.strokeStyle = this.anim.scopeColor;
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    // 无声提示水印
+    // 4. 如果启用了声波游标探针且位于示波器区域，绘制精确垂直测量准线与交点！
+    if (this.probe?.isEnabled()) {
+      const { nx, ny } = this.probe.getNormPos();
+      const px = nx * W;
+      const py = ny * H;
+      if (py >= SPLIT_Y - 12 && px >= plotX && px <= plotX + plotW) {
+        const u = clamp((px - plotX) / plotW, 0, 1);
+        const speedMs = snap.scope.speedMs || SPEED_OF_SOUND_AIR_MS;
+        const pRes = sampleOscilloscopeProbe({
+          u,
+          freqHz: this.anim.scopeFreq,
+          amplitude: this.anim.scopeAmp,
+          phase: this.anim.scopePhase,
+          timbre: this.anim.scopeTimbre,
+          speedMs,
+          channelA: this.pinnedTraceA,
+        });
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(px, plotY);
+        ctx.lineTo(px, plotY + plotH);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const dotY = midY - pRes.yValue * (plotH * 0.42);
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(px, dotY, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        if (this.pinnedTraceA && pRes.yValueA !== null) {
+          const dotYA = midY - pRes.yValueA * (plotH * 0.42);
+          ctx.fillStyle = '#fbbf24';
+          ctx.beginPath();
+          ctx.arc(px, dotYA, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
     if (this.anim.scopeAmp < 0.015) {
       ctx.fillStyle = '#94a3b8';
       ctx.font = 'bold 12px sans-serif';
@@ -2467,25 +3992,24 @@ class SoundWaveLabGame {
     }
     ctx.restore();
 
-    // 底部读波教学小贴士
-    ctx.fillStyle = '#94a3b8';
+    ctx.fillStyle = '#8ea7c7';
     ctx.font = 'bold 10.5px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('波形越密 = 频率越高（音调高）  ｜  波形越高 = 振幅越大（响度大）', W / 2, H - 6);
+    ctx.fillText('波形越密 = 音调越高 (λ越短) ｜ 波形越高 = 响度越大 ｜ 波形形状 = 音色谐波', W / 2, H - 6);
     ctx.textAlign = 'left';
   }
 
   // -------------------- 画布辅助标签 --------------------
   drawStageBadge(ctx, x, y, w, h, bg, border, lines) {
     ctx.fillStyle = bg;
-    roundRectPath(ctx, x, y, w, h, 12);
+    roundRectPath(ctx, x, y, w, h, 11);
     ctx.fill();
     ctx.strokeStyle = border;
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.5;
     ctx.stroke();
 
     lines.forEach((line, idx) => {
-      ctx.fillStyle = line.color || '#0f172a';
+      ctx.fillStyle = line.color || '#eaf2ff';
       ctx.font = `${line.bold ? 'bold ' : ''}11.5px sans-serif`;
       ctx.fillText(line.text, x + 10, y + 20 + idx * 20);
     });

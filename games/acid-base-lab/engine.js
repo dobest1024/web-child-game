@@ -108,6 +108,16 @@ export const SOLUTIONS = {
     isMystery: false,
     desc: '氢氧化钙溶液，呈强碱性，农业上常用于改良酸性土壤。',
   },
+  gastricAcid: {
+    id: 'gastricAcid',
+    name: '模拟胃酸',
+    shortName: '模拟胃酸',
+    icon: '🫧',
+    ph: 2.0,
+    baseHex: '#fef3c7',
+    isMystery: false,
+    desc: '模拟人体胃液（稀盐酸环境，pH 约 2.0），胃酸过多易引起烧心不适，需用温和抗酸剂中和至 pH 4.5–6.5。',
+  },
   A: {
     id: 'A',
     name: '神秘液体 A',
@@ -228,6 +238,39 @@ export const REAGENTS = {
     hex: '#38bdf8',
     icon: '💧',
     desc: '中性稀释液，能轻微冲淡酸碱度，但不会反转酸碱性。',
+  },
+  antacid: {
+    id: 'antacid',
+    name: '抗酸药片液',
+    shortName: '抗酸片',
+    type: 'base',
+    targetPH: 8.2,
+    strength: 0.62,
+    hex: '#0ea5e9',
+    icon: '💊',
+    desc: '含碳酸氢钠/氢氧化镁铝的温和抗酸剂，中和胃酸时温和起泡并稳定在舒适缓冲区间。',
+  },
+  woodAsh: {
+    id: 'woodAsh',
+    name: '草木灰浸出液',
+    shortName: '草木灰',
+    type: 'base',
+    targetPH: 10.6,
+    strength: 0.86,
+    hex: '#10b981',
+    icon: '🌿',
+    desc: '植物灰烬浸出的天然弱碱性钾盐液（含 K₂CO₃），温和修复酸化土壤，不易过碱板结。',
+  },
+  acidRain: {
+    id: 'acidRain',
+    name: '模拟酸雨',
+    shortName: '酸雨',
+    type: 'acid',
+    targetPH: 3.6,
+    strength: 0.72,
+    hex: '#f43f5e',
+    icon: '🌧️',
+    desc: '溶解了二氧化硫和氮氧化物的酸性雨水（pH < 5.6），滴入土壤会导致土壤酸化。',
   },
 };
 
@@ -866,4 +909,524 @@ export function sanitizeProgress(raw, totalLevels = 12) {
     }
   }
   return clean;
+}
+
+// ============================================================================
+// Pro Virtual Lab 扩展纯化学模型（连续电荷守恒 S 型滴定、微观离子浓度、生活化学实验）
+// ============================================================================
+
+const KW = 1e-14;
+
+const SUPERSCRIPT_MAP = {
+  '-': '⁻',
+  '0': '⁰',
+  '1': '¹',
+  '2': '²',
+  '3': '³',
+  '4': '⁴',
+  '5': '⁵',
+  '6': '⁶',
+  '7': '⁷',
+  '8': '⁸',
+  '9': '⁹',
+};
+
+function toSuperscript(n) {
+  return String(n).split('').map((ch) => SUPERSCRIPT_MAP[ch] || ch).join('');
+}
+
+/**
+ * 精密 pH 规范化 [0.00, 14.00]（用于数字 pH 电极探针与连续滴定曲线）。
+ */
+export function normalizePrecisePH(ph) {
+  const n = Number(ph);
+  if (!Number.isFinite(n)) return 7.0;
+  return Math.round(clamp(n, 0.0, 14.0) * 100) / 100;
+}
+
+export const DETAILED_PH_CLASSES = {
+  strongAcid: { id: 'strongAcid', label: '强酸', shortLabel: '强酸', color: '#e11d48', bg: '#ffe4e6', group: 'acid' },
+  weakAcid: { id: 'weakAcid', label: '弱酸', shortLabel: '弱酸', color: '#db2777', bg: '#fce7f3', group: 'acid' },
+  neutral: { id: 'neutral', label: '中性', shortLabel: '中性', color: '#4f46e5', bg: '#e0e7ff', group: 'neutral' },
+  weakBase: { id: 'weakBase', label: '弱碱', shortLabel: '弱碱', color: '#0d9488', bg: '#ccfbf1', group: 'base' },
+  strongBase: { id: 'strongBase', label: '强碱', shortLabel: '强碱', color: '#059669', bg: '#d1fae5', group: 'base' },
+};
+
+/**
+ * 5 级精细酸碱分类：强酸 / 弱酸 / 中性 / 弱碱 / 强碱（用于数字 pH 电极探针与 OLED 仪器表）。
+ */
+export function classifyDetailedPH(ph) {
+  const p = normalizePrecisePH(ph);
+  if (p < 3.5) return DETAILED_PH_CLASSES.strongAcid;
+  if (p < 6.5) return DETAILED_PH_CLASSES.weakAcid;
+  if (p <= 7.5) return DETAILED_PH_CLASSES.neutral;
+  if (p <= 10.5) return DETAILED_PH_CLASSES.weakBase;
+  return DETAILED_PH_CLASSES.strongBase;
+}
+
+/**
+ * 精确酸碱电荷守恒平衡求解器（严格单调二分法，兼顾强酸强碱锐跃与 Henderson-Hasselbalch 弱酸缓冲）。
+ * F(pH) = [H+] - Kw/[H+] + C_sb - C_sa - Σ c_i * Ka_i / ([H+] + Ka_i) = 0
+ */
+export function solveAcidBaseEquilibrium({
+  strongAcidM = 0,
+  strongBaseM = 0,
+  weakAcids = [],
+} = {}) {
+  const cSa = Math.max(0, Number(strongAcidM) || 0);
+  const cSb = Math.max(0, Number(strongBaseM) || 0);
+  const cleanWeak = Array.isArray(weakAcids)
+    ? weakAcids
+      .filter((w) => w && Number(w.c) > 0 && Number.isFinite(Number(w.pKa)))
+      .map((w) => ({ c: Number(w.c), ka: Math.pow(10, -Number(w.pKa)) }))
+    : [];
+
+  const evalCharge = (phVal) => {
+    const h = Math.pow(10, -phVal);
+    const oh = KW / h;
+    let weakAnion = 0;
+    for (const w of cleanWeak) {
+      weakAnion += w.c * (w.ka / (h + w.ka));
+    }
+    return h - oh + cSb - cSa - weakAnion;
+  };
+
+  let lo = 0.0;
+  let hi = 14.0;
+  if (evalCharge(lo) <= 0) return 0.0;
+  if (evalCharge(hi) >= 0) return 14.0;
+
+  for (let i = 0; i < 46; i++) {
+    const mid = (lo + hi) * 0.5;
+    if (evalCharge(mid) > 0) lo = mid;
+    else hi = mid;
+  }
+  return normalizePrecisePH((lo + hi) * 0.5);
+}
+
+const TITRANT_CHEMISTRY = {
+  base: { kind: 'strongBase', factor: 1.0 },
+  limewater: { kind: 'strongBase', factor: 1.05 },
+  bakingSoda: { kind: 'weakBase', pKa: 8.6, factor: 0.92 },
+  woodAsh: { kind: 'weakBase', pKa: 7.6, factor: 0.95 },
+  antacid: { kind: 'weakBase', pKa: 6.35, factor: 1.66 },
+  acid: { kind: 'strongAcid', factor: 1.0 },
+  lemon: { kind: 'strongAcid', factor: 1.05 },
+  vinegar: { kind: 'weakAcid', pKa: 4.76, factor: 0.95 },
+  acidRain: { kind: 'strongAcid', factor: 0.45 },
+  water: { kind: 'water', factor: 0 },
+  neutral: { kind: 'water', factor: 0 },
+};
+
+function buildInitialAnalyte(initialPH, volumeMl, solutionId, curveMode) {
+  const p0 = normalizePrecisePH(initialPH);
+  const v0 = Math.max(1, Number(volumeMl) || 25);
+  const h0 = Math.pow(10, -p0);
+  const oh0 = KW / h0;
+
+  // 中性纯水
+  if (Math.abs(p0 - 7.0) < 0.08) {
+    return {
+      strongAcidMmol: 0,
+      strongBaseMmol: 0,
+      weakAcidsMmol: [],
+      referenceMmol: 0.008 * v0,
+      defaultEqDrops: 8,
+    };
+  }
+
+  const forceStrong = curveMode === 'strong'
+    || (curveMode !== 'weak' && (solutionId === 'gastricAcid' || p0 <= 2.5 || p0 >= 11.5));
+
+  if (p0 < 7.0) {
+    if (forceStrong) {
+      const cSa = Math.max(1e-6, h0 - oh0);
+      const mmol = cSa * v0;
+      const defaultEqDrops = Math.max(4, Math.round((7.0 - p0) * 2));
+      return {
+        strongAcidMmol: mmol,
+        strongBaseMmol: 0,
+        weakAcidsMmol: [],
+        referenceMmol: mmol,
+        defaultEqDrops,
+      };
+    }
+    // 弱酸（如白醋 pH 3.0、酸化土壤水 pH 4.2、汽水 pH 4.2）
+    let pKa = Math.min(6.2, p0 + 1.3);
+    if (solutionId === 'vinegar') pKa = 4.76;
+    else if (solutionId === 'soilWater' || solutionId === 'sodaPop') pKa = 5.4;
+    const ka = Math.pow(10, -pKa);
+    const cWa = (h0 - oh0) * ((h0 + ka) / ka);
+    const mmol = cWa * v0;
+    const defaultEqDrops = Math.max(5, Math.round((7.0 - p0) * 2.15));
+    return {
+      strongAcidMmol: 0,
+      strongBaseMmol: 0,
+      weakAcidsMmol: [{ mmol, pKa }],
+      referenceMmol: mmol,
+      defaultEqDrops,
+    };
+  }
+
+  // p0 > 7.0：碱性起始液
+  if (forceStrong) {
+    const cSb = Math.max(1e-6, oh0 - h0);
+    const mmol = cSb * v0;
+    const defaultEqDrops = Math.max(4, Math.round((p0 - 7.0) * 2));
+    return {
+      strongAcidMmol: 0,
+      strongBaseMmol: mmol,
+      weakAcidsMmol: [],
+      referenceMmol: mmol,
+      defaultEqDrops,
+    };
+  }
+  // 弱碱（如小苏打水 pH 8.5、肥皂水 pH 10.2）
+  const pKaConj = solutionId === 'bakingSoda' ? 7.8 : Math.max(7.8, p0 - 1.4);
+  const kaConj = Math.pow(10, -pKaConj);
+  const cWb = (oh0 - h0) * ((h0 + kaConj) / h0);
+  const mmol = cWb * v0;
+  const defaultEqDrops = Math.max(5, Math.round((p0 - 7.0) * 2.15));
+  return {
+    strongAcidMmol: 0,
+    strongBaseMmol: mmol,
+    weakAcidsMmol: [{ mmol, pKa: pKaConj }],
+    referenceMmol: mmol,
+    defaultEqDrops,
+  };
+}
+
+/**
+ * 连续酸碱滴定 S 型曲线模型（支持单试剂 drops 或多试剂混合 dropsAdded）。
+ * - 强酸 + 强碱在等当点产生经典垂直 S 型 pH 跃迁（跨过 pH 7.00）
+ * - 弱酸 / 抗酸药片 / 酸化土壤呈现真实 Henderson-Hasselbalch 缓冲平台与平稳中和
+ * - 滴入纯净水仅稀释向 pH 7.00 靠拢，绝不越过 7.00
+ */
+export function computeTitrationStep({
+  initialPH = 2.0,
+  solutionId = '',
+  titrantType = 'base',
+  drops = 0,
+  dropsAdded = null,
+  volumeMl = 25,
+  dropMl = 0.5,
+  equivalenceDrops = null,
+  curveMode = 'auto',
+} = {}) {
+  const p0 = normalizePrecisePH(initialPH);
+  const v0 = Math.max(1, Number(volumeMl) || 25);
+  const mlPerDrop = Math.max(0.05, Number(dropMl) || 0.5);
+
+  const analyte = buildInitialAnalyte(p0, v0, solutionId, curveMode);
+  const eqDrops = Number.isFinite(Number(equivalenceDrops)) && Number(equivalenceDrops) > 0
+    ? Number(equivalenceDrops)
+    : analyte.defaultEqDrops;
+
+  // 汇总滴加试剂字典
+  const reagentMap = {};
+  if (dropsAdded && typeof dropsAdded === 'object') {
+    for (const [rid, count] of Object.entries(dropsAdded)) {
+      const n = Number(count);
+      if (Number.isFinite(n) && n > 0) reagentMap[rid] = (reagentMap[rid] || 0) + n;
+    }
+  } else {
+    const n = Number(drops);
+    if (Number.isFinite(n) && n > 0) {
+      reagentMap[titrantType] = n;
+    }
+  }
+
+  let totalDrops = 0;
+  let strongAcidMmol = analyte.strongAcidMmol;
+  let strongBaseMmol = analyte.strongBaseMmol;
+  const weakAcidsMmol = analyte.weakAcidsMmol.map((w) => ({ ...w }));
+  const unitDropMmol = analyte.referenceMmol / eqDrops;
+
+  for (const [rid, count] of Object.entries(reagentMap)) {
+    totalDrops += count;
+    const spec = TITRANT_CHEMISTRY[rid] || TITRANT_CHEMISTRY[REAGENTS[rid]?.type] || null;
+    if (!spec || spec.kind === 'water') continue;
+    const addedMmol = unitDropMmol * spec.factor * count;
+    if (spec.kind === 'strongBase') {
+      strongBaseMmol += addedMmol;
+    } else if (spec.kind === 'strongAcid') {
+      strongAcidMmol += addedMmol;
+    } else if (spec.kind === 'weakBase') {
+      // 加入弱碱盐 NaA（共轭酸 pKa）：电荷与物料守恒等价于 +NaOH 与 +HA
+      strongBaseMmol += addedMmol;
+      weakAcidsMmol.push({ mmol: addedMmol, pKa: spec.pKa });
+    } else if (spec.kind === 'weakAcid') {
+      weakAcidsMmol.push({ mmol: addedMmol, pKa: spec.pKa });
+    }
+  }
+
+  const addedMl = Math.round(totalDrops * mlPerDrop * 100) / 100;
+  const totalVolumeMl = Math.round((v0 + addedMl) * 100) / 100;
+
+  let ph = p0;
+  if (totalDrops > 0) {
+    ph = solveAcidBaseEquilibrium({
+      strongAcidM: strongAcidMmol / totalVolumeMl,
+      strongBaseM: strongBaseMmol / totalVolumeMl,
+      weakAcids: weakAcidsMmol.map((w) => ({ c: w.mmol / totalVolumeMl, pKa: w.pKa })),
+    });
+  }
+
+  const classification = classifyPH(ph);
+  const detailed = classifyDetailedPH(ph);
+  const hConc = Math.pow(10, -ph);
+  const ohConc = Math.pow(10, -(14 - ph));
+
+  return {
+    ph,
+    drops: Math.round(totalDrops * 100) / 100,
+    addedMl,
+    totalVolumeMl,
+    equivalenceDrops: eqDrops,
+    classification,
+    detailedClass: detailed.label,
+    detailedInfo: detailed,
+    hConc,
+    ohConc,
+    isNearEquivalence: Math.abs(ph - 7.0) <= 0.65,
+  };
+}
+
+/**
+ * 批量生成完整 S 型滴定曲线点集（用于理论对照或快速曲线渲染）。
+ */
+export function generateTitrationCurve({
+  initialPH = 2.0,
+  solutionId = '',
+  titrantType = 'base',
+  maxDrops = 20,
+  step = 0.5,
+  volumeMl = 25,
+  dropMl = 0.5,
+  equivalenceDrops = null,
+  curveMode = 'auto',
+} = {}) {
+  const safeMax = Math.max(1, Number(maxDrops) || 20);
+  const safeStep = Math.max(0.1, Number(step) || 0.5);
+  const points = [];
+  for (let d = 0; d <= safeMax + 1e-6; d += safeStep) {
+    const cleanD = Math.round(d * 100) / 100;
+    const res = computeTitrationStep({
+      initialPH,
+      solutionId,
+      titrantType,
+      drops: cleanD,
+      volumeMl,
+      dropMl,
+      equivalenceDrops,
+      curveMode,
+    });
+    points.push({ x: cleanD, y: res.ph, ml: res.addedMl });
+  }
+  return points;
+}
+
+/**
+ * 科学计数法格式化离子摩尔浓度（如 1.0×10⁻⁷ M）。
+ */
+export function formatMolarity(conc) {
+  const val = Number(conc);
+  if (!Number.isFinite(val) || val <= 0) return '0 M';
+  const exp = Math.floor(Math.log10(val));
+  const mantissa = val / Math.pow(10, exp);
+  const mText = mantissa >= 9.95 ? '1.0' : mantissa.toFixed(1);
+  const finalExp = mantissa >= 9.95 ? exp + 1 : exp;
+  return `${mText}×10${toSuperscript(finalExp)} M`;
+}
+
+/**
+ * 微观离子浓度与显微镜粒子数量计算（[H⁺] / [OH⁻] / H₂O）。
+ * - 返回精确摩尔浓度、数量级比值文本、以及适合微观放大镜渲染的粒子个数配比。
+ */
+export function computeIonCounts(ph, totalParticles = 28) {
+  const p = normalizePrecisePH(ph);
+  const total = Math.max(8, Math.min(60, Math.round(Number(totalParticles) || 28)));
+  const hConc = Math.pow(10, -p);
+  const ohConc = Math.pow(10, -(14 - p));
+  const ratioLog10 = Math.round((14 - 2 * p) * 100) / 100;
+
+  let hCount = 2;
+  let ohCount = 2;
+  if (p < 7.0) {
+    const acidBias = clamp((7.0 - p) / 5.5, 0, 1);
+    hCount = Math.max(2, Math.round(2 + acidBias * (total * 0.68)));
+    ohCount = acidBias > 0.48 ? 1 : 2;
+  } else if (p > 7.0) {
+    const baseBias = clamp((p - 7.0) / 5.5, 0, 1);
+    ohCount = Math.max(2, Math.round(2 + baseBias * (total * 0.68)));
+    hCount = baseBias > 0.48 ? 1 : 2;
+  }
+
+  // 确保三种粒子加和严格等于 total
+  const maxIonSum = total - 2;
+  if (hCount + ohCount > maxIonSum) {
+    const excess = hCount + ohCount - maxIonSum;
+    if (hCount >= ohCount) hCount = Math.max(1, hCount - excess);
+    else ohCount = Math.max(1, ohCount - excess);
+  }
+  const h2oCount = Math.max(2, total - hCount - ohCount);
+
+  let dominantIon = 'balanced';
+  if (p < 6.5) dominantIon = 'H+';
+  else if (p > 7.5) dominantIon = 'OH-';
+
+  const absLog = Math.round(Math.abs(ratioLog10));
+  let ratioText = '1 : 1 (平衡)';
+  if (absLog === 0 && Math.abs(ratioLog10) < 0.25) {
+    ratioText = '1 : 1 (中性平衡)';
+  } else if (ratioLog10 > 0) {
+    ratioText = absLog >= 1 ? `H⁺ 多 10${toSuperscript(absLog)}×` : 'H⁺ 略多';
+  } else {
+    ratioText = absLog >= 1 ? `OH⁻ 多 10${toSuperscript(absLog)}×` : 'OH⁻ 略多';
+  }
+
+  return {
+    ph: p,
+    totalParticles: total,
+    hCount,
+    ohCount,
+    h2oCount,
+    hRatio: Math.round((hCount / total) * 1000) / 1000,
+    ohRatio: Math.round((ohCount / total) * 1000) / 1000,
+    h2oRatio: Math.round((h2oCount / total) * 1000) / 1000,
+    hConc,
+    ohConc,
+    hConcText: formatMolarity(hConc),
+    ohConcText: formatMolarity(ohConc),
+    ratioLog10,
+    ratioText,
+    dominantIon,
+  };
+}
+
+/**
+ * 2 个生活化学探究实验台目标参数配置。
+ */
+export const LIFE_SCENARIOS = {
+  antacid: {
+    id: 'antacid',
+    name: '胃酸过多与抗酸药片中和',
+    shortName: '抗酸护胃实验',
+    icon: '💊',
+    solutionId: 'gastricAcid',
+    initialPH: 2.0,
+    targetMin: 4.5,
+    targetMax: 6.5,
+    reagents: ['antacid', 'bakingSoda', 'lemon', 'water'],
+    indicator: 'cabbage',
+    subtitle: '模拟烧心胃酸（pH 2.0）：逐粒加入抗酸药片液，伴随温和二氧化碳起泡，将胃液平稳调回舒适消化区（pH 4.5–6.5）！',
+    scienceTitle: '抗酸药片为何使用弱碱而非强碱？',
+    scienceBody: '人体胃液含稀盐酸，过酸时会烧心，但完全变碱又会影响胃蛋白酶消化食物。抗酸药片（碳酸氢钠/氢氧化镁铝）属于温和弱碱，能温和消耗多余 H⁺ 并产生细密缓冲气泡，让胃部停留在舒适的微酸区间（pH 4.5–6.5）！',
+    scienceFormula: 'HCl（胃酸） + NaHCO₃（抗酸剂） ──▶ NaCl + H₂O + CO₂↑（温和缓解）',
+  },
+  acidRain: {
+    id: 'acidRain',
+    name: '酸雨土壤修复实验室',
+    shortName: '酸雨土壤修复',
+    icon: '🌧️',
+    solutionId: 'soilWater',
+    initialPH: 4.2,
+    targetMin: 6.5,
+    targetMax: 7.2,
+    reagents: ['limewater', 'woodAsh', 'bakingSoda', 'acidRain'],
+    indicator: 'cabbage',
+    subtitle: '模拟酸雨让花园土壤水酸化至 pH 4.2：定量滴加澄清石灰水或草木灰，把土壤精准修复到健康 pH 6.5–7.2，让蔫蔫的小嫩芽重新绽放！',
+    scienceTitle: '农业精准中和：改良酸雨酸化土壤',
+    scienceBody: '酸雨（pH < 5.6）会冲走土壤养分、让植物根系受损。农艺师通过测定土壤 pH，精准撒入熟石灰或天然草木灰（碱性）进行酸碱中和，让土壤回到 pH 6.5–7.2 的黄金区间；加得过多反而会造成土壤碱化板结！',
+    scienceFormula: '酸化土壤（H⁺过多） + Ca(OH)₂ 石灰水 / 草木灰 ──▶ 健康中性土壤（pH 6.5–7.2）🌱',
+  },
+};
+
+/**
+ * 评估生活化学探究场景是否达到健康/舒适目标 pH 区间。
+ */
+export function evaluateLifeScenario(scenarioId, ph, dropsAdded = {}) {
+  const cfg = LIFE_SCENARIOS[scenarioId];
+  if (!cfg) {
+    return {
+      scenarioId,
+      ph: normalizePrecisePH(ph),
+      targetMin: 6.5,
+      targetMax: 7.5,
+      status: 'unknown',
+      passed: false,
+      label: '未知生活场景',
+      feedback: '请选择有效的生活化学实验预设。',
+    };
+  }
+  const p = normalizePrecisePH(ph);
+  const totalDrops = dropsAdded && typeof dropsAdded === 'object'
+    ? Object.values(dropsAdded).reduce((s, n) => s + (Number(n) || 0), 0)
+    : 0;
+
+  if (p < cfg.targetMin) {
+    return {
+      scenarioId: cfg.id,
+      ph: p,
+      targetMin: cfg.targetMin,
+      targetMax: cfg.targetMax,
+      status: 'tooAcid',
+      passed: false,
+      label: cfg.id === 'antacid' ? '😣 胃酸过强（烧心）' : '🥀 土壤偏酸（嫩芽发蔫）',
+      feedback: cfg.id === 'antacid'
+        ? `当前胃液 pH ${p.toFixed(2)} 仍偏酸，继续加入抗酸药片液温和中和至 pH ${cfg.targetMin}–${cfg.targetMax}！`
+        : `当前土壤水 pH ${p.toFixed(2)} 仍偏酸，适量滴加石灰水或草木灰将其修复至 pH ${cfg.targetMin}–${cfg.targetMax}！`,
+    };
+  }
+
+  if (p > cfg.targetMax) {
+    return {
+      scenarioId: cfg.id,
+      ph: p,
+      targetMin: cfg.targetMin,
+      targetMax: cfg.targetMax,
+      status: 'tooBase',
+      passed: false,
+      label: cfg.id === 'antacid' ? '⚠️ 过度中和（偏碱）' : '⚠️ 土壤偏碱（容易板结）',
+      feedback: cfg.id === 'antacid'
+        ? `当前 pH ${p.toFixed(2)} 高于舒适区间上限 ${cfg.targetMax}，胃酸过少反而不利消化，可滴加少量酸液回调！`
+        : `当前土壤 pH ${p.toFixed(2)} 超过健康上限 ${cfg.targetMax}，碱液加过头啦，可滴加模拟酸雨或重新调配！`,
+    };
+  }
+
+  return {
+    scenarioId: cfg.id,
+    ph: p,
+    targetMin: cfg.targetMin,
+    targetMax: cfg.targetMax,
+    status: 'optimal',
+    passed: totalDrops > 0,
+    label: cfg.id === 'antacid' ? '😊 胃部舒适缓解！' : '🌱 土壤健康·嫩芽绽放！',
+    feedback: cfg.id === 'antacid'
+      ? `完美控制！胃液已平稳缓冲在舒适区间 pH ${p.toFixed(2)}（目标 ${cfg.targetMin}–${cfg.targetMax}），烧心感解除且保持正常消化力！`
+      : `修复成功！土壤水已精准恢复到健康区间 pH ${p.toFixed(2)}（目标 ${cfg.targetMin}–${cfg.targetMax}），小嫩芽重新挺拔开花！`,
+  };
+}
+
+/**
+ * 为数字 pH 电极探针构造实时测量读数（含 pH 0.00–14.00、5 级分类、三大指示剂显色预测）。
+ */
+export function sampleProbeAtPH(ph, sourceName = '实验溶液') {
+  const p = normalizePrecisePH(ph);
+  const detailed = classifyDetailedPH(p);
+  const cab = getIndicatorColor('cabbage', clamp(p, 1, 14));
+  const lit = getIndicatorColor('litmus', clamp(p, 1, 14));
+  const phe = getIndicatorColor('phenolphthalein', clamp(p, 1, 14));
+  const ions = computeIonCounts(p);
+
+  return {
+    ph: p,
+    sourceName,
+    detailedClass: detailed.label,
+    accent: detailed.color,
+    valueText: `pH ${p.toFixed(2)} · ${detailed.label}`,
+    subText: `${sourceName} | 甘蓝:${cab.colorName} · 石蕊:${lit.colorName} · 酚酞:${phe.colorName}`,
+    indicators: { cabbage: cab, litmus: lit, phenolphthalein: phe },
+    ions,
+  };
 }

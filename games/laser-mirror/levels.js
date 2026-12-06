@@ -87,6 +87,7 @@ export const SANDBOX_MODE = {
     },
     {
       id: 'rgb_mixer',
+      benchMode: 'raytrace',
       label: '🎨 RGB 三原色混光',
       showProtractor: false,
       tip: '调节三面平面镜与红绿蓝滤色片，把红、绿、蓝三束光在中间屏幕上自由混出黄、青、品红与纯白光！',
@@ -107,7 +108,241 @@ export const SANDBOX_MODE = {
         ],
       },
     },
+    {
+      id: 'snell_tank',
+      benchMode: 'snell',
+      isProBench: true,
+      label: '🌊 斯涅尔折射与全反射',
+      showProtractor: true,
+      question: '【进阶实验台 ①】斯涅尔折射水槽与全反射：切换上下介质（空气/水/玻璃/钻石）并拖动激光器改变入射角，观察折射光与反射光的分束变化，亲手触发光纤通信背后的“全反射”奇观！',
+      tip: '提示：把上层设为水(1.33)或玻璃(1.52)、下层设为空气(1.00)，再缓慢增大入射角超过临界角 θc，见证折射光瞬间消失、光束 100% 反射！',
+      benchConfig: {
+        upperMedium: 'air',
+        lowerMedium: 'water',
+        incidentDeg: 40,
+        laserColor: 'cyan',
+      },
+      scienceCard: {
+        title: '斯涅尔折射定律与全反射（光纤原理）',
+        body: '光从一种透明介质斜射入另一种透明介质时遵循斯涅尔定律 n₁·sinθ₁ = n₂·sinθ₂。当光从折射率大的光密介质射向光疏介质（n₁ > n₂），且入射角大于等于临界角 θc = arcsin(n₂/n₁) 时，折射光完全消失，光线全部反射回原介质，这就是光纤高速传输光信号的秘密！',
+        formula: 'n₁ · sin θ₁ = n₂ · sin θ₂ ｜ 临界角 sin θc = n₂ / n₁',
+      },
+      state: { sources: [], walls: [], sensors: [], elements: [] },
+    },
+    {
+      id: 'thin_lens_bench',
+      benchMode: 'thinlens',
+      isProBench: true,
+      label: '🕯️ 凸透镜成像光具座',
+      showProtractor: true,
+      question: '【进阶实验台 ②】凸透镜成像光具座：在带厘米刻度的光具座上左右拖动发光蜡烛，跨越 >2f、=2f、f~2f 与 <f 区域，移动光屏寻找最清晰实像，或观察放大镜正立虚像！',
+      tip: '提示：拖动左侧发光蜡烛和右侧光屏，观察 3 条特殊光线如何精准交汇，实时验证薄透镜公式 1/u + 1/v = 1/f！',
+      benchConfig: {
+        u: 24,
+        f: 10,
+        objectHeight: 4,
+        screenPos: 17,
+        showPrincipalRays: true,
+      },
+      scienceCard: {
+        title: '凸透镜成像规律与薄透镜公式',
+        body: '凸透镜能按物距 u 与焦距 f 的关系成不同性质的像：u > 2f 成倒立缩小实像（照相机）；u = 2f 成倒立等大实像；f < u < 2f 成倒立放大实像（投影仪）；u < f 时折射光反向延长交于同侧，成正立放大虚像（放大镜）！',
+        formula: '1/u + 1/v = 1/f ｜ 放大率 m = -v/u',
+      },
+      state: { sources: [], walls: [], sensors: [], elements: [] },
+    },
+    {
+      id: 'eye_optics',
+      benchMode: 'eye',
+      isProBench: true,
+      label: '👁️ 近视与远视矫正',
+      showProtractor: true,
+      question: '【进阶实验台 ③】人眼屈光与眼镜矫正实验室：切换正常眼、近视眼（焦点落视网膜前）和远视眼（焦点落视网膜后），在眼前装上凹透镜或凸透镜并调节度数，让光线重新精准聚焦在视网膜上！',
+      tip: '提示：观察右上角视网膜清晰度监测窗！先切换“近视眼”或“远视眼”，再挑选合适的凹/凸透镜并调节屈光度 D，直到视力表字母 E 变得 100% 清晰！',
+      benchConfig: {
+        eyeType: 'myopia',
+        lensType: 'none',
+        lensDiopter: 4.0,
+        objectMode: 'far',
+      },
+      scienceCard: {
+        title: '近视眼与远视眼的光学矫正',
+        body: '正常人眼把远处平行光恰好聚焦在视网膜上。近视眼因晶状体过凸或眼轴偏长，焦点落在视网膜前方，需要配戴具有发散作用的凹透镜把焦点向后推回视网膜；远视眼焦点落在视网膜后方，需要配戴具有会聚作用的凸透镜把焦点提前拉回视网膜！',
+        formula: '近视眼 + 凹透镜(发散, -D) ｜ 远视眼 + 凸透镜(会聚, +D)',
+      },
+      state: { sources: [], walls: [], sensors: [], elements: [] },
+    },
   ],
+};
+
+export const PRO_BENCHES = SANDBOX_MODE.presets
+  .map((preset, presetIndex) => ({ ...preset, presetIndex }))
+  .filter((preset) => preset.isProBench);
+
+export const LEVEL_PREDICTIONS = {
+  1: {
+    prompt: '动手前先猜一猜：把平面镜放进水平白光路径后，光线会怎么改变方向？',
+    options: [
+      { id: 'reflect', label: '在镜面弹回并满足 入射角 = 反射角' },
+      { id: 'pass', label: '直接穿过平面镜向前直走' },
+      { id: 'random', label: '朝任意方向散开' },
+    ],
+    correctId: 'reflect',
+    explain: '平面镜不透光，光线会在镜面发生光的反射，且始终满足入射角等于反射角。',
+  },
+  2: {
+    prompt: '潜望镜由两面平面镜组成，光束能成功绕过厚挡板靠的是什么？',
+    options: [
+      { id: 'double_reflect', label: '两面平行倾斜平面镜接力反射两次' },
+      { id: 'bend_air', label: '红光在空气中自己弯曲绕过挡板' },
+      { id: 'pierce', label: '红光直接穿透不透明挡板' },
+    ],
+    correctId: 'double_reflect',
+    explain: '光在均匀空气里沿直线传播，必须借助两面平面镜连续反射两次才能绕开障碍物。',
+  },
+  3: {
+    prompt: '如果你把平面镜顺时针转动一个小角度 Δθ，反射光线会转动多少？',
+    options: [
+      { id: 'double', label: '同向转动 2×Δθ（镜面转角的一倍变两倍）' },
+      { id: 'same', label: '只转动相同的 Δθ' },
+      { id: 'none', label: '反射光线方向完全不动' },
+    ],
+    correctId: 'double',
+    explain: '法线随镜面转 Δθ，入射角和反射角各变 Δθ，因此反射光总偏转 2×Δθ！',
+  },
+  4: {
+    prompt: '三镜迷宫中，每次改变光路方向都属于哪种光学现象？',
+    options: [
+      { id: 'refl', label: '全部是“光的反射”（光线未穿过镜面）' },
+      { id: 'refr', label: '全部是“光的折射”' },
+      { id: 'disp', label: '光的色散分解成七彩光' },
+    ],
+    correctId: 'refl',
+    explain: '平面镜改变光路是典型的光的反射；折射只在光穿过透明介质时发生。',
+  },
+  5: {
+    prompt: '五束平行太阳光穿过“中间厚、边缘薄”的凸透镜后，会发生什么？',
+    options: [
+      { id: 'converge', label: '发生折射并向中央会聚到同一个实焦点' },
+      { id: 'diverge', label: '向四周散开，永远不会相交' },
+      { id: 'bounce', label: '全部弹回光源方向' },
+    ],
+    correctId: 'converge',
+    explain: '凸透镜对平行光有折射会聚作用，所有平行光都会精准汇集在实焦点 F 上。',
+  },
+  6: {
+    prompt: '要在中央挡板后同时照亮上下两颗水晶，哪种透镜能把平行光“撑开”？',
+    options: [
+      { id: 'concave', label: '中间薄、边缘厚的凹透镜（折射发散）' },
+      { id: 'convex', label: '中间厚、边缘薄的凸透镜（折射会聚）' },
+      { id: 'neither', label: '两种透镜都会把光聚在挡板上' },
+    ],
+    correctId: 'concave',
+    explain: '凹透镜使平行光向外折射发散，反向延长线交于虚焦点 F\'，刚好绕过中央挡板。',
+  },
+  7: {
+    prompt: '太阳白光穿过透明玻璃三棱镜色散成彩虹时，红光和紫光谁偏折得更多？',
+    options: [
+      { id: 'violet', label: '紫光偏折最大，红光偏折最小' },
+      { id: 'red', label: '红光偏折最大，紫光偏折最小' },
+      { id: 'equal', label: '所有色光偏折角度一模一样' },
+    ],
+    correctId: 'violet',
+    explain: '玻璃对紫光的折射率比红光更大，所以紫光向底边偏折最明显，红光偏折最小。',
+  },
+  8: {
+    prompt: '先用平面镜改变白光路线、再用三棱镜分光，这两种器材分别利用了什么？',
+    options: [
+      { id: 'combo', label: '平面镜用光的反射，三棱镜用光的折射与色散' },
+      { id: 'both_reflect', label: '两者都只利用了光的反射' },
+      { id: 'dye', label: '三棱镜内部颜料把白光染成七色' },
+    ],
+    correctId: 'combo',
+    explain: '平面镜负责反射转向，玻璃三棱镜负责双界面折射色散，各司其职！',
+  },
+  9: {
+    prompt: '与画画调颜料不同，色光叠加越混越亮！猜猜把哪两种原色光叠加会变黄光？',
+    options: [
+      { id: 'rg', label: '红光与绿光叠加' },
+      { id: 'gb', label: '绿光与蓝光叠加' },
+      { id: 'rb', label: '红光与蓝光叠加' },
+    ],
+    correctId: 'rg',
+    explain: '屏幕显色遵循 RGB 加色规律，红光与绿光同时射入人眼会合成明亮的黄光！',
+  },
+  10: {
+    prompt: '当白光穿过一块纯绿色的透明滤色片后，射出的光线会变成什么颜色？',
+    options: [
+      { id: 'green_only', label: '只剩下绿光（其余色光被滤色片吸收）' },
+      { id: 'still_white', label: '仍然是白光不变' },
+      { id: 'black', label: '光线全部消失变黑' },
+    ],
+    correctId: 'green_only',
+    explain: '彩色滤色片就像色光筛子，只允许与自身颜色相同的色光透过。',
+  },
+  11: {
+    prompt: '如果把绿色滤色片错误地挡在纯蓝光前面，会发生什么现象？',
+    options: [
+      { id: 'blocked', label: '蓝光被完全阻挡，滤色片后没有光线通过' },
+      { id: 'turn_green', label: '蓝光会被染成绿光继续前进' },
+      { id: 'turn_cyan', label: '自动变成青光穿过' },
+    ],
+    correctId: 'blocked',
+    explain: '纯蓝光不含绿光成分，遇到只透绿光的滤色片会被完全吸收阻挡！',
+  },
+  12: {
+    prompt: '当红、绿、蓝三束原色光同时叠加在同一块白色屏幕上时，屏幕会呈现？',
+    options: [
+      { id: 'white', label: '耀眼的纯白光（加色混合）' },
+      { id: 'black', label: '漆黑一片（像颜料一样变暗）' },
+      { id: 'brown', label: '暗褐色' },
+    ],
+    correctId: 'white',
+    explain: '红、绿、蓝三原色光等强叠加会重新合出纯白光，这就是电子显示屏的原理！',
+  },
+};
+
+export const BENCH_PREDICTIONS = {
+  raytrace: {
+    prompt: '自由光学实验台猜想：如果在白光路径上先放红滤色片、再串联蓝滤色片，最后还能看到光吗？',
+    options: [
+      { id: 'none', label: '不能，红光无法穿过蓝滤色片，光路会被完全阻断' },
+      { id: 'magenta', label: '会变成品红光继续前进' },
+      { id: 'white', label: '还是白光' },
+    ],
+    correctId: 'none',
+    explain: '串联滤色片是“逐层筛选”，红滤色片只留红光，后续蓝滤色片把红光吸收掉。',
+  },
+  snell: {
+    prompt: '先猜一猜：当激光从折射率较大的水或玻璃射向空气（光密 → 光疏），不断增大入射角会发生什么？',
+    options: [
+      { id: 'tir', label: '折射角先增大到 90°，超过临界角后发生“全反射”' },
+      { id: 'smaller', label: '折射角会比入射角更小，始终贴近法线' },
+      { id: 'straight', label: '光线永远沿直线穿出，不会偏折' },
+    ],
+    correctId: 'tir',
+    explain: '光密射向光疏时折射角大于入射角；一旦入射角 ≥ 临界角 θc，折射光彻底消失，实现 100% 全反射！',
+  },
+  thinlens: {
+    prompt: '先猜一猜：把发光蜡烛慢慢移到凸透镜一倍焦距以内（u < f）时，右侧光屏还能接到清晰的像吗？',
+    options: [
+      { id: 'virtual', label: '光屏接不到像，但透过透镜能看到正立放大的虚像' },
+      { id: 'tiny_real', label: '光屏上会出现一个倒立缩小的实像' },
+      { id: 'black', label: '光线被凸透镜全部挡住' },
+    ],
+    correctId: 'virtual',
+    explain: 'u < f 时折射光线向外发散，无法在光屏上会聚，但反向延长线在同侧形成正立放大虚像——这就是放大镜！',
+  },
+  eye: {
+    prompt: '先猜一猜：近视眼看远处时，平行光线会聚焦在视网膜前方，应该戴哪种镜片矫正？',
+    options: [
+      { id: 'concave', label: '戴凹透镜（发散光线，把焦点往后推回视网膜）' },
+      { id: 'convex', label: '戴凸透镜（更强会聚光线）' },
+      { id: 'flat', label: '戴普通平光玻璃即可' },
+    ],
+    correctId: 'concave',
+    explain: '近视眼会聚能力过强，凹透镜先让平行光轻微发散，再经晶状体会聚就能正好落在视网膜上！',
+  },
 };
 
 export const LEVELS = [

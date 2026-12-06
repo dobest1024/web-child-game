@@ -1,6 +1,8 @@
 // 声音与振动示波台 (sound-wave-lab) - 纯声学物理与探究任务引擎（零 DOM）
 
 export const DRUM_NATURAL_FREQ_HZ = 140;
+export const SPEED_OF_SOUND_AIR_MS = 340;
+export const SCOPE_WINDOW_SEC = 1 / 65; // 对应 sampleOscilloscopeWave 的 visibleCycles = f / 65 (~15.38 ms)
 
 export const SCALE_NOTES = [
   { id: 'do', solfege: 'Do', numeral: '1', name: 'C4', freqHz: 261.63, color: '#ef4444' },
@@ -358,6 +360,399 @@ export function sampleOscilloscopeWave({ freqHz = 330, amplitude = 0.6, phase = 
   return samples;
 }
 
+export const PIANO_NOTES = [
+  { id: 'c4', name: 'C4', solfege: 'Do', numeral: '1', midi: 60, freqHz: 261.63, isBlack: false, keyHint: 'A', color: '#ef4444' },
+  { id: 'cs4', name: 'C#4', solfege: 'Do#', numeral: '#1', midi: 61, freqHz: 277.18, isBlack: true, keyHint: 'W', color: '#f43f5e' },
+  { id: 'd4', name: 'D4', solfege: 'Re', numeral: '2', midi: 62, freqHz: 293.66, isBlack: false, keyHint: 'S', color: '#f97316' },
+  { id: 'ds4', name: 'D#4', solfege: 'Re#', numeral: '#2', midi: 63, freqHz: 311.13, isBlack: true, keyHint: 'E', color: '#fb923c' },
+  { id: 'e4', name: 'E4', solfege: 'Mi', numeral: '3', midi: 64, freqHz: 329.63, isBlack: false, keyHint: 'D', color: '#eab308' },
+  { id: 'f4', name: 'F4', solfege: 'Fa', numeral: '4', midi: 65, freqHz: 349.23, isBlack: false, keyHint: 'F', color: '#22c55e' },
+  { id: 'fs4', name: 'F#4', solfege: 'Fa#', numeral: '#4', midi: 66, freqHz: 369.99, isBlack: true, keyHint: 'T', color: '#10b981' },
+  { id: 'g4', name: 'G4', solfege: 'Sol', numeral: '5', midi: 67, freqHz: 392.00, isBlack: false, keyHint: 'G', color: '#06b6d4' },
+  { id: 'gs4', name: 'G#4', solfege: 'Sol#', numeral: '#5', midi: 68, freqHz: 415.30, isBlack: true, keyHint: 'Y', color: '#0ea5e9' },
+  { id: 'a4', name: 'A4', solfege: 'La', numeral: '6', midi: 69, freqHz: 440.00, isBlack: false, keyHint: 'H', color: '#3b82f6' },
+  { id: 'as4', name: 'A#4', solfege: 'La#', numeral: '#6', midi: 70, freqHz: 466.16, isBlack: true, keyHint: 'U', color: '#6366f1' },
+  { id: 'b4', name: 'B4', solfege: 'Si', numeral: '7', midi: 71, freqHz: 493.88, isBlack: false, keyHint: 'J', color: '#8b5cf6' },
+  { id: 'c5', name: 'C5', solfege: 'Do′', numeral: 'i', midi: 72, freqHz: 523.25, isBlack: false, keyHint: 'K', color: '#ec4899' },
+];
+
+export const PIANO_NOTE_BY_ID = Object.fromEntries(PIANO_NOTES.map((n) => [n.id, n]));
+
+export const TIMBRE_PROFILES = {
+  sine: {
+    id: 'sine',
+    name: '正弦波/音叉',
+    shortName: '音叉',
+    emoji: '🔔',
+    color: '#38bdf8',
+    harmonics: [1.0, 0.03, 0.01, 0.0, 0.0, 0.0],
+    desc: '几乎只有纯净基频，波形是完美圆滑的正弦曲线',
+  },
+  flute: {
+    id: 'flute',
+    name: '长笛',
+    shortName: '长笛',
+    emoji: '🪈',
+    color: '#2dd4bf',
+    harmonics: [1.0, 0.44, 0.18, 0.07, 0.03, 0.01],
+    desc: '基频与 2 次谐波柔和交融，音色清澈温润',
+  },
+  violin: {
+    id: 'violin',
+    name: '小提琴',
+    shortName: '小提琴',
+    emoji: '🎻',
+    color: '#c084fc',
+    harmonics: [1.0, 0.74, 0.56, 0.44, 0.31, 0.22],
+    desc: '1–6 次谐波全系列丰富饱满，波形呈锐利锯齿状',
+  },
+  square: {
+    id: 'square',
+    name: '方波/合成器',
+    shortName: '方波',
+    emoji: '🎛️',
+    color: '#f472b6',
+    harmonics: [1.0, 0.04, 0.42, 0.03, 0.26, 0.02],
+    desc: '以 1、3、5 奇次谐波为主，波形接近方正阶梯，音色空灵电子感强',
+  },
+  percussion: {
+    id: 'percussion',
+    name: '打击乐/大鼓',
+    shortName: '大鼓',
+    emoji: '🥁',
+    color: '#fb923c',
+    harmonics: [1.0, 0.64, 0.34, 0.48, 0.24, 0.16],
+    desc: '低频基频厚重，并带有鼓膜高次共振泛音，冲击力强',
+  },
+  glass: {
+    id: 'glass',
+    name: '玻璃编钟',
+    shortName: '编钟',
+    emoji: '🎵',
+    color: '#34d399',
+    harmonics: [1.0, 0.15, 0.36, 0.09, 0.18, 0.06],
+    desc: '清亮基频搭配高次玻璃泛音，晶莹清脆',
+  },
+};
+
+/**
+ * 查询标准十二平均律音符频率（支持 'C4' / 'A4' / 'c4' / 'do' / 'la' / 'do2'）。
+ */
+export function getNoteFrequency(noteKey) {
+  if (!noteKey) return 440;
+  const raw = String(noteKey).trim().toLowerCase();
+  if (PIANO_NOTE_BY_ID[raw]) return PIANO_NOTE_BY_ID[raw].freqHz;
+  const byName = PIANO_NOTES.find((n) => n.name.toLowerCase() === raw);
+  if (byName) return byName.freqHz;
+  if (NOTE_BY_ID[raw]) return NOTE_BY_ID[raw].freqHz;
+  return 440;
+}
+
+/**
+ * 根据声速 v 与频率 f 计算波长 λ = v / f 和周期 T = 1000 / f (ms)。
+ */
+export function computeWavelength({ freqHz = 440, speedMs = SPEED_OF_SOUND_AIR_MS } = {}) {
+  const f = Number(freqHz);
+  const v = Number(speedMs);
+  if (!Number.isFinite(f) || f <= 0 || !Number.isFinite(v) || v <= 0) {
+    return {
+      freqHz: Number.isFinite(f) && f > 0 ? roundTo(f, 2) : 0,
+      speedMs: Number.isFinite(v) && v > 0 ? roundTo(v, 1) : 0,
+      wavelengthM: 0,
+      wavelengthCm: 0,
+      periodMs: Number.isFinite(f) && f > 0 ? roundTo(1000 / f, 2) : 0,
+    };
+  }
+  const wavelengthM = v / f;
+  return {
+    freqHz: roundTo(f, 2),
+    speedMs: roundTo(v, 1),
+    wavelengthM: roundTo(wavelengthM, 3),
+    wavelengthCm: roundTo(wavelengthM * 100, 1),
+    periodMs: roundTo(1000 / f, 2),
+  };
+}
+
+/**
+ * 根据实验装置推断默认音色类型，使 FFT 频谱与示波器波形与真实发声体一致。
+ */
+export function getDefaultTimbreForApparatus(labState = {}) {
+  const app = labState.apparatus || 'drum';
+  if (app === 'piano') {
+    return TIMBRE_PROFILES[labState.pianoTimbre] ? labState.pianoTimbre : 'sine';
+  }
+  if (app === 'drum') return 'percussion';
+  if (app === 'string') return 'violin';
+  if (app === 'cups') return labState.cupMode === 'blow' ? 'flute' : 'glass';
+  if (app === 'vacuum') return 'sine';
+  if (app === 'sonar') return labState.sonarMode === 'doppler' ? 'square' : 'sine';
+  return 'sine';
+}
+
+/**
+ * 实时谐波频谱模型（基频 + 2~6 次谐波），用于驱动 FFT 频谱柱状图与音色教学。
+ */
+export function computeHarmonicSpectrum({
+  freqHz = 440,
+  timbre = 'sine',
+  amplitude = 1.0,
+  harmonicCount = 6,
+} = {}) {
+  const profile = TIMBRE_PROFILES[timbre] || TIMBRE_PROFILES.sine;
+  const f0 = Math.max(0, Number(freqHz) || 0);
+  const amp = clamp(Number(amplitude) || 0, 0, 1);
+  const count = clamp(Math.floor(Number(harmonicCount) || 6), 1, 6);
+
+  const harmonics = [];
+  let weightedFreqSum = 0;
+  let weightSum = 0;
+
+  for (let i = 0; i < count; i++) {
+    const order = i + 1;
+    const baseWeight = profile.harmonics[i] ?? 0;
+    const relAmp = roundTo(baseWeight * amp, 3);
+    const energyPct = roundTo(baseWeight * amp * 100, 1);
+    const hFreq = roundTo(f0 * order, 1);
+    harmonics.push({
+      order,
+      label: order === 1 ? '基频 f₀' : `${order}次谐波`,
+      freqHz: hFreq,
+      baseWeight,
+      relativeAmp: relAmp,
+      energyPct,
+    });
+    weightedFreqSum += hFreq * baseWeight;
+    weightSum += baseWeight;
+  }
+
+  return {
+    timbre: profile.id,
+    timbreName: profile.name,
+    shortName: profile.shortName,
+    desc: profile.desc,
+    fundamentalHz: roundTo(f0, 1),
+    amplitude: roundTo(amp, 3),
+    spectralCentroidHz: weightSum > 0 ? roundTo(weightedFreqSum / weightSum, 1) : 0,
+    harmonics,
+  };
+}
+
+/**
+ * 多谐波复杂波形采样函数：按音色谐波权重合成波形，用于双通道示波器展示音色差异。
+ */
+export function sampleComplexWave({
+  freqHz = 330,
+  amplitude = 0.6,
+  phase = 0,
+  timbre = 'sine',
+  sampleCount = 160,
+} = {}) {
+  const count = Math.max(8, Math.floor(Number(sampleCount) || 160));
+  const f = Math.max(0, Number(freqHz) || 0);
+  const amp = clamp(Number(amplitude) || 0, 0, 1);
+  if (amp <= 0 || f <= 0) {
+    return new Array(count).fill(0);
+  }
+  const profile = TIMBRE_PROFILES[timbre] || TIMBRE_PROFILES.sine;
+  const weights = profile.harmonics;
+  const visibleCycles = f * SCOPE_WINDOW_SEC;
+  const raw = new Array(count);
+  let peak = 0;
+
+  for (let i = 0; i < count; i++) {
+    const u = i / (count - 1);
+    const theta = 2 * Math.PI * visibleCycles * u + phase;
+    let y = 0;
+    for (let h = 0; h < weights.length; h++) {
+      const w = weights[h];
+      if (w <= 0) continue;
+      // 小提琴与方波在谐波相位上保持自然相干，增强波形辨识度
+      y += w * Math.sin((h + 1) * theta);
+    }
+    raw[i] = y;
+    const absY = Math.abs(y);
+    if (absY > peak) peak = absY;
+  }
+
+  const norm = peak > 0 ? amp / peak : 0;
+  return raw.map((v) => roundTo(v * norm, 4));
+}
+
+/**
+ * 声呐与峡谷回声测距物理模型：d = v · t / 2，往返时间 t = 2d / v。
+ */
+export function computeEchoSonar({
+  distanceM = 170,
+  medium = 'air',
+  speedMs = null,
+} = {}) {
+  const resolvedMedium = medium === 'water' ? 'water' : 'air';
+  const v = Number.isFinite(Number(speedMs)) && Number(speedMs) > 0
+    ? Number(speedMs)
+    : (resolvedMedium === 'water' ? MEDIA.water.speedMs : SPEED_OF_SOUND_AIR_MS);
+  const d = clamp(Number(distanceM) || 170, 17, 340);
+  const oneWaySec = d / v;
+  const roundTripSec = (2 * d) / v;
+  const roundTripMs = roundTripSec * 1000;
+  const canDistinguishEcho = roundTripSec >= 0.1;
+
+  return {
+    medium: resolvedMedium,
+    mediumName: resolvedMedium === 'water' ? '海水声呐' : '峡谷空气',
+    speedMs: roundTo(v, 1),
+    distanceM: roundTo(d, 1),
+    oneWaySec: roundTo(oneWaySec, 4),
+    roundTripSec: roundTo(roundTripSec, 4),
+    roundTripMs: roundTo(roundTripMs, 1),
+    canDistinguishEcho,
+    echoStatusLabel: canDistinguishEcho
+      ? '清晰分离回声 (t ≥ 0.10 s)'
+      : '短距混响叠加 (t < 0.10 s)',
+  };
+}
+
+/**
+ * 回声时间反推距离公式：d = v · t / 2。
+ */
+export function computeDistanceFromEchoTime({ roundTripSec = 1.0, speedMs = SPEED_OF_SOUND_AIR_MS } = {}) {
+  const t = Math.max(0, Number(roundTripSec) || 0);
+  const v = Math.max(0, Number(speedMs) || 0);
+  return roundTo((v * t) / 2, 2);
+}
+
+/**
+ * 多普勒频移模型（声源运动、观察者静止）：
+ * - 声源靠近观察者：f' = f0 · v / (v - vs)  (波前压缩，波长变短，音调变高)
+ * - 声源远离观察者：f' = f0 · v / (v + vs)  (波前拉伸，波长变长，音调变低)
+ * 支持直接传入 approach 布尔值，或传入 1D 位置 (sourceX, observerX, velocityX) 自动判定！
+ */
+export function computeDopplerShift({
+  sourceFreqHz = 440,
+  sourceSpeedMs = 40,
+  waveSpeedMs = SPEED_OF_SOUND_AIR_MS,
+  approach = null,
+  sourceX = null,
+  observerX = 0,
+  velocityX = null,
+} = {}) {
+  const f0 = clamp(Number(sourceFreqHz) || 440, 60, 2400);
+  const v = clamp(Number(waveSpeedMs) || SPEED_OF_SOUND_AIR_MS, 50, 5000);
+  const maxSafeSpeed = v * 0.85;
+
+  let signedApproachSpeed = 0;
+  let state = 'passing';
+
+  if (typeof approach === 'boolean') {
+    const speedMag = clamp(Math.abs(Number(sourceSpeedMs) || 0), 0, maxSafeSpeed);
+    signedApproachSpeed = approach ? speedMag : -speedMag;
+    state = speedMag < 0.1 ? 'stationary' : (approach ? 'approaching' : 'receding');
+  } else if (Number.isFinite(Number(sourceX)) && Number.isFinite(Number(velocityX))) {
+    const dx = Number(observerX) - Number(sourceX); // 从声源指向观察者
+    const vx = clamp(Number(velocityX), -maxSafeSpeed, maxSafeSpeed);
+    if (Math.abs(vx) < 0.1) {
+      signedApproachSpeed = 0;
+      state = 'stationary';
+    } else if (Math.abs(dx) < 1e-6) {
+      signedApproachSpeed = 0;
+      state = 'passing';
+    } else {
+      // dx 与 vx 同号 -> 正在靠近；异号 -> 正在远离
+      const dirSign = Math.sign(dx) * Math.sign(vx);
+      signedApproachSpeed = dirSign * Math.abs(vx);
+      state = dirSign > 0 ? 'approaching' : 'receding';
+    }
+  } else {
+    const speedMag = clamp(Math.abs(Number(sourceSpeedMs) || 0), 0, maxSafeSpeed);
+    signedApproachSpeed = speedMag;
+    state = speedMag < 0.1 ? 'stationary' : 'approaching';
+  }
+
+  const speedAbs = Math.abs(signedApproachSpeed);
+  const observedFreqHz = (f0 * v) / (v - signedApproachSpeed);
+  const shiftHz = observedFreqHz - f0;
+  const shiftRatio = observedFreqHz / f0;
+  const wavelengthSourceM = v / f0;
+  const wavelengthFrontM = (v - speedAbs) / f0;
+  const wavelengthBackM = (v + speedAbs) / f0;
+  const wavelengthObservedM = v / observedFreqHz;
+
+  let stateLabel = '静止声源 · 原音调';
+  if (state === 'approaching') stateLabel = '驶向观察者 · 波前压缩 · 音调变高';
+  else if (state === 'receding') stateLabel = '驶离观察者 · 波前拉伸 · 音调变低';
+  else if (state === 'passing') stateLabel = '正对观察者 · 瞬时原音调';
+
+  return {
+    sourceFreqHz: roundTo(f0, 2),
+    sourceSpeedMs: roundTo(speedAbs, 2),
+    waveSpeedMs: roundTo(v, 1),
+    state,
+    stateLabel,
+    observedFreqHz: roundTo(observedFreqHz, 2),
+    shiftHz: roundTo(shiftHz, 2),
+    shiftRatio: roundTo(shiftRatio, 4),
+    wavelengthSourceM: roundTo(wavelengthSourceM, 3),
+    wavelengthFrontM: roundTo(wavelengthFrontM, 3),
+    wavelengthBackM: roundTo(wavelengthBackM, 3),
+    wavelengthObservedM: roundTo(wavelengthObservedM, 3),
+  };
+}
+
+/**
+ * 示波器游标探针纯数学采样函数：返回游标处的时刻 t(ms)、瞬时振幅/声压 y、波长 λ 与周期 T。
+ */
+export function sampleOscilloscopeProbe({
+  u = 0.5,
+  freqHz = 440,
+  amplitude = 0.6,
+  phase = 0,
+  timbre = 'sine',
+  speedMs = SPEED_OF_SOUND_AIR_MS,
+  channelA = null,
+} = {}) {
+  const normU = clamp(Number(u) || 0, 0, 1);
+  const tSec = normU * SCOPE_WINDOW_SEC;
+  const tMs = roundTo(tSec * 1000, 2);
+  const f = Math.max(0, Number(freqHz) || 0);
+  const amp = clamp(Number(amplitude) || 0, 0, 1);
+  const wl = computeWavelength({ freqHz: f, speedMs });
+
+  const evaluateAtU = (freq, a, ph, tim) => {
+    if (a <= 0 || freq <= 0) return 0;
+    const prof = TIMBRE_PROFILES[tim] || TIMBRE_PROFILES.sine;
+    const weights = prof.harmonics;
+    // 估算峰值用于与 sampleComplexWave 一致的归一化
+    let normFactor = 0;
+    for (let k = 0; k < 24; k++) {
+      const th = (k / 24) * Math.PI * 2;
+      let s = 0;
+      for (let h = 0; h < weights.length; h++) s += weights[h] * Math.sin((h + 1) * th);
+      if (Math.abs(s) > normFactor) normFactor = Math.abs(s);
+    }
+    const theta = 2 * Math.PI * (freq * SCOPE_WINDOW_SEC) * normU + ph;
+    let raw = 0;
+    for (let h = 0; h < weights.length; h++) raw += weights[h] * Math.sin((h + 1) * theta);
+    return normFactor > 0 ? roundTo((raw / normFactor) * a, 3) : 0;
+  };
+
+  const yValue = evaluateAtU(f, amp, phase, timbre);
+  const yValueA = channelA
+    ? evaluateAtU(channelA.freqHz, channelA.amplitude, channelA.phase || 0, channelA.timbre || 'sine')
+    : null;
+  const deltaFreqHz = channelA ? roundTo(f - (Number(channelA.freqHz) || 0), 1) : null;
+
+  return {
+    u: roundTo(normU, 4),
+    tMs,
+    yValue,
+    yValueA,
+    freqHz: roundTo(f, 1),
+    wavelengthM: wl.wavelengthM,
+    wavelengthCm: wl.wavelengthCm,
+    periodMs: wl.periodMs,
+    deltaFreqHz,
+  };
+}
+
 /**
  * 计算当前实验台的完整物理状态快照。
  */
@@ -389,11 +784,32 @@ export function computeLabSnapshot(labState = {}) {
   }));
   const activeCup = cups[activeCupIndex] || cups[0];
 
+  // 新声学 Pro 工作台：八度音色钢琴 & 回声声呐/多普勒
+  const pianoNote = PIANO_NOTE_BY_ID[labState.pianoNoteId] || PIANO_NOTE_BY_ID.a4;
+  const pianoTimbre = TIMBRE_PROFILES[labState.pianoTimbre] ? labState.pianoTimbre : 'sine';
+  const sonarMode = labState.sonarMode === 'doppler' ? 'doppler' : 'echo';
+  const echo = computeEchoSonar({
+    distanceM: labState.echoDistanceM !== undefined ? labState.echoDistanceM : 170,
+    medium: labState.echoMedium || 'air',
+  });
+  const doppler = computeDopplerShift({
+    sourceFreqHz: labState.dopplerFreqHz !== undefined ? labState.dopplerFreqHz : 440,
+    waveSpeedMs: SPEED_OF_SOUND_AIR_MS,
+    sourceX: labState.dopplerCarX !== undefined ? labState.dopplerCarX : -120,
+    observerX: 0,
+    velocityX: (labState.dopplerRunning !== false ? 1 : 0)
+      * (labState.dopplerDir === -1 ? -1 : 1)
+      * (labState.dopplerSpeedMs !== undefined ? Number(labState.dopplerSpeedMs) : 55),
+  });
+
+  const timbre = getDefaultTimbreForApparatus(labState);
+
   // 汇总供示波器显示的当前频率、振幅与分贝
   let scopeFreqHz = 0;
   let scopeAmp = 0;
   let scopeDb = 0;
   let scopeLabel = '静止';
+  let scopeSpeedMs = SPEED_OF_SOUND_AIR_MS;
 
   if (apparatus === 'drum') {
     scopeFreqHz = drum.freqHz;
@@ -406,6 +822,7 @@ export function computeLabSnapshot(labState = {}) {
     scopeAmp = ringing ? vacuum.gain : 0;
     scopeDb = ringing ? vacuum.decibels : 0;
     scopeLabel = ringing ? vacuum.statusLabel : '闹钟已关闭';
+    scopeSpeedMs = vacuum.speedMs;
   } else if (apparatus === 'string') {
     scopeFreqHz = string.freqHz;
     scopeAmp = 0.72;
@@ -416,10 +833,35 @@ export function computeLabSnapshot(labState = {}) {
     scopeAmp = 0.68;
     scopeDb = 64;
     scopeLabel = `杯 ${activeCupIndex + 1}: ${activeCup.solfege} (${activeCup.numeral})`;
+  } else if (apparatus === 'piano') {
+    scopeFreqHz = pianoNote.freqHz;
+    scopeAmp = 0.78;
+    scopeDb = 68;
+    scopeLabel = `${TIMBRE_PROFILES[pianoTimbre].shortName} · ${pianoNote.name} (${pianoNote.solfege})`;
+  } else if (apparatus === 'sonar') {
+    if (sonarMode === 'echo') {
+      scopeFreqHz = echo.medium === 'water' ? 620 : 520;
+      scopeAmp = 0.65;
+      scopeDb = 72;
+      scopeSpeedMs = echo.speedMs;
+      scopeLabel = `回声 d=${echo.distanceM}m · t=${echo.roundTripSec.toFixed(2)}s`;
+    } else {
+      scopeFreqHz = doppler.observedFreqHz;
+      scopeAmp = labState.dopplerRunning !== false ? 0.76 : 0.45;
+      scopeDb = labState.dopplerRunning !== false ? 76 : 62;
+      scopeLabel = doppler.state === 'approaching'
+        ? `多普勒靠近 +${Math.abs(doppler.shiftHz).toFixed(0)}Hz`
+        : (doppler.state === 'receding'
+          ? `多普勒远离 -${Math.abs(doppler.shiftHz).toFixed(0)}Hz`
+          : `多普勒原频 ${doppler.sourceFreqHz}Hz`);
+    }
   }
+
+  const wavelength = computeWavelength({ freqHz: scopeFreqHz, speedMs: scopeSpeedMs });
 
   return {
     apparatus,
+    timbre,
     drum,
     vacuum,
     string,
@@ -427,11 +869,24 @@ export function computeLabSnapshot(labState = {}) {
     cups,
     activeCupIndex,
     activeCup,
+    piano: {
+      note: pianoNote,
+      timbre: pianoTimbre,
+      profile: TIMBRE_PROFILES[pianoTimbre],
+    },
+    sonarMode,
+    echo,
+    doppler,
+    wavelength,
     scope: {
       freqHz: roundTo(scopeFreqHz, 1),
       amplitude: roundTo(scopeAmp, 3),
       decibels: roundTo(scopeDb, 1),
       label: scopeLabel,
+      timbre,
+      speedMs: scopeSpeedMs,
+      wavelengthM: wavelength.wavelengthM,
+      wavelengthCm: wavelength.wavelengthCm,
     },
   };
 }

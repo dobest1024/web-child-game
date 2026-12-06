@@ -3,6 +3,156 @@
 export const BEAM_MIN_POS = 0;
 export const BEAM_MAX_POS = 10;
 export const DEFAULT_FULCRUM_POS = 5;
+export const LEVER_NOTCH_CM = 10; // 标准 1 米实验杠杆尺：1 格 = 10 cm = 0.10 m
+
+export const REAL_PULLEY_DEFAULTS = {
+  movablePulleyWeightN: 2,
+  frictionCoeff: 0.08,
+};
+
+export const LEVER_CLASS_GROUPS = [
+  {
+    leverClass: 1,
+    name: '第一类杠杆',
+    shortName: '一类 · 支点居中',
+    arrangement: 'F₂ — O — F₁',
+    summary: '支点 O 位于阻力 F₂ 与动力 F₁ 之间，调节支点位置既可省力、等臂，也可费力。',
+    color: '#d97706',
+  },
+  {
+    leverClass: 2,
+    name: '第二类杠杆',
+    shortName: '二类 · 阻力居中',
+    arrangement: 'O — F₂ — F₁',
+    summary: '阻力 F₂ 位于支点 O 与动力 F₁ 之间，动力臂永远大于阻力臂，必然省力！',
+    color: '#15803d',
+  },
+  {
+    leverClass: 3,
+    name: '第三类杠杆',
+    shortName: '三类 · 动力居中',
+    arrangement: 'O — F₁ — F₂',
+    summary: '动力 F₁ 位于支点 O 与阻力 F₂ 之间，动力臂永远小于阻力臂，费力但省距离且灵活！',
+    color: '#0284c7',
+  },
+];
+
+export const LEVER_CLASS_TOOLS = [
+  {
+    id: 'crowbar',
+    name: '撬棍',
+    icon: '⛏️',
+    leverClass: 1,
+    className: '第一类杠杆（支点在中间）',
+    arrangement: 'F₂ — O — F₁',
+    defaultLoadN: 24,
+    minLoadN: 6,
+    maxLoadN: 48,
+    loadArmCm: 15,
+    effortArmCm: 60,
+    minEffortArmCm: 10,
+    maxEffortArmCm: 80,
+    tagline: '垫木支点紧靠巨石，长手柄轻轻下压就能撬起重物',
+    explanation: '撬棍的支点 O（垫石）位于重物阻力 F₂ 与人手动力 F₁ 之间。把支点移近重物时动力臂远大于阻力臂（省力）；若握得离支点太近，则可能变为等臂甚至费力。',
+    lifeTip: '建筑撬石、起钉羊角锤、跷跷板都属于第一类杠杆。',
+    actionVerb: '下压撬起',
+  },
+  {
+    id: 'scissors',
+    name: '剪刀',
+    icon: '✂️',
+    leverClass: 1,
+    className: '第一类杠杆（支点在中间）',
+    arrangement: 'F₂ — O — F₁',
+    defaultLoadN: 12,
+    minLoadN: 4,
+    maxLoadN: 30,
+    loadArmCm: 8,
+    effortArmCm: 12,
+    minEffortArmCm: 4,
+    maxEffortArmCm: 16,
+    tagline: '中心铆钉是支点 O：剪铁皮用根部省力，理发用刃尖省距离',
+    explanation: '剪刀的中心转轴是支点 O，一侧是握柄动力 F₁，另一侧是刀刃剪物阻力 F₂。剪硬物时把物体靠近轴心（缩短阻力臂）能省力；理发剪刀刃很长则为了费力省距离、剪得又快又直！',
+    lifeTip: '老虎钳、剪铁皮剪是省力一类杠杆；理发剪是费力一类杠杆。',
+    actionVerb: '合拢剪切',
+  },
+  {
+    id: 'nutcracker',
+    name: '核桃夹',
+    icon: '🌰',
+    leverClass: 2,
+    className: '第二类杠杆（阻力在中间）',
+    arrangement: 'O — F₂ — F₁',
+    defaultLoadN: 30,
+    minLoadN: 10,
+    maxLoadN: 60,
+    loadArmCm: 5,
+    effortArmCm: 15,
+    minEffortArmCm: 8,
+    maxEffortArmCm: 20,
+    tagline: '前端铰链是支点 O，核桃居中受力，永远省力！',
+    explanation: '核桃夹的转轴支点 O 在最前端，坚硬核桃放在中间提供阻力 F₂，手握在最外端施加动力 F₁。因此动力臂 L₁ 永远大于阻力臂 L₂，机械利益 MA 恒大于 1！',
+    lifeTip: '开瓶器、压蒜器、裁纸刀同样是永远省力的第二类杠杆。',
+    actionVerb: '捏合压碎',
+  },
+  {
+    id: 'wheelbarrow',
+    name: '独轮车',
+    icon: '🛒',
+    leverClass: 2,
+    className: '第二类杠杆（阻力在中间）',
+    arrangement: 'O — F₂ — F₁',
+    defaultLoadN: 44,
+    minLoadN: 12,
+    maxLoadN: 80,
+    loadArmCm: 40,
+    effortArmCm: 110,
+    minEffortArmCm: 65,
+    maxEffortArmCm: 130,
+    tagline: '前轮轴心是支点 O，砂石重物居中，双柄抬起轻松省力',
+    explanation: '工地独轮车的前轮轴是支点 O，装满砖沙的车斗重力 F₂ 在中间，人手在后方长手柄处向上提拉 F₁。动力臂远超阻力臂，用不到一半的力气就能稳稳抬起满车重物！',
+    lifeTip: '把重物尽量靠近前轮摆放，还能进一步缩短阻力臂更省力！',
+    actionVerb: '抬柄推运',
+  },
+  {
+    id: 'tweezers',
+    name: '镊子',
+    icon: '🥢',
+    leverClass: 3,
+    className: '第三类杠杆（动力在中间）',
+    arrangement: 'O — F₁ — F₂',
+    defaultLoadN: 2,
+    minLoadN: 1,
+    maxLoadN: 8,
+    loadArmCm: 12,
+    effortArmCm: 5,
+    minEffortArmCm: 3,
+    maxEffortArmCm: 9,
+    tagline: '尾端焊点是支点 O，手指居中捏合，精密夹取更稳更灵巧',
+    explanation: '镊子的支点 O 在尾部，手指在中间施加动力 F₁，阻力 F₂ 在最前端尖部。虽然动力大于阻力（费力），但手指微动 1 毫米，镊尖就能灵敏开合更大幅度，便于精细操作！',
+    lifeTip: '筷子、理发剪尖端、人体前臂举物也都是第三类杠杆。',
+    actionVerb: '精细夹取',
+  },
+  {
+    id: 'fishingRod',
+    name: '钓鱼竿',
+    icon: '🎣',
+    leverClass: 3,
+    className: '第三类杠杆（动力在中间）',
+    arrangement: 'O — F₁ — F₂',
+    defaultLoadN: 4,
+    minLoadN: 1,
+    maxLoadN: 12,
+    loadArmCm: 160,
+    effortArmCm: 40,
+    minEffortArmCm: 20,
+    maxEffortArmCm: 80,
+    tagline: '竿尾抵手为支点 O，前手居中扬竿，小幅度甩出大弧度',
+    explanation: '钓鱼竿尾端抵在手腕/腰部形成支点 O，另一只手在靠前握把处施力 F₁，水里小鱼在遥远的竿尖施加阻力 F₂。虽然费力，但手腕轻轻一扬就能让竿尖迅猛跃起，瞬间把鱼提离水面！',
+    lifeTip: '扫帚、网球拍、划船桨（单侧发力）同样用省距离换取高速度！',
+    actionVerb: '扬竿提鱼',
+  },
+];
 
 export const LEVER_TYPE_INFO = {
   effortSaving: {
@@ -269,22 +419,79 @@ export function evaluateLever({ fulcrumPos = DEFAULT_FULCRUM_POS, weights = [] }
 }
 
 /**
- * 评估滑轮与滑轮组物理状态（严格遵循理想机械功守恒：F × s = G × h）。
+ * 计算机械利益（省力倍数）：MA = F阻力 / F动力。
+ */
+export function computeMechanicalAdvantage(loadForceN, effortForceN) {
+  const load = Number(loadForceN);
+  const effort = Number(effortForceN);
+  if (!Number.isFinite(load) || !Number.isFinite(effort) || load < 0 || effort <= 0) {
+    return 0;
+  }
+  return round4(load / effort);
+}
+
+/**
+ * 评估滑轮与滑轮组物理状态。
+ * - 理想模式（realPhysics = false，默认）：严格遵循理想机械功守恒 F × s = G × h，η = 100%。
+ * - 真实物理模式（realPhysics = true）：计入动滑轮自重 G_动 与绳轴摩擦 f，
+ *   F = (G_物 + G_动) / n + f，W_有用 = G_物·h，W_总 = F·s，η = W_有用 / W_总 < 100%。
  */
 export function evaluatePulley({
   loadN = 12,
   pulleyType = 'fixed',
   liftHeightM = 0,
+  realPhysics = false,
+  movablePulleyWeightN = REAL_PULLEY_DEFAULTS.movablePulleyWeightN,
+  frictionCoeff = REAL_PULLEY_DEFAULTS.frictionCoeff,
 } = {}) {
   const cfg = PULLEY_CONFIGS[pulleyType] || PULLEY_CONFIGS.fixed;
   const load = Math.max(0, Number.isFinite(Number(loadN)) ? Number(loadN) : 0);
   const height = Math.max(0, Number.isFinite(Number(liftHeightM)) ? Number(liftHeightM) : 0);
+  const useReal = Boolean(realPhysics);
 
   const ropeSegments = cfg.ropeSegments;
-  const pullForceN = round4(load / ropeSegments);
+  const totalWheels = cfg.fixedWheels + cfg.movableWheels;
+  const idealPullForceN = round4(load / ropeSegments);
   const pullDistanceM = round4(height * ropeSegments);
-  const workJ = round4(load * height);
-  const pullWorkJ = round4(pullForceN * pullDistanceM);
+
+  const unitMovableWeight = Math.max(
+    0,
+    Number.isFinite(Number(movablePulleyWeightN))
+      ? Number(movablePulleyWeightN)
+      : REAL_PULLEY_DEFAULTS.movablePulleyWeightN,
+  );
+  const mu = clamp(
+    Number.isFinite(Number(frictionCoeff))
+      ? Number(frictionCoeff)
+      : REAL_PULLEY_DEFAULTS.frictionCoeff,
+    0,
+    0.4,
+  );
+
+  const movableWeightN = useReal ? round4(cfg.movableWheels * unitMovableWeight) : 0;
+  const frictionForceN = useReal && (load > 0 || movableWeightN > 0)
+    ? round4(mu * ((load + movableWeightN) * 0.25 + totalWheels * 1.5))
+    : 0;
+
+  const pullForceN = useReal
+    ? round4((load + movableWeightN) / ropeSegments + frictionForceN)
+    : idealPullForceN;
+
+  const usefulWorkJ = round4(load * height);
+  const pulleyExtraWorkJ = round4(movableWeightN * height);
+  const frictionExtraWorkJ = round4(frictionForceN * pullDistanceM);
+  const totalWorkJ = round4(pullForceN * pullDistanceM);
+  const extraWorkJ = useReal ? round4(Math.max(0, totalWorkJ - usefulWorkJ)) : 0;
+
+  const efficiency = !useReal
+    ? 1
+    : (load > 0 && pullForceN > 0
+      ? round4(clamp(load / (pullForceN * ropeSegments), 0, 1))
+      : 0);
+  const efficiencyPct = round4(efficiency * 100);
+
+  const idealMA = ropeSegments;
+  const actualMA = pullForceN > 0 ? computeMechanicalAdvantage(load, pullForceN) : 0;
 
   return {
     pulleyType: cfg.id,
@@ -295,14 +502,206 @@ export function evaluatePulley({
     movableWheels: cfg.movableWheels,
     loadN: round4(load),
     liftHeightM: round4(height),
+    realPhysics: useReal,
+    idealPullForceN,
+    movableWeightN,
+    frictionCoeff: useReal ? round4(mu) : 0,
+    frictionForceN,
     pullForceN,
     pullDistanceM,
     directionChanged: cfg.directionChanged,
     pullDir: cfg.pullDir,
     effortSaving: cfg.effortSaving,
-    mechanicalAdvantage: ropeSegments,
-    workJ,
-    pullWorkJ,
+    idealMA,
+    actualMA,
+    mechanicalAdvantage: useReal ? actualMA : ropeSegments,
+    workJ: usefulWorkJ,
+    pullWorkJ: totalWorkJ,
+    usefulWorkJ,
+    extraWorkJ,
+    pulleyExtraWorkJ,
+    frictionExtraWorkJ,
+    totalWorkJ,
+    efficiency,
+    efficiencyPct,
+  };
+}
+
+/**
+ * 显式评估真实滑轮效率（默认开启 realPhysics: true）。
+ */
+export function evaluatePulleyEfficiency(params = {}) {
+  return evaluatePulley({
+    realPhysics: true,
+    ...params,
+  });
+}
+
+/**
+ * 评估三类生活杠杆实物工具的受力、力臂、省力倍数与行程比。
+ */
+export function evaluateLeverTool(toolId = 'crowbar', {
+  loadN,
+  effortArmCm,
+  loadArmCm,
+  squeezeFrac = 0,
+} = {}) {
+  const tool = LEVER_CLASS_TOOLS.find((t) => t.id === toolId) || LEVER_CLASS_TOOLS[0];
+  const rawLoad = Number.isFinite(Number(loadN)) ? Number(loadN) : tool.defaultLoadN;
+  const safeLoadN = round4(clamp(rawLoad, tool.minLoadN, tool.maxLoadN));
+
+  const rawLoadArm = Number.isFinite(Number(loadArmCm)) ? Number(loadArmCm) : tool.loadArmCm;
+  const safeLoadArmCm = round4(Math.max(1, rawLoadArm));
+
+  let rawEffortArm = Number.isFinite(Number(effortArmCm)) ? Number(effortArmCm) : tool.effortArmCm;
+  rawEffortArm = clamp(rawEffortArm, tool.minEffortArmCm, tool.maxEffortArmCm);
+  // 严格遵守三类杠杆几何约束：二类杠杆 L1 > L2，三类杠杆 L1 < L2
+  if (tool.leverClass === 2 && rawEffortArm <= safeLoadArmCm) {
+    rawEffortArm = safeLoadArmCm + 1;
+  } else if (tool.leverClass === 3 && rawEffortArm >= safeLoadArmCm) {
+    rawEffortArm = Math.max(1, safeLoadArmCm - 1);
+  }
+  const safeEffortArmCm = round4(rawEffortArm);
+
+  const mechanicalAdvantage = round4(safeEffortArmCm / safeLoadArmCm);
+  const effortForceN = round4((safeLoadN * safeLoadArmCm) / safeEffortArmCm);
+  const distanceRatio = round4(safeLoadArmCm / safeEffortArmCm);
+
+  let leverType = 'equalArm';
+  if (Math.abs(mechanicalAdvantage - 1) < 1e-3) {
+    leverType = 'equalArm';
+  } else if (mechanicalAdvantage > 1) {
+    leverType = 'effortSaving';
+  } else {
+    leverType = 'effortCostly';
+  }
+
+  const squeeze = clamp(Number.isFinite(Number(squeezeFrac)) ? Number(squeezeFrac) : 0, 0, 1);
+  // 旋转角（弧度）用于估算实际挤压/撬起行程与功
+  const maxAngleRad = tool.leverClass === 3 ? 0.35 : 0.25;
+  const angleRad = squeeze * maxAngleRad;
+  const strokeLoadCm = round4(safeLoadArmCm * angleRad);
+  const strokeEffortCm = round4(safeEffortArmCm * angleRad);
+  const loadTorqueNm = round4(safeLoadN * (safeLoadArmCm / 100));
+  const effortTorqueNm = round4(effortForceN * (safeEffortArmCm / 100));
+  const usefulWorkJ = round4(safeLoadN * (strokeLoadCm / 100));
+  const totalWorkJ = round4(effortForceN * (strokeEffortCm / 100));
+
+  return {
+    tool,
+    toolId: tool.id,
+    name: tool.name,
+    leverClass: tool.leverClass,
+    className: tool.className,
+    arrangement: tool.arrangement,
+    loadN: safeLoadN,
+    effortForceN,
+    loadArmCm: safeLoadArmCm,
+    effortArmCm: safeEffortArmCm,
+    mechanicalAdvantage,
+    distanceRatio,
+    leverType,
+    loadTorqueNm,
+    effortTorqueNm,
+    squeezeFrac: round4(squeeze),
+    strokeLoadCm,
+    strokeEffortCm,
+    usefulWorkJ,
+    extraWorkJ: 0,
+    totalWorkJ,
+    efficiencyPct: 100,
+  };
+}
+
+/**
+ * 计算杠杆「动力臂 L1 vs 平衡所需动力 F1」反比例双曲线采样点：F1 = (F2 * L2) / L1。
+ */
+export function computeLeverForceCurve({
+  loadN = 12,
+  loadArm = 2,
+  minEffortArm = 1,
+  maxEffortArm = 8,
+  step = 0.5,
+} = {}) {
+  const safeLoad = Math.max(0, Number.isFinite(Number(loadN)) ? Number(loadN) : 12);
+  const safeLoadArm = Math.max(0.1, Number.isFinite(Number(loadArm)) ? Number(loadArm) : 2);
+  const minArm = Math.max(0.25, Number.isFinite(Number(minEffortArm)) ? Number(minEffortArm) : 1);
+  const maxArm = Math.max(minArm + 0.5, Number.isFinite(Number(maxEffortArm)) ? Number(maxEffortArm) : 8);
+  const safeStep = Math.max(0.1, Number.isFinite(Number(step)) ? Number(step) : 0.5);
+
+  const loadTorque = round4(safeLoad * safeLoadArm);
+  const points = [];
+  for (let arm = minArm; arm <= maxArm + 1e-6 && points.length < 120; arm += safeStep) {
+    const cleanArm = round4(arm);
+    const requiredForceN = round4(loadTorque / cleanArm);
+    const mechanicalAdvantage = round4(cleanArm / safeLoadArm);
+    points.push({
+      effortArm: cleanArm,
+      requiredForceN,
+      mechanicalAdvantage,
+      loadTorque,
+    });
+  }
+  return points;
+}
+
+/**
+ * 计算滑轮承重绳段数 n (1..4) 与所需拉力 F、拉绳距离 s、效率 η 的对比采样点。
+ */
+export function computePulleyComparisonCurve({
+  loadN = 12,
+  liftHeightM = 2,
+  realPhysics = false,
+  movablePulleyWeightN = REAL_PULLEY_DEFAULTS.movablePulleyWeightN,
+  frictionCoeff = REAL_PULLEY_DEFAULTS.frictionCoeff,
+} = {}) {
+  const compareOrder = ['fixed', 'block2', 'block3', 'block4'];
+  return compareOrder.map((type) => {
+    const res = evaluatePulley({
+      loadN,
+      pulleyType: type,
+      liftHeightM,
+      realPhysics,
+      movablePulleyWeightN,
+      frictionCoeff,
+    });
+    return {
+      ropeSegments: res.ropeSegments,
+      pulleyType: res.pulleyType,
+      name: res.shortName,
+      pullForceN: res.pullForceN,
+      idealPullForceN: res.idealPullForceN,
+      pullDistanceM: res.pullDistanceM,
+      efficiencyPct: res.efficiencyPct,
+      usefulWorkJ: res.usefulWorkJ,
+      totalWorkJ: res.totalWorkJ,
+      extraWorkJ: res.extraWorkJ,
+      actualMA: res.actualMA,
+    };
+  });
+}
+
+/**
+ * 计算杠杆实验台的功与力矩遥测（按标准 1 格 = 10 cm = 0.10 m、虚位移 Δθ = 0.5 rad）。
+ */
+export function computeLeverWorkMetrics(leverEval, { virtualAngleRad = 0.5 } = {}) {
+  const ev = leverEval || evaluateLever();
+  const mPerNotch = LEVER_NOTCH_CM / 100;
+  const angle = Math.max(0.05, Number(virtualAngleRad) || 0.5);
+  const loadTorqueNm = round4(ev.leftTorque * mPerNotch);
+  const effortTorqueNm = round4(ev.rightTorque * mPerNotch);
+  const usefulWorkJ = round4(loadTorqueNm * angle);
+  const totalWorkJ = ev.rightTorque > 0
+    ? round4(effortTorqueNm * angle)
+    : usefulWorkJ;
+  return {
+    notchCm: LEVER_NOTCH_CM,
+    loadTorqueNm,
+    effortTorqueNm,
+    usefulWorkJ,
+    extraWorkJ: 0,
+    totalWorkJ,
+    efficiencyPct: ev.leftTorque > 0 || ev.rightTorque > 0 ? 100 : 0,
   };
 }
 

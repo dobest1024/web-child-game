@@ -40,6 +40,46 @@ export const SANDBOX_MODE = {
       },
     },
   ],
+  lifePresets: [
+    {
+      id: 'antacid',
+      name: '胃酸过多与抗酸药片中和',
+      shortName: '抗酸护胃台',
+      icon: '💊',
+      badge: '生活化学 ①',
+      solutionId: 'gastricAcid',
+      initialPH: 2.0,
+      targetMin: 4.5,
+      targetMax: 6.5,
+      reagents: ['antacid', 'bakingSoda', 'lemon', 'water'],
+      indicators: ['cabbage', 'litmus', 'phenolphthalein'],
+      defaultState: {
+        solutionId: 'gastricAcid',
+        ph: 2.0,
+        indicator: 'cabbage',
+        dropsAdded: { antacid: 0, bakingSoda: 0, lemon: 0, water: 0 },
+      },
+    },
+    {
+      id: 'acidRain',
+      name: '酸雨土壤修复实验室',
+      shortName: '酸雨土壤修复',
+      icon: '🌧️',
+      badge: '生活化学 ②',
+      solutionId: 'soilWater',
+      initialPH: 4.2,
+      targetMin: 6.5,
+      targetMax: 7.2,
+      reagents: ['limewater', 'woodAsh', 'bakingSoda', 'acidRain'],
+      indicators: ['cabbage', 'litmus', 'phenolphthalein'],
+      defaultState: {
+        solutionId: 'soilWater',
+        ph: 4.2,
+        indicator: 'cabbage',
+        dropsAdded: { limewater: 0, woodAsh: 0, bakingSoda: 0, acidRain: 0 },
+      },
+    },
+  ],
 };
 
 export const LEVELS = [
@@ -557,5 +597,196 @@ export const LEVELS = [
       body: '阶梯蜡烛“矮先灭、高后灭”一次证明了二氧化碳的两大性质：① 密度比空气大，会自下而上充满容器；② 不能燃烧，也不支持燃烧。二氧化碳灭火器正是利用了这一原理！',
       formula: 'CO₂ 密度 > 空气 + 不支持燃烧 ──▶ ① 矮蜡烛先灭 → ② 高蜡烛后灭',
     },
+  },
+];
+
+// ============================================================================
+// 非阻塞 POE（先猜后测）科学猜想题库（覆盖全部 12 关 + 自由实验台 + 生活化学实验）
+// ============================================================================
+
+export const POE_PROMPTS = {
+  1: {
+    prompt: '滴入紫甘蓝汁前先猜猜：柠檬汁和肥皂水会变成同一种颜色吗？',
+    options: [
+      { id: 'different', label: '酸变鲜红、碱变翠绿' },
+      { id: 'same_purple', label: '全都保持紫色不变' },
+      { id: 'both_yellow', label: '全都变成浅黄色' },
+    ],
+    correctId: 'different',
+    explain: '花青素分子结构会随 H⁺/OH⁻ 离子环境改变而呈现不同吸收光谱：遇酸鲜红、中性蓝紫、遇碱翠绿！',
+  },
+  2: {
+    prompt: '先猜一猜：把紫色石蕊试纸蘸进白醋与澄清石灰水中，颜色将如何分化？',
+    options: [
+      { id: 'acid_red_base_blue', label: '白醋变红、石灰水变蓝' },
+      { id: 'acid_blue_base_red', label: '白醋变蓝、石灰水变红' },
+      { id: 'no_change', label: '都不会变色' },
+    ],
+    correctId: 'acid_red_base_blue',
+    explain: '石蕊经典口诀「酸红、中紫、碱蓝」，是最常用的快速酸碱定性工具。',
+  },
+  3: {
+    prompt: '面对三瓶外观完全一样的无色神秘液，科学家会怎样安全鉴别它们？',
+    options: [
+      { id: 'use_indicator', label: '滴指示剂并对照标准比色卡' },
+      { id: 'guess_by_look', label: '看透明程度直接猜测' },
+      { id: 'shake_only', label: '摇一摇看有没有泡泡' },
+    ],
+    correctId: 'use_indicator',
+    explain: '未知化学试剂严禁品尝！借助指示剂显色或数字 pH 电极即可安全准确鉴别。',
+  },
+  4: {
+    prompt: '酚酞滴进酸性、中性和碱性三种液体时，猜猜有几瓶会变成粉红色？',
+    options: [
+      { id: 'only_base', label: '只有碱性那 1 瓶变粉红' },
+      { id: 'acid_and_base', label: '酸性和碱性 2 瓶都变粉红' },
+      { id: 'all_three', label: '三瓶都会变粉红' },
+    ],
+    correctId: 'only_base',
+    explain: '酚酞是“碱性专探”：遇到明显碱性才变粉红，酸性与中性下均保持无色。',
+  },
+  5: {
+    prompt: '向酸性柠檬汁中逐滴滴入小苏打水时，微观离子和 pH 曲线会怎么变化？',
+    options: [
+      { id: 'h_drops_ph_rises', label: 'H⁺ 减少、pH 沿 S 曲线上升' },
+      { id: 'ph_drops', label: 'pH 越来越低、变得更酸' },
+      { id: 'no_change', label: '颜色和 pH 保持不变' },
+    ],
+    correctId: 'h_drops_ph_rises',
+    explain: '碱液中的 OH⁻/HCO₃⁻ 不断与 H⁺ 结合生成水，使溶液颜色平滑向中性蓝紫移动！',
+  },
+  6: {
+    prompt: '比较小苏打水（弱碱）与澄清石灰水（强碱）修复酸化土壤，猜猜谁每滴变化更快？',
+    options: [
+      { id: 'lime_faster', label: '澄清石灰水碱性更强、跃迁更快' },
+      { id: 'soda_faster', label: '小苏打水变化更剧烈' },
+      { id: 'same_speed', label: '两者速度完全一样' },
+    ],
+    correctId: 'lime_faster',
+    explain: '强碱每滴提供的有效 OH⁻ 更强，靠近中性时 pH 跃迁更陡峭，需谨慎控制滴数！',
+  },
+  7: {
+    prompt: '把白醋逐滴滴入碱性肥皂水时，溶液里的 OH⁻ 数量和 pH 会怎样变？',
+    options: [
+      { id: 'oh_decreases', label: 'OH⁻ 被中和减少，pH 下降向中性' },
+      { id: 'oh_increases', label: 'OH⁻ 越来越多，变得更碱' },
+      { id: 'stay_green', label: '一直保持翠绿色不变' },
+    ],
+    correctId: 'oh_decreases',
+    explain: '酸碱中和是双向的：用酸液中的 H⁺ 可以中和多余 OH⁻，让肥皂水退回中性！',
+  },
+  8: {
+    prompt: 'A、B 两瓶滴酚酞都无色，再用石蕊试纸复测，能把它们彻底区分开吗？',
+    options: [
+      { id: 'yes_split', label: '能！酸变红、中性仍紫' },
+      { id: 'no_still_same', label: '不能，石蕊也会一样无色' },
+      { id: 'both_blue', label: '两瓶都会变成蓝色' },
+    ],
+    correctId: 'yes_split',
+    explain: '酚酞排除碱性，石蕊区分酸与中性——双指示剂交叉验证消除检测盲区！',
+  },
+  9: {
+    prompt: '如果只放小苏打粉末，或者只倒白醋液体，猜猜锥形瓶里会不会产生大量气泡？',
+    options: [
+      { id: 'need_both', label: '单放不会冒，两者混合才剧烈冒泡' },
+      { id: 'vinegar_fizzes', label: '单独倒白醋就会一直冒泡' },
+      { id: 'soda_fizzes', label: '单独放小苏打就会自己冒泡' },
+    ],
+    correctId: 'need_both',
+    explain: '化学反应需要两种反应物碰撞接触，对照实验证明小苏打与白醋缺一不可！',
+  },
+  10: {
+    prompt: '如果小苏打很多但白醋很少，继续狂加小苏打还能让气球变得更大吗？',
+    options: [
+      { id: 'limited', label: '不能，白醋先用完就会卡住产量' },
+      { id: 'always_bigger', label: '能，小苏打越多气球越无限变大' },
+      { id: 'shrink', label: '气球会立刻瘪掉' },
+    ],
+    correctId: 'limited',
+    explain: '化学计量遵循“限量试剂”原则：先耗尽的那种原料决定最终 CO₂ 产量上限！',
+  },
+  11: {
+    prompt: '把少量二氧化碳倒进装有高矮两支蜡烛的烧杯，猜猜哪一支蜡烛会先熄灭？',
+    options: [
+      { id: 'low_first', label: '底部的矮蜡烛先熄灭' },
+      { id: 'high_first', label: '上方的高蜡烛先熄灭' },
+      { id: 'neither', label: '两支都不会熄灭' },
+    ],
+    correctId: 'low_first',
+    explain: '二氧化碳密度约是空气的 1.5 倍，会像无形水流一样先沉到烧杯底部！',
+  },
+  12: {
+    prompt: '倒入足量二氧化碳后，两支蜡烛会如何熄灭？这揭示了二氧化碳的什么性质？',
+    options: [
+      { id: 'low_then_high', label: '先矮后高依次熄灭（重于空气且不助燃）' },
+      { id: 'high_then_low', label: '先高后矮熄灭（比空气更轻）' },
+      { id: 'same_instant', label: '只是风吹灭的，与密度无关' },
+    ],
+    correctId: 'low_then_high',
+    explain: '先矮后高一次验证两大性质：① 密度大于空气；② 既不燃烧也不支持燃烧！',
+  },
+  'sandbox-ph': {
+    prompt: '向酸性溶液滴加强碱石灰水时，pH 曲线会呈直线上升，还是在中性附近陡然跃升？',
+    options: [
+      { id: 's_curve', label: '先缓升，在 pH 7 附近陡峭 S 型跃迁' },
+      { id: 'linear', label: '每一滴升高的幅度完全相同' },
+      { id: 'flat', label: 'pH 几乎不会超过中性' },
+    ],
+    correctId: 's_curve',
+    explain: 'pH 是对数标度！靠近等当点时剩余 H⁺ 骤降几个数量级，形成标志性的 S 型滴定曲线！',
+  },
+  'sandbox-co2': {
+    prompt: '当小苏打与白醋配比刚好均衡时，瓶底还会残留未反应的小苏打粉末吗？',
+    options: [
+      { id: 'none_left', label: '恰好反应完，气体产量效率最高' },
+      { id: 'lots_left', label: '还会剩下一大半粉末' },
+      { id: 'no_gas', label: '不会产生气体' },
+    ],
+    correctId: 'none_left',
+    explain: '按化学计量比配对时两种原料同时耗尽，零浪费且 CO₂ 产率最高！',
+  },
+  'life-antacid': {
+    prompt: '治疗胃酸过多时，为什么抗酸药片选用温和弱碱（如碳酸氢钠）而不直接喝强碱？',
+    options: [
+      { id: 'buffer_safe', label: '弱碱能温和缓冲至微酸舒适区，不伤胃' },
+      { id: 'strong_better', label: '其实强碱中和得更好，只是太贵' },
+      { id: 'no_reaction', label: '强碱根本不会和胃酸反应' },
+    ],
+    correctId: 'buffer_safe',
+    explain: '强碱有强腐蚀性且一滴过量 pH 会暴冲到 11+；抗酸弱碱可平稳缓冲在 pH 4.5–6.5！',
+  },
+  'life-acidRain': {
+    prompt: '酸雨淋过的土壤呈酸性，若不小心倒入过多澄清石灰水，小嫩芽会怎样？',
+    options: [
+      { id: 'over_base_bad', label: '土壤变偏碱也会不健康，需精准中和' },
+      { id: 'more_base_better', label: '碱加得越多植物长得越快' },
+      { id: 'no_effect', label: '植物完全不在乎土壤 pH' },
+    ],
+    correctId: 'over_base_bad',
+    explain: '大多数农作物适宜 pH 6.5–7.2；过酸和过碱都会影响根系吸收矿物质，需精准定量！',
+  },
+};
+
+export const ION_GUIDE_CARDS = [
+  {
+    id: 'neutralization',
+    icon: '⚛️',
+    title: '中和反应的微观本质',
+    body: '酸性溶液中红球 H⁺ 远多于蓝球 OH⁻；碱性溶液则相反。滴定混合时，H⁺ 与 OH⁻ 碰撞结合生成中性水分子 H₂O，酸碱性相互抵消！',
+    formula: 'H⁺（酸） + OH⁻（碱） ──▶ H₂O（中性水）',
+  },
+  {
+    id: 'scurve',
+    icon: '📈',
+    title: '为什么滴定曲线呈“S”形？',
+    body: 'pH = -lg[H⁺] 是 10 倍对数尺！远离中性时加 1 滴变化平缓；快到 pH 7.0 等当点时，剩余离子极少，1 滴试剂就能让 [H⁺] 猛降数千倍，曲线竖直跃迁！',
+    formula: '每升高 1 个 pH 单位 ⇔ [H⁺] 浓度缩小 10 倍',
+  },
+  {
+    id: 'indicators',
+    icon: '🌈',
+    title: '三大化学指示剂速查表',
+    body: '紫甘蓝汁（花青素）可看 pH 1–14 全彩虹；石蕊试纸“酸红中紫碱蓝”最干脆；酚酞只在 pH ≥ 8.2 显粉红，常与石蕊联合交叉验证！',
+    formula: '紫甘蓝全谱 ｜ 石蕊酸红碱蓝 ｜ 酚酞遇碱粉红',
   },
 ];

@@ -419,3 +419,181 @@ export const LEVELS = [
     },
   },
 ];
+
+export const SANDBOX_MODE = {
+  id: 'sandbox',
+  title: '自由热学工作台',
+  benches: [
+    {
+      id: 'classic',
+      name: '六态综合台',
+      icon: '🧪',
+      subtitle: '全温区 -30℃~130℃ · 探索全部 6 种物态变化与潜热曲线',
+    },
+    {
+      id: 'pressure',
+      name: '海拔气压沸点台',
+      icon: '🏔️',
+      subtitle: '珠峰高原 / 标准海平面 / 高压锅 · 验证气压改变沸点与潜热平台',
+    },
+    {
+      id: 'dryice',
+      name: '干冰升华与凝华霜台',
+      icon: '🧊',
+      subtitle: '-78.5℃ 固态 CO₂ 直接升华造冷雾 · 极冷金属杯凝华六角白霜',
+    },
+  ],
+};
+
+export const POE_PREDICTIONS = {
+  1: {
+    prompt: '水结冰变成固态后，烧杯里的微观水分子会怎么运动？',
+    options: [
+      { id: 'lattice', label: '排成整齐晶格，只在原地微振' },
+      { id: 'stop', label: '完全冻死静止不动，分子消失' },
+      { id: 'fly', label: '间距拉大，向四周高速飞散' },
+    ],
+    correctId: 'lattice',
+    explain: '水在 0℃ 及以下放热凝固成冰，水分子整齐排布成晶格并保持微小热振动。',
+  },
+  2: {
+    prompt: '给 -12℃ 的冰块持续加热融化，冰刚变成液态水时分子会发生什么变化？',
+    options: [
+      { id: 'slide', label: '挣脱固定晶格，彼此紧密滑动' },
+      { id: 'expand_far', label: '瞬间飞到半空变成气体' },
+      { id: 'unchanged', label: '排列方式和冰块完全一样' },
+    ],
+    correctId: 'slide',
+    explain: '冰吸热融化后，水分子能量升高，打破晶格束缚开始紧密自由滑动。',
+  },
+  3: {
+    prompt: '持续用酒精灯加热烧杯里的水直到剧烈沸腾，气泡和微观分子会怎样？',
+    options: [
+      { id: 'escape', label: '内部冒大量气泡，分子间距剧增高速飞散' },
+      { id: 'sink', label: '水分子抱成更紧的团沉到底部' },
+      { id: 'no_bubble', label: '只有水面微动，烧杯内部不会起泡' },
+    ],
+    correctId: 'escape',
+    explain: '达到沸点时液态水内部和表面同时剧烈汽化，水分子高速逃逸变成水蒸气。',
+  },
+  4: {
+    prompt: '滚烫水蒸气上升撞到冰凉的玻璃盖底部时，会出现什么现象？',
+    options: [
+      { id: 'droplets', label: '水蒸气放热液化，盖底挂满小水珠并滴落' },
+      { id: 'vanish', label: '水蒸气直接穿过玻璃盖消失不见' },
+      { id: 'boil_more', label: '玻璃盖越冷，蒸汽反而不易凝结' },
+    ],
+    correctId: 'droplets',
+    explain: '温暖水蒸气遇冷放热液化成液态小水滴，这正是锅盖挂水珠的原因。',
+  },
+  5: {
+    prompt: '想让湿 T 恤干得最快，以下哪种晾晒策略最有效？',
+    options: [
+      { id: 'all_three', label: '阳光晒暖 + 大风吹拂 + 完全摊平展开' },
+      { id: 'fold_warm', label: '晒着大太阳，但折成一小团省空间' },
+      { id: 'wind_only', label: '只在阴凉无太阳处靠微风慢慢吹' },
+    ],
+    correctId: 'all_three',
+    explain: '高温、强风、大表面积是加快蒸发的三大法宝，同时满足蒸发速度最快。',
+  },
+  6: {
+    prompt: '地面水汽不断升向高空，云层温度调到什么区间才会落下雨水（而非雪花）？',
+    options: [
+      { id: 'cool_above_zero', label: '偏冷但仍在冰点以上，水汽液化成雨滴' },
+      { id: 'below_zero', label: '远低于冰点，越冷下雨越大' },
+      { id: 'very_hot', label: '高空和地面一样闷热才会下雨' },
+    ],
+    correctId: 'cool_above_zero',
+    explain: '高空遇冷（但高于 0℃）使水蒸气液化成云滴并聚大降雨；低于 0℃ 则易凝华降雪。',
+  },
+  7: {
+    prompt: '高空云层降到零下极寒时，上升的水蒸气是如何变成六角形雪花的？',
+    options: [
+      { id: 'deposition', label: '跳过液态，气态直接放热凝华成固态冰晶' },
+      { id: 'melt_up', label: '先落到地面结冰再吹回高空' },
+      { id: 'heat_up', label: '吸收太阳热量膨胀形成白色泡沫' },
+    ],
+    correctId: 'deposition',
+    explain: '极冷高空让水蒸气直接凝华（气→固）形成六角冰晶雪花。',
+  },
+  8: {
+    prompt: '自然界完整的水循环接力，需要按怎样的因果顺序把海里的水送到陆地？',
+    options: [
+      { id: 'evap_wind_rain', label: '海面受热蒸发 → 吹风输送水汽 → 陆地上空遇冷降水' },
+      { id: 'rain_first', label: '先在陆地下雨 → 再吹风 → 最后海面蒸发' },
+      { id: 'wind_only', label: '只要风够大，海面不用蒸发就能直接降雨' },
+    ],
+    correctId: 'evap_wind_rain',
+    explain: '太阳驱动海面蒸发，风力完成水汽输送，遇冷成云致雨并汇河归海。',
+  },
+  9: {
+    prompt: '刚从冰箱拿出的冰可乐放在暖和房间里，外壁挂满的透明水珠从哪儿来？',
+    options: [
+      { id: 'from_air', label: '来自房间空气里的水蒸气遇冷液化' },
+      { id: 'from_inside', label: '来自罐子里面渗出来的可乐' },
+      { id: 'from_table', label: '从木桌上吸上来的水分' },
+    ],
+    correctId: 'from_air',
+    explain: '空气中看不见的温暖水蒸气撞上冰冷罐壁放热液化，凝结成透明小水珠。',
+  },
+  10: {
+    prompt: '用吹风机快速吹清浴室雾镜，为什么热风档比冷风档快得多？',
+    options: [
+      { id: 'heat_and_wind', label: '热风同时提高温度与气流速度，让小水珠极速蒸发' },
+      { id: 'blow_away', label: '热风只是把水珠推到镜子边缘藏起来' },
+      { id: 'same_speed', label: '只要风力相同，冷风热风除雾一样快' },
+    ],
+    correctId: 'heat_and_wind',
+    explain: '雾镜上是微小液态水滴，升温与加快空气流动双管齐下可让小水珠迅速汽化。',
+  },
+  11: {
+    prompt: '冬天在室外哈气能看到一团“白雾”，这团看得见的白雾是什么物态？',
+    options: [
+      { id: 'liquid_droplets', label: '呼出热蒸汽遇冷液化形成的微小液态水滴' },
+      { id: 'gas_vapor', label: '气态的水蒸气本身就是白色的' },
+      { id: 'smoke', label: '肺里呼出的白色烟尘颗粒' },
+    ],
+    correctId: 'liquid_droplets',
+    explain: '真正的水蒸气无色透明看不见，冬天哈气看到的“白雾”其实是液化出的小水滴！',
+  },
+  12: {
+    prompt: '把湿毛巾放在实验室烘干，改变哪几项条件能同时把蒸发速率拉满？',
+    options: [
+      { id: 'all_three', label: '升高温度 + 加强吹风 + 完全展开毛巾' },
+      { id: 'only_temp', label: '只要升温，毛巾叠成团也一样快' },
+      { id: 'cold_wind', label: '降低温度配合小风最利于蒸发' },
+    ],
+    correctId: 'all_three',
+    explain: '温度、空气流速、液体表面积三因素共同决定蒸发快慢。',
+  },
+  sandbox_classic: {
+    prompt: '用酒精灯给 -20℃ 的冰块持续加热直到沸腾，温度-时间（T-t）曲线会呈现什么形状？',
+    options: [
+      { id: 'two_plateaus', label: '在 0℃ 熔化和沸点沸腾处出现两段水平潜热平台' },
+      { id: 'straight_line', label: '从头到尾是一条匀速上升的直线' },
+      { id: 'only_boil_flat', label: '只有沸腾会变平，融冰时温度一直升高' },
+    ],
+    correctId: 'two_plateaus',
+    explain: '熔化和沸腾时吸收的热量全部用来克服分子间作用力（潜热），温度保持不变形成清晰水平平台！',
+  },
+  sandbox_pressure: {
+    prompt: '把烧杯搬到海拔 5500 米的珠峰高原（0.52 atm）烧水，水的沸点会发生什么变化？',
+    options: [
+      { id: 'lower_boil', label: '气压降低，水在约 82~85℃ 就提前沸腾，高压锅则升到 ~120℃' },
+      { id: 'always_100', label: '不管海拔多高，纯水一定严格在 100℃ 才沸腾' },
+      { id: 'higher_boil', label: '高原越冷气压越低，水需要烧到 120℃ 才能沸腾' },
+    ],
+    correctId: 'lower_boil',
+    explain: '克劳修斯-克拉佩龙规律表明：气压越低，分子越容易逃离液面，沸点降低；高压锅增大气压使沸点升高至 ~120℃！',
+  },
+  sandbox_dryice: {
+    prompt: '把 -78.5℃ 的干冰投入温水中，固态二氧化碳会经历液态再变气体吗？白雾为什么往下沉？',
+    options: [
+      { id: 'sublimate_sink', label: '跳过液态直接升华成 CO₂ 气体，冷雾比空气重沿杯口下沉' },
+      { id: 'melt_rise', label: '先融化成液态 CO₂，再变成热蒸汽飘向天花板' },
+      { id: 'freeze_no_fog', label: '只会把水冻住，不会产生任何气体或白雾' },
+    ],
+    correctId: 'sublimate_sink',
+    explain: '常压下干冰（固态 CO₂）在 -78.5℃ 直接升华跳过液态；低温 CO₂ 密度大于空气并冷凝水汽，形成瀑布般下沉白雾！',
+  },
+};

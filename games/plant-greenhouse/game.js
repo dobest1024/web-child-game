@@ -1,8 +1,9 @@
-// 植物光合温室 (plant-greenhouse) - 60fps 玻璃温室、双杯萌发与叶绿体微观实时模拟
+// 植物光合温室 (plant-greenhouse) - Pro 虚拟生命科学实验台（60fps 温室、24h 昼夜光谱、气孔显微与叶绿体模拟）
 import {
   WATER_STATES,
   GERMINATION_VAR_LABELS,
   LIGHT_SIDES,
+  LIGHT_SPECTRUMS,
   PLANT_ORGANS,
   ORGAN_TASKS,
   DISPERSAL_METHODS,
@@ -11,7 +12,11 @@ import {
   evaluateGerminationCup,
   checkControlledExperiment,
   tempBellCurve,
+  computeActionSpectrumRate,
   computePhotosynthesis,
+  computeDiurnalGasBalance,
+  computeDiurnalCurveSeries,
+  computeTranspirationState,
   computeStemBend,
   evaluateOrganMatching,
   evaluateSeedDispersal,
@@ -19,8 +24,16 @@ import {
   calculateStars,
   sanitizeProgress,
 } from './engine.js';
-import { CHAPTERS, LEVELS, SANDBOX_MODE } from './levels.js';
+import { CHAPTERS, LEVELS, SANDBOX_MODE, POE_PREDICTIONS } from './levels.js';
 import { sound } from './audio.js';
+import {
+  initLabWorkbench,
+  createTimeController,
+  createLiveChart,
+  createDataNotebook,
+  createPredictGate,
+  createCanvasProbe,
+} from '/portal/lab-kit/lab-kit.js';
 
 const STORAGE_KEY = 'lpi:plant-greenhouse';
 const W = 640;
@@ -32,6 +45,7 @@ const LIMIT_LABELS = {
   water: '土壤缺水',
   co2: 'CO₂ 偏低',
   temperature: '温度不适',
+  spectrum: '绿光被反射',
 };
 
 const TEMP_PRESETS = [
@@ -40,12 +54,26 @@ const TEMP_PRESETS = [
   { tempC: 42, label: '42℃ 热' },
 ];
 
+const BENCH_NAMES = {
+  germination: '双杯萌发对照台',
+  photosynthesis: '光合叶绿体温室',
+  diurnal: '24h 昼夜与光谱温室',
+  stomata: '气孔显微与蒸腾实验台',
+  pollination: '蜜蜂授粉实验台',
+  travel: '种子旅行实验台',
+};
+
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
 }
 
 function lerp(a, b, t) {
   return a + (b - a) * t;
+}
+
+function lerpRgb(c1, c2, t) {
+  const k = clamp(t, 0, 1);
+  return `rgb(${Math.round(lerp(c1[0], c2[0], k))}, ${Math.round(lerp(c1[1], c2[1], k))}, ${Math.round(lerp(c1[2], c2[2], k))})`;
 }
 
 function roundRectPath(ctx, x, y, w, h, r) {
@@ -59,6 +87,13 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function formatSigned(val, decimals = 1) {
+  const num = Number(val) || 0;
+  const absText = Math.abs(num).toFixed(decimals);
+  if (Math.abs(num) < 0.05) return `0.${'0'.repeat(decimals)}`;
+  return num > 0 ? `+${absText}` : `-${absText}`;
+}
+
 class PlantGreenhouseGame {
   constructor() {
     this.progress = this.loadProgress();
@@ -67,6 +102,7 @@ class PlantGreenhouseGame {
     this.wrongAttempts = 0;
     this.hintsUsed = 0;
     this.solved = false;
+    this.activeChartMode = 'diurnal'; // 'diurnal' | 'spectrum'
 
     this.reducedMotion = typeof window !== 'undefined'
       && window.matchMedia
@@ -74,12 +110,17 @@ class PlantGreenhouseGame {
 
     this.lab = this.cloneState(LEVELS[0].initialState);
 
-    // 实时 60fps 动画插值状态
+    // 实时 60fps 动画插值与粒子状态
     this.time = 0;
     this.lastFrame = 0;
     this.rafId = null;
     this.bubbleAccum = 0;
+    this.vaporAccum = 0;
+    this.respAccum = 0;
+    this.chartSyncAccum = 0;
     this.o2Bubbles = [];
+    this.respParticles = [];
+    this.vaporParticles = [];
     this.microO2 = [];
     this.microInputs = [];
     this.pollenParticles = [];
@@ -91,6 +132,9 @@ class PlantGreenhouseGame {
       plantGrowth: 0.2,
       stemBend: 0,
       lampX: W * 0.5,
+      stomataAperture: 0.75,
+      potometerPhase: 0,
+      leafFlashTimer: 0,
       beeX: 140,
       beeY: 115,
       beeTargetX: 140,
@@ -99,13 +143,32 @@ class PlantGreenhouseGame {
       dispersal: null, // { seedId, methodId, correct, progress, duration }
     };
 
+    // 直接画布交互状态（拖拽太阳灯）
+    this.drag = {
+      active: false,
+      pointerId: null,
+      kind: null, // 'lamp'
+      moved: false,
+      startX: 0,
+      startY: 0,
+    };
+
+    // 定格对照快照 & POE 状态
+    this.snapshot = null;
+    this.currentPoeKey = 1;
+    this.poeRevealedKeys = new Set();
+
     this.bindDOM();
+    this.initProWorkbench();
     this.bindEvents();
+    this.bindCanvasPointerEvents();
     this.loadLevel(0, false);
     this.startLoop();
   }
 
   cloneState(src = {}) {
+    const lightSide = src.lightSide || 'top';
+    const defaultLampNorm = lightSide === 'left' ? 0.22 : (lightSide === 'right' ? 0.78 : 0.5);
     return {
       sandboxBench: src.sandboxBench || 'photosynthesis',
       cupA: normalizeGerminationCup(src.cupA || { water: 'dry', tempC: 25, air: true, light: true }),
@@ -114,9 +177,14 @@ class PlantGreenhouseGame {
       waterPct: src.waterPct !== undefined ? Number(src.waterPct) : 80,
       co2Pct: src.co2Pct !== undefined ? Number(src.co2Pct) : 80,
       tempC: src.tempC !== undefined ? Number(src.tempC) : 25,
+      lightColor: LIGHT_SPECTRUMS[src.lightColor] ? src.lightColor : 'white',
+      hourOfDay: Number.isFinite(Number(src.hourOfDay)) ? clamp(Number(src.hourOfDay), 0, 24) : 12,
+      diurnalAuto: src.diurnalAuto !== undefined ? Boolean(src.diurnalAuto) : true,
       microscopeOpen: src.microscopeOpen !== undefined ? Boolean(src.microscopeOpen) : true,
-      lightSide: src.lightSide || 'top',
-      testedLightSides: Array.isArray(src.testedLightSides) ? [...src.testedLightSides] : [src.lightSide || 'top'],
+      stomataOpen: src.stomataOpen !== undefined ? Boolean(src.stomataOpen) : false,
+      lightSide,
+      lampNormX: Number.isFinite(Number(src.lampNormX)) ? clamp(Number(src.lampNormX), 0.14, 0.86) : defaultLampNorm,
+      testedLightSides: Array.isArray(src.testedLightSides) ? [...src.testedLightSides] : [lightSide],
       activeOrgan: src.activeOrgan || 'root',
       inspectedOrgans: Array.isArray(src.inspectedOrgans) ? [...src.inspectedOrgans] : ['root'],
       organMatches: src.organMatches ? { ...src.organMatches } : {},
@@ -136,9 +204,95 @@ class PlantGreenhouseGame {
   activeScene() {
     if (!this.isSandbox) return LEVELS[this.levelIdx].scene;
     if (this.lab.sandboxBench === 'germination') return 'germination';
+    if (this.lab.sandboxBench === 'diurnal') return 'diurnal';
+    if (this.lab.sandboxBench === 'stomata') return 'stomata';
     if (this.lab.sandboxBench === 'pollination') return 'pollination';
     if (this.lab.sandboxBench === 'travel') return 'dispersal';
     return 'photosynthesis';
+  }
+
+  // 计算当前场景统一的生态生理快照（用于 OLED 仪表、探针、图表、记录本）
+  getPhysiologySnapshot() {
+    const scene = this.activeScene();
+    const spectrum = computeActionSpectrumRate(this.lab.lightColor);
+    if (scene === 'diurnal') {
+      const diurnal = computeDiurnalGasBalance(
+        this.lab.hourOfDay,
+        this.lab.tempC,
+        this.lab.waterPct,
+        this.lab.lightColor,
+        this.lab.co2Pct,
+      );
+      const photo = computePhotosynthesis({
+        lightPct: diurnal.solarPct,
+        waterPct: this.lab.waterPct,
+        co2Pct: this.lab.co2Pct,
+        tempC: this.lab.tempC,
+        lightColor: this.lab.lightColor,
+      });
+      const transp = computeTranspirationState(diurnal.solarPct, this.lab.waterPct, this.lab.tempC);
+      return {
+        scene,
+        effectiveLightPct: diurnal.solarPct,
+        spectrum,
+        photo,
+        diurnal,
+        transp,
+        netO2: diurnal.netO2Release,
+        netCO2Absorb: diurnal.netCO2Absorption,
+        co2Ppm: diurnal.co2Ppm,
+        o2Pct: diurnal.o2Pct,
+      };
+    }
+
+    const effectiveLightPct = scene === 'phototropism' ? 90 : this.lab.lightPct;
+    const effectiveWaterPct = scene === 'phototropism' ? 85 : this.lab.waterPct;
+    const effectiveCo2Pct = scene === 'phototropism' ? 85 : this.lab.co2Pct;
+    const effectiveTempC = scene === 'phototropism' ? 25 : this.lab.tempC;
+
+    const photo = computePhotosynthesis({
+      lightPct: effectiveLightPct,
+      waterPct: effectiveWaterPct,
+      co2Pct: effectiveCo2Pct,
+      tempC: effectiveTempC,
+      lightColor: this.lab.lightColor,
+    });
+    const transp = computeTranspirationState(effectiveLightPct, effectiveWaterPct, effectiveTempC);
+    const diurnal = computeDiurnalGasBalance(
+      effectiveLightPct <= 5 ? 2 : 12,
+      effectiveTempC,
+      effectiveWaterPct,
+      this.lab.lightColor,
+      effectiveCo2Pct,
+    );
+    const respO2 = diurnal.respirationO2Consumed;
+    const grossO2 = (photo.ratePct / 100) * 12.0;
+    const netO2 = Math.round((grossO2 - respO2) * 100) / 100;
+    const co2Ppm = Math.round(clamp(420 - netO2 * 16 + (effectiveCo2Pct - 80) * 1.4, 210, 880));
+    const o2Pct = Math.round(clamp(20.95 + netO2 * 0.045, 20.4, 21.8) * 100) / 100;
+
+    return {
+      scene,
+      effectiveLightPct,
+      spectrum,
+      photo,
+      diurnal,
+      transp,
+      netO2,
+      netCO2Absorb: netO2,
+      co2Ppm,
+      o2Pct,
+    };
+  }
+
+  getPlantZoneMetrics() {
+    const scene = this.activeScene();
+    const hasSidePanel = (scene === 'photosynthesis' && (this.lab.microscopeOpen || this.lab.stomataOpen))
+      || scene === 'diurnal'
+      || scene === 'stomata';
+    const plantZoneW = hasSidePanel ? 364 : W;
+    const plantCenterX = hasSidePanel ? 184 : 320;
+    return { hasSidePanel, plantZoneW, plantCenterX };
   }
 
   loadProgress() {
@@ -174,11 +328,27 @@ class PlantGreenhouseGame {
 
     this.canvas = document.getElementById('stage-canvas');
     this.ctx = this.canvas.getContext('2d');
+    this.elCanvasDragHint = document.getElementById('canvas-drag-hint');
 
     this.elMicroToggle = document.getElementById('microscope-toggle-btn');
+    this.elStomataToggle = document.getElementById('stomata-toggle-btn');
     this.elBadge1 = document.getElementById('status-badge-1');
     this.elBadge2 = document.getElementById('status-badge-2');
     this.elBadge3 = document.getElementById('status-badge-3');
+
+    this.elTimebarMount = document.getElementById('timebar-mount');
+    this.elPredictMount = document.getElementById('predict-mount');
+    this.elGasChartMount = document.getElementById('gas-chart-mount');
+    this.elSpectrumChartMount = document.getElementById('spectrum-chart-mount');
+    this.elDataNotebookMount = document.getElementById('data-notebook-mount');
+
+    this.elChartModeDiurnalBtn = document.getElementById('chart-mode-diurnal-btn');
+    this.elChartModeSpectrumBtn = document.getElementById('chart-mode-spectrum-btn');
+    this.elDiurnalChartPanel = document.getElementById('diurnal-chart-panel');
+    this.elSpectrumChartPanel = document.getElementById('spectrum-chart-panel');
+    this.elGasChartNote = document.getElementById('gas-chart-note');
+    this.elSpectrumChartNote = document.getElementById('spectrum-chart-note');
+    this.elSpecPills = Array.from(document.querySelectorAll('[data-pick-color]'));
 
     // 控件组
     this.elCtrlSandboxBench = document.getElementById('ctrl-sandbox-bench');
@@ -186,9 +356,39 @@ class PlantGreenhouseGame {
     this.elBenchBtns = [
       document.getElementById('bench-germination-btn'),
       document.getElementById('bench-photo-btn'),
+      document.getElementById('bench-diurnal-btn'),
+      document.getElementById('bench-stomata-btn'),
       document.getElementById('bench-pollination-btn'),
       document.getElementById('bench-travel-btn'),
     ];
+
+    this.elCtrlDiurnal = document.getElementById('ctrl-diurnal');
+    this.elHourVal = document.getElementById('hour-val');
+    this.elHourSlider = document.getElementById('hour-slider');
+    this.elHourDec = document.getElementById('hour-dec');
+    this.elHourInc = document.getElementById('hour-inc');
+    this.elHourPresetBtns = [
+      document.getElementById('hour-preset-night'),
+      document.getElementById('hour-preset-dawn'),
+      document.getElementById('hour-preset-noon'),
+    ];
+    this.elDiurnalAutoBtn = document.getElementById('diurnal-auto-btn');
+    this.elDiurnalPhaseLine = document.getElementById('diurnal-phase-line');
+
+    this.elCtrlSpectrum = document.getElementById('ctrl-spectrum');
+    this.elSpectrumVal = document.getElementById('spectrum-val');
+    this.elSpectrumNote = document.getElementById('spectrum-note');
+    this.elSpectrumBtns = [
+      document.getElementById('spec-white-btn'),
+      document.getElementById('spec-red-btn'),
+      document.getElementById('spec-blue-btn'),
+      document.getElementById('spec-green-btn'),
+    ];
+
+    this.elCtrlStomataPresets = document.getElementById('ctrl-stomata-presets');
+    this.elStomataStatusVal = document.getElementById('stomata-status-val');
+    this.elStomataNoteLine = document.getElementById('stomata-note-line');
+    this.elStomataPresetBtns = Array.from(document.querySelectorAll('[data-stomata-preset]'));
 
     this.elCtrlGermination = document.getElementById('ctrl-germination');
     this.elDiffVarBadge = document.getElementById('diff-var-badge');
@@ -247,11 +447,22 @@ class PlantGreenhouseGame {
     this.elCtrlChoice = document.getElementById('ctrl-choice');
     this.elChoiceList = document.getElementById('choice-list');
 
+    // 高对比度 OLED 仪表盘读数
     this.elSandboxTele = document.getElementById('sandbox-telemetry');
-    this.elTeleRate = document.getElementById('tele-rate');
     this.elTeleO2 = document.getElementById('tele-o2');
-    this.elTeleGlucose = document.getElementById('tele-glucose');
-    this.elTeleLimit = document.getElementById('tele-limit');
+    this.elTeleCo2 = document.getElementById('tele-co2');
+    this.elTeleSpectrum = document.getElementById('tele-spectrum');
+    this.elTeleTransp = document.getElementById('tele-transp');
+    this.elTeleStomata = document.getElementById('tele-stomata');
+    this.elTeleRate = document.getElementById('tele-rate');
+
+    // Guide Tab 气孔生理与原理卡收集
+    this.elGuideOpenStomataBtn = document.getElementById('guide-open-stomata-btn');
+    this.elGuideApertureVal = document.getElementById('guide-aperture-val');
+    this.elGuideTurgorVal = document.getElementById('guide-turgor-val');
+    this.elGuideTranspVal = document.getElementById('guide-transp-val');
+    this.elGuideStomataDesc = document.getElementById('guide-stomata-desc');
+    this.elGuideScienceList = document.getElementById('guide-science-list');
 
     this.elSubmitBtn = document.getElementById('submit-btn');
     this.elHelperRow = document.querySelector('.helper-row');
@@ -271,6 +482,411 @@ class PlantGreenhouseGame {
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
+  initProWorkbench() {
+    this.workbench = initLabWorkbench({
+      theme: 'bench',
+      labCode: 'BIO-01',
+      discipline: '植物生理与光合作用',
+      mountRoot: '#rail-tabs-mount',
+      tabs: {
+        controlEl: '#rail-pane-control',
+        dataEl: '#rail-pane-data',
+        guideEl: '#rail-pane-guide',
+        defaultTab: 'control',
+        labels: {
+          control: '🎛️ 温室操控',
+          data: '📊 气体曲线与光谱',
+          guide: '📖 气孔显微与昼夜',
+        },
+        onTabChange: (tabId) => {
+          if (tabId === 'data') {
+            this.updateLiveCharts();
+            this.gasChart?.render();
+            this.spectrumChart?.render();
+          } else if (tabId === 'guide') {
+            this.syncGuideTab();
+          }
+        },
+      },
+    });
+
+    this.timeCtrl = createTimeController(this.elTimebarMount, {
+      speeds: [0.25, 0.5, 1, 2],
+      defaultSpeed: 1,
+      stepDt: 1 / 12,
+      allowSnapshot: true,
+      snapshotLabel: '定格对照曲线',
+      allowProbeToggle: true,
+      probeLabel: '叶片生态探针',
+      onStep: (dt) => {
+        this.stepSimulation(dt, true);
+        this.render();
+        this.probe?.refresh();
+        this.updateLiveCharts();
+      },
+      onSnapshot: (active) => this.handleSnapshotToggle(active),
+      onProbeToggle: (active) => {
+        this.probe?.setEnabled(active);
+        if (active) {
+          this.probe?.refresh();
+          this.setFeedback('🔍 叶片生态探针已开启！将探针拖到补光灯、叶片、氧气泡流、CO₂ 气阀或湿润土壤上读取局部微环境数据！', 'ok');
+        }
+      },
+    });
+
+    this.predictGate = createPredictGate(this.elPredictMount, POE_PREDICTIONS[1]);
+
+    this.probe = createCanvasProbe(this.canvas, {
+      label: '叶片生态探针',
+      style: 'thermometer',
+      enabled: false,
+      defaultPos: { nx: 0.34, ny: 0.5 },
+      onSample: (nx, ny) => this.sampleProbeAt(nx, ny),
+    });
+
+    // LiveChart A: 24h O2 / CO2 昼夜气体交换曲线
+    this.gasChart = createLiveChart(this.elGasChartMount, {
+      title: '24h 昼夜 O₂ / CO₂ 气体净交换曲线',
+      xLabel: '时刻',
+      xUnit: 'h',
+      yLabel: '净速率',
+      yUnit: 'μmol',
+      xRange: [0, 24],
+      yRange: [-5, 11],
+      height: 178,
+      series: [
+        { id: 'o2', label: 'O₂ 净释放', color: '#0284c7' },
+        { id: 'co2', label: 'CO₂ 净释放', color: '#ea580c' },
+        { id: 'zero', label: '补偿点(0线)', color: '#64748b', dashed: true },
+        { id: 'now', label: '当前时刻 O₂', color: '#15803d' },
+      ],
+    });
+
+    // LiveChart B: 红/蓝/绿/白光光合作用光谱柱图
+    this.spectrumChart = createLiveChart(this.elSpectrumChartMount, {
+      title: '叶绿素光合作用光谱柱图 (蓝450·绿530·红660·白)',
+      type: 'bar',
+      xLabel: '光波段',
+      xUnit: 'nm',
+      yLabel: '光合效率',
+      yUnit: '%',
+      xRange: [410, 745],
+      yRange: [0, 108],
+      height: 178,
+      series: [
+        { id: 'action', label: '叶绿素标准作用谱', color: '#0f766e' },
+        { id: 'actual', label: '当前温室实测', color: '#f59e0b' },
+      ],
+    });
+
+    // DataNotebook: 实验数据记录本
+    this.notebook = createDataNotebook(this.elDataNotebookMount, {
+      title: '📋 植物生理实验数据记录本',
+      labTitle: '植物光合温室 (BIO-01)',
+      columns: [
+        { key: 'mode', label: '模式/光色' },
+        { key: 'lightTime', label: '时段/光照' },
+        { key: 'env', label: '温度/水分' },
+        { key: 'netO2', label: '净 O₂ 速率' },
+        { key: 'state', label: '气孔/生长状态' },
+      ],
+      onRecord: () => {
+        sound.playClick();
+        const row = this.captureNotebookRow();
+        queueMicrotask(() => {
+          this.workbench?.setDataBadge(this.notebook.getRows().length);
+        });
+        return row;
+      },
+      onClear: () => {
+        this.workbench?.setDataBadge(0);
+      },
+      summaryBuilder: (rows) => this.buildNotebookSummary(rows),
+    });
+
+    const recBtn = this.notebook.element?.querySelector('.lk-nb-btn.primary');
+    if (recBtn) recBtn.textContent = '＋ 记录本组植物数据';
+
+    this.syncGuideTab();
+  }
+
+  setChartMode(mode) {
+    this.activeChartMode = mode === 'spectrum' ? 'spectrum' : 'diurnal';
+    const isSpec = this.activeChartMode === 'spectrum';
+    this.elChartModeDiurnalBtn.classList.toggle('active', !isSpec);
+    this.elChartModeDiurnalBtn.setAttribute('aria-selected', String(!isSpec));
+    this.elChartModeSpectrumBtn.classList.toggle('active', isSpec);
+    this.elChartModeSpectrumBtn.setAttribute('aria-selected', String(isSpec));
+    this.elDiurnalChartPanel.hidden = isSpec;
+    this.elSpectrumChartPanel.hidden = !isSpec;
+    this.updateLiveCharts();
+    if (isSpec) this.spectrumChart?.render();
+    else this.gasChart?.render();
+  }
+
+  handleSnapshotToggle(active) {
+    if (active) {
+      const snap = this.getPhysiologySnapshot();
+      const label = `${snap.spectrum.shortLabel}·${this.lab.tempC}℃`;
+      this.snapshot = {
+        label,
+        spectrumLabel: snap.spectrum.shortLabel,
+        ratePct: snap.photo.ratePct,
+        netO2: snap.netO2,
+        aperturePct: snap.transp.aperturePct,
+        transpMl: snap.transp.transpirationMlPerHr,
+      };
+      this.gasChart?.pinGhost('o2', `对照(${label})`);
+      this.spectrumChart?.pinGhost('actual', `对照(${label})`);
+      this.setFeedback(`📌 已定格对照曲线「${label}」(净 O₂ ${formatSigned(snap.netO2)} · 气孔 ${snap.transp.aperturePct}%)！现在改变光色、时段或水分即可对比差异！`, 'ok');
+    } else {
+      this.snapshot = null;
+      this.gasChart?.clearGhost();
+      this.spectrumChart?.clearGhost();
+      this.setFeedback('已清除对照参考曲线。', 'normal');
+    }
+  }
+
+  updateLiveCharts() {
+    if (!this.gasChart || !this.spectrumChart) return;
+    const snap = this.getPhysiologySnapshot();
+    const curve = computeDiurnalCurveSeries(
+      this.lab.tempC,
+      this.lab.waterPct,
+      this.lab.lightColor,
+      this.lab.co2Pct,
+    );
+    const curHour = this.activeScene() === 'diurnal'
+      ? this.lab.hourOfDay
+      : (this.lab.lightPct <= 5 ? 2 : 12);
+    const curPoint = computeDiurnalGasBalance(
+      curHour,
+      this.lab.tempC,
+      this.lab.waterPct,
+      this.lab.lightColor,
+      this.lab.co2Pct,
+    );
+
+    this.gasChart.setSeriesData('o2', curve.o2Points);
+    this.gasChart.setSeriesData('co2', curve.co2Points);
+    this.gasChart.setSeriesData('zero', curve.zeroLine);
+    this.gasChart.setSeriesData('now', [{ x: curHour, y: curPoint.netO2Release }]);
+
+    if (this.elGasChartNote) {
+      this.elGasChartNote.textContent = `${curPoint.timeLabel} (${snap.spectrum.shortLabel})：净 O₂ ${formatSigned(curPoint.netO2Release)} μmol · 净 CO₂释放 ${formatSigned(curPoint.netCO2Release)} μmol ｜ ${curPoint.phaseLabel}`;
+    }
+
+    // 作用谱柱图：450nm 蓝光 (88%)、530nm 绿光 (18%)、660nm 红光 (92%)、白光全谱 (100%)
+    const actionPts = [
+      { x: 450, y: computeActionSpectrumRate('blue').ratePct },
+      { x: 530, y: computeActionSpectrumRate('green').ratePct },
+      { x: 660, y: computeActionSpectrumRate('red').ratePct },
+      { x: 710, y: computeActionSpectrumRate('white').ratePct },
+    ];
+    const lightForSpec = Math.max(20, snap.effectiveLightPct);
+    const actualPts = [
+      { x: 450, y: computePhotosynthesis({ lightPct: lightForSpec, waterPct: this.lab.waterPct, co2Pct: this.lab.co2Pct, tempC: this.lab.tempC, lightColor: 'blue' }).ratePct },
+      { x: 530, y: computePhotosynthesis({ lightPct: lightForSpec, waterPct: this.lab.waterPct, co2Pct: this.lab.co2Pct, tempC: this.lab.tempC, lightColor: 'green' }).ratePct },
+      { x: 660, y: computePhotosynthesis({ lightPct: lightForSpec, waterPct: this.lab.waterPct, co2Pct: this.lab.co2Pct, tempC: this.lab.tempC, lightColor: 'red' }).ratePct },
+      { x: 710, y: computePhotosynthesis({ lightPct: lightForSpec, waterPct: this.lab.waterPct, co2Pct: this.lab.co2Pct, tempC: this.lab.tempC, lightColor: 'white' }).ratePct },
+    ];
+    this.spectrumChart.setSeriesData('action', actionPts);
+    this.spectrumChart.setSeriesData('actual', actualPts);
+
+    this.elSpecPills.forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.pickColor === this.lab.lightColor);
+    });
+    if (this.elSpectrumChartNote) {
+      this.elSpectrumChartNote.textContent = `当前光色：${snap.spectrum.emoji} ${snap.spectrum.label} (${snap.spectrum.wavelengthLabel}) · ${snap.spectrum.note}`;
+    }
+  }
+
+  captureNotebookRow() {
+    const scene = this.activeScene();
+    if (scene === 'germination') {
+      const a = evaluateGerminationCup(this.lab.cupA);
+      const b = evaluateGerminationCup(this.lab.cupB);
+      return {
+        mode: '双杯萌发',
+        lightTime: `A:${this.lab.cupA.light ? '光' : '暗'}/B:${this.lab.cupB.light ? '光' : '暗'}`,
+        env: `A:${this.lab.cupA.tempC}℃·${WATER_STATES[this.lab.cupA.water].shortLabel}`,
+        netO2: '呼吸供能',
+        state: `A:${a.sprouted ? `${a.sproutHeightMm}mm` : '未芽'} / B:${b.sprouted ? `${b.sproutHeightMm}mm` : '未芽'}`,
+      };
+    }
+    const snap = this.getPhysiologySnapshot();
+    const modeName = scene === 'diurnal'
+      ? `昼夜·${snap.spectrum.shortLabel}`
+      : (scene === 'stomata' ? `气孔·${snap.spectrum.shortLabel}` : `温室·${snap.spectrum.shortLabel}`);
+    const lightTime = scene === 'diurnal'
+      ? `${snap.diurnal.timeLabel} (${snap.effectiveLightPct}%)`
+      : `光照 ${snap.effectiveLightPct}%`;
+    return {
+      mode: modeName,
+      lightTime,
+      env: `${this.lab.tempC}℃ / 水${this.lab.waterPct}%`,
+      netO2: `${formatSigned(snap.netO2)} μmol`,
+      state: `气孔${snap.transp.aperturePct}% · 蒸腾${snap.transp.transpirationMlPerHr.toFixed(1)}mL/h`,
+    };
+  }
+
+  buildNotebookSummary(rows) {
+    if (!rows.length) {
+      return '暂未记录植物实验数据，建议对比「白光 vs 绿光」「正午 vs 深夜」或「湿润 vs 干旱气孔」后再生成实验报告！';
+    }
+    const notes = [`共记录 ${rows.length} 组植物生理实验观测数据。`];
+    const hasGreen = rows.some((r) => String(r.mode).includes('绿光'));
+    const hasRedBlue = rows.some((r) => /红光|蓝光|白光/.test(String(r.mode)));
+    if (hasGreen && hasRedBlue) {
+      notes.push('光谱对比结论：红光(660nm)与蓝光(450nm)被叶绿素强烈吸收，而绿光(530nm)主要被叶片反射导致净产氧显著偏低。');
+    }
+    const hasNegO2 = rows.some((r) => String(r.netO2).startsWith('-'));
+    const hasPosO2 = rows.some((r) => String(r.netO2).startsWith('+'));
+    if (hasNegO2 && hasPosO2) {
+      notes.push('昼夜对比结论：白天光合作用大于呼吸作用净释放 O₂，夜晚仅剩呼吸作用转为净消耗 O₂ 并释放 CO₂。');
+    }
+    const hasClosed = rows.some((r) => /气孔([0-9]|1\d)%/.test(String(r.state)));
+    const hasOpen = rows.some((r) => /气孔([6-9]\d|100)%/.test(String(r.state)));
+    if (hasClosed && hasOpen) {
+      notes.push('气孔保水结论：湿润明亮条件下保卫细胞膨胀张开气孔加速蒸腾，干旱或黑暗下气孔紧闭以减少水分散失。');
+    }
+    return notes.join(' ');
+  }
+
+  // 叶片生态探针局部微环境采样
+  sampleProbeAt(nx, ny) {
+    const x = nx * W;
+    const y = ny * H;
+    const scene = this.activeScene();
+
+    if (scene === 'germination') {
+      const inCupA = Math.abs(x - 170) < 82 && y >= 130 && y <= 325;
+      const inCupB = Math.abs(x - 470) < 82 && y >= 130 && y <= 325;
+      if (inCupA || inCupB) {
+        const cup = inCupA ? this.lab.cupA : this.lab.cupB;
+        const evalRes = evaluateGerminationCup(cup);
+        const lux = cup.light ? 34000 : 12;
+        const moistPct = cup.water === 'dry' ? 6 : (cup.water === 'moist' ? 78 : 100);
+        const o2Pct = evalRes.effectiveAir ? '20.9%' : '2.4%(缺氧!)';
+        return {
+          valueText: `${inCupA ? 'A杯' : 'B杯'} ${cup.tempC}℃ · 水${moistPct}%`,
+          subText: `光照 ${lux.toLocaleString()} lux · O₂ ${o2Pct}`,
+          accent: evalRes.sprouted ? '#4ade80' : '#fb923c',
+        };
+      }
+      return {
+        valueText: '温室空气 25.0℃',
+        subText: '将探针移到 A / B 玻璃培育杯中测量局部温湿与氧气',
+        accent: '#38bdf8',
+      };
+    }
+
+    if (scene === 'pollination' || scene === 'dispersal') {
+      return {
+        valueText: '温室 26.0℃ · 湿度 68%',
+        subText: scene === 'pollination' ? '光照 42,000 lux · 适宜蜜蜂采蜜授粉' : '自然生态风场 · 观察种子结构适应',
+        accent: '#fbbf24',
+      };
+    }
+
+    const snap = this.getPhysiologySnapshot();
+    const { plantCenterX } = this.getPlantZoneMetrics();
+    const lampX = this.anim.lampX;
+    const lightPct = snap.effectiveLightPct;
+    const baseLux = Math.round((lightPct / 100) * 58000);
+    const distLamp = Math.hypot(x - lampX, y - 42);
+
+    // 1. 太阳灯/补光灯近区
+    if (distLamp < 72) {
+      const lampLux = Math.round(baseLux * 1.25);
+      const lampTemp = (this.lab.tempC + (lightPct / 100) * 4.5).toFixed(1);
+      return {
+        valueText: `${lampLux.toLocaleString()} lux`,
+        subText: `${snap.spectrum.shortLabel} · 灯下 ${lampTemp}℃`,
+        accent: snap.spectrum.color,
+      };
+    }
+
+    // 2. CO2 气阀喷口近区
+    if (x < 92 && y > 84 && y < 166 && scene !== 'phototropism' && scene !== 'organs') {
+      const nozzleCo2 = Math.round(410 + this.lab.co2Pct * 11.5);
+      return {
+        valueText: `CO₂ ${nozzleCo2} ppm`,
+        subText: `气阀开度 ${this.lab.co2Pct}% · 室温 ${this.lab.tempC}℃`,
+        accent: '#2dd4bf',
+      };
+    }
+
+    // 3. 土壤与玻璃花盆根区
+    if (Math.abs(x - plantCenterX) < 78 && y >= 252 && y <= 338) {
+      const soilTemp = (this.lab.tempC - 1.5 * (this.lab.waterPct / 100)).toFixed(1);
+      const soilStatus = this.lab.waterPct < 20 ? '极度干旱!' : (this.lab.waterPct > 70 ? '湿润充沛' : '适度湿润');
+      return {
+        valueText: `土壤湿度 ${this.lab.waterPct}%`,
+        subText: `根区 ${soilTemp}℃ · ${soilStatus}`,
+        accent: this.lab.waterPct < 20 ? '#f87171' : '#38bdf8',
+      };
+    }
+
+    // 4. 叶片冠层区域
+    if (Math.abs(x - plantCenterX) < 92 && y >= 136 && y < 252) {
+      const leafTemp = (this.lab.tempC + (lightPct / 100) * 1.4 - snap.transp.apertureNorm * 1.9).toFixed(1);
+      const leafLux = Math.round(baseLux * (0.82 + 0.18 * (1 - Math.min(1, Math.abs(x - lampX) / 260))));
+      return {
+        valueText: `叶温 ${leafTemp}℃ · 气孔 ${snap.transp.aperturePct}%`,
+        subText: `${leafLux.toLocaleString()} lux · O₂ ${snap.o2Pct}% · CO₂ ${snap.co2Ppm}ppm`,
+        accent: '#4ade80',
+      };
+    }
+
+    // 5. 上升氧气泡流区域
+    if (Math.abs(x - plantCenterX) < 76 && y >= 58 && y < 136) {
+      return {
+        valueText: `O₂ ${snap.o2Pct}% · CO₂ ${snap.co2Ppm}ppm`,
+        subText: snap.netO2 >= 0
+          ? `上升氧气泡流 · 净释放 ${formatSigned(snap.netO2)} μmol`
+          : `夜间呼吸羽流 · 净耗氧 ${formatSigned(snap.netO2)} μmol`,
+        accent: snap.netO2 >= 0 ? '#38bdf8' : '#fb923c',
+      };
+    }
+
+    // 6. 温室环境空气
+    const airLux = Math.round(baseLux * 0.72);
+    return {
+      valueText: `室温 ${this.lab.tempC.toFixed(1)}℃ · ${airLux.toLocaleString()} lux`,
+      subText: `O₂ ${snap.o2Pct}% · CO₂ ${snap.co2Ppm} ppm · 水 ${this.lab.waterPct}%`,
+      accent: '#38bdf8',
+    };
+  }
+
+  updatePoeForCurrentContext() {
+    if (!this.predictGate) return;
+    let key = this.isSandbox ? 'sandbox' : LEVELS[this.levelIdx].id;
+    if (this.isSandbox) {
+      if (this.lab.sandboxBench === 'diurnal') {
+        key = this.lab.lightColor === 'green' ? 'spectrum_green' : 'diurnal';
+      } else if (this.lab.sandboxBench === 'stomata' || this.lab.stomataOpen) {
+        key = 'stomata';
+      } else if (this.lab.lightColor === 'green') {
+        key = 'spectrum_green';
+      }
+    }
+    if (key !== this.currentPoeKey) {
+      this.currentPoeKey = key;
+      const q = POE_PREDICTIONS[key] || POE_PREDICTIONS.sandbox;
+      this.predictGate.setQuestion(q);
+    }
+  }
+
+  maybeRevealSandboxPoe(key) {
+    if (!this.predictGate || this.currentPoeKey !== key || this.poeRevealedKeys.has(key)) return;
+    const q = POE_PREDICTIONS[key];
+    if (q) {
+      this.poeRevealedKeys.add(key);
+      this.predictGate.reveal(q.correctId, q.explain);
+    }
+  }
+
   bindEvents() {
     this.elMuteBtn.addEventListener('click', () => {
       const muted = sound.toggleMute();
@@ -286,6 +902,14 @@ class PlantGreenhouseGame {
     this.elMicroToggle.addEventListener('click', () => {
       sound.playClick();
       this.lab.microscopeOpen = !this.lab.microscopeOpen;
+      if (this.lab.microscopeOpen) this.lab.stomataOpen = false;
+      this.syncUI();
+    });
+
+    this.elStomataToggle.addEventListener('click', () => {
+      sound.playClick();
+      this.lab.stomataOpen = !this.lab.stomataOpen;
+      if (this.lab.stomataOpen) this.lab.microscopeOpen = false;
       this.syncUI();
     });
 
@@ -293,9 +917,107 @@ class PlantGreenhouseGame {
       btn.addEventListener('click', () => {
         sound.playClick();
         this.lab.sandboxBench = btn.dataset.bench;
+        if (btn.dataset.bench === 'stomata') {
+          this.lab.stomataOpen = true;
+          this.lab.microscopeOpen = false;
+        } else if (btn.dataset.bench === 'photosynthesis') {
+          this.lab.stomataOpen = false;
+          this.lab.microscopeOpen = true;
+        }
         this.anim.dispersal = null;
+        this.renderNav();
         this.syncUI();
       });
+    });
+
+    // 24小时昼夜时钟控件
+    const setHour = (val, pauseAuto = true) => {
+      const next = clamp(Math.round(Number(val) * 4) / 4, 0, 24);
+      this.lab.hourOfDay = next >= 24 ? 0 : next;
+      if (pauseAuto) this.lab.diurnalAuto = false;
+      sound.playClick();
+      if (this.lab.hourOfDay < 5 || this.lab.hourOfDay > 20) {
+        this.maybeRevealSandboxPoe('diurnal');
+      }
+      this.syncUI();
+    };
+    this.elHourSlider.addEventListener('input', (e) => setHour(e.target.value, true));
+    this.elHourDec.addEventListener('click', () => setHour((this.lab.hourOfDay - 1 + 24) % 24, true));
+    this.elHourInc.addEventListener('click', () => setHour((this.lab.hourOfDay + 1) % 24, true));
+    this.elHourPresetBtns.forEach((btn) => {
+      btn.addEventListener('click', () => setHour(Number(btn.dataset.hour), true));
+    });
+    this.elDiurnalAutoBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.lab.diurnalAuto = !this.lab.diurnalAuto;
+      this.syncUI();
+    });
+
+    // 补光灯光谱波长选择（白/红/蓝/绿）
+    const applySpectrum = (color) => {
+      if (!LIGHT_SPECTRUMS[color]) return;
+      this.lab.lightColor = color;
+      sound.playSunChime();
+      const spec = computeActionSpectrumRate(color);
+      this.setFeedback(`${spec.emoji} 已切换为 ${spec.label} (${spec.wavelengthLabel})：${spec.note}`, color === 'green' ? 'warn' : 'ok');
+      this.syncUI();
+      if (color === 'green') {
+        this.maybeRevealSandboxPoe('spectrum_green');
+      }
+    };
+    this.elSpectrumBtns.forEach((btn) => {
+      btn.addEventListener('click', () => applySpectrum(btn.dataset.color));
+    });
+    this.elSpecPills.forEach((btn) => {
+      btn.addEventListener('click', () => applySpectrum(btn.dataset.pickColor));
+    });
+
+    // 气孔显微快捷情境按钮
+    this.elStomataPresetBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = btn.dataset.stomataPreset;
+        sound.playClick();
+        if (preset === 'moist') {
+          this.lab.lightPct = 92;
+          this.lab.waterPct = 88;
+          this.lab.tempC = 26;
+          this.setFeedback('☀️ 湿润晴天：保卫细胞吸水膨胀弯曲，气孔大开，蒸腾速率拉升并大量吸收 CO₂！', 'ok');
+        } else if (preset === 'drought') {
+          this.lab.lightPct = 90;
+          this.lab.waterPct = 8;
+          this.lab.tempC = 28;
+          this.setFeedback('🏜️ 极度干旱：保卫细胞失水皱缩，气孔紧闭保水，蒸腾速率骤降！', 'warn');
+          this.maybeRevealSandboxPoe('stomata');
+        } else if (preset === 'dark') {
+          this.lab.lightPct = 0;
+          this.lab.waterPct = 84;
+          this.lab.tempC = 21;
+          this.setFeedback('🌑 深夜无光：停止光合进气需求，保卫细胞放松关闭气孔以减少夜间失水！', 'warn');
+        } else if (preset === 'hot') {
+          this.lab.lightPct = 95;
+          this.lab.waterPct = 65;
+          this.lab.tempC = 45;
+          this.setFeedback('🔥 45℃ 酷热午休：高温触发植物保护性收缩气孔，防止叶片快速晒蔫！', 'warn');
+        }
+        this.syncUI();
+      });
+    });
+
+    // Chart 切换按钮
+    this.elChartModeDiurnalBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.setChartMode('diurnal');
+    });
+    this.elChartModeSpectrumBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.setChartMode('spectrum');
+    });
+
+    // Guide Tab 快捷打开气孔显微台
+    this.elGuideOpenStomataBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.enterProBench('stomata');
+      this.workbench?.setTab('control');
     });
 
     // 光合 4 滑块
@@ -308,6 +1030,9 @@ class PlantGreenhouseGame {
         else if (sfx === 'sun') sound.playSunChime();
         else if (sfx === 'bubble') sound.playBubblePop();
         else sound.playClick();
+        if (field === 'waterPct' && next <= 15 && (this.activeScene() === 'stomata' || this.lab.stomataOpen)) {
+          this.maybeRevealSandboxPoe('stomata');
+        }
         this.syncUI();
       };
       slider.addEventListener('input', (e) => apply(e.target.value));
@@ -344,22 +1069,20 @@ class PlantGreenhouseGame {
       }
     });
 
-    // Canvas 直接点击交互（点击器官/花蕊/窗台太阳灯）
-    this.canvas.addEventListener('click', (e) => {
-      const rect = this.canvas.getBoundingClientRect();
-      const x = ((e.clientX - rect.left) / rect.width) * W;
-      const y = ((e.clientY - rect.top) / rect.height) * H;
-      this.handleCanvasClick(x, y);
-    });
-
     // 键盘操作支持
     window.addEventListener('keydown', (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
       const key = e.key.toLowerCase();
-      if (key === 'm' && this.activeScene() === 'photosynthesis') {
+      const scene = this.activeScene();
+      if (key === 'm' && (scene === 'photosynthesis' || scene === 'diurnal')) {
         e.preventDefault();
         sound.playClick();
-        this.lab.microscopeOpen = !this.lab.microscopeOpen;
+        if (scene === 'photosynthesis') {
+          this.lab.microscopeOpen = !this.lab.microscopeOpen;
+          if (this.lab.microscopeOpen) this.lab.stomataOpen = false;
+        } else {
+          this.lab.stomataOpen = !this.lab.stomataOpen;
+        }
         this.syncUI();
       } else if (key === 'h' && !this.isSandbox) {
         e.preventDefault();
@@ -382,6 +1105,107 @@ class PlantGreenhouseGame {
     });
   }
 
+  bindCanvasPointerEvents() {
+    const toCanvasCoords = (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      return {
+        x: ((e.clientX - rect.left) / rect.width) * W,
+        y: ((e.clientY - rect.top) / rect.height) * H,
+      };
+    };
+
+    const canDragLamp = () => {
+      const scene = this.activeScene();
+      return scene === 'phototropism' || scene === 'photosynthesis' || scene === 'diurnal' || scene === 'stomata';
+    };
+
+    this.canvas.addEventListener('pointerdown', (e) => {
+      const { x, y } = toCanvasCoords(e);
+      this.drag.startX = x;
+      this.drag.startY = y;
+      this.drag.moved = false;
+
+      if (canDragLamp()) {
+        const { plantZoneW } = this.getPlantZoneMetrics();
+        const lampY = this.activeScene() === 'phototropism' ? 34 : 26;
+        const nearLamp = Math.hypot(x - this.anim.lampX, y - (lampY + 12)) < 48
+          || (y < 66 && x >= 40 && x <= plantZoneW - 40);
+        if (nearLamp) {
+          this.drag.active = true;
+          this.drag.kind = 'lamp';
+          this.drag.pointerId = e.pointerId;
+          this.canvas.setPointerCapture?.(e.pointerId);
+          this.applyLampDrag(x, false);
+          return;
+        }
+      }
+    });
+
+    this.canvas.addEventListener('pointermove', (e) => {
+      const { x, y } = toCanvasCoords(e);
+      if (this.drag.active && this.drag.pointerId === e.pointerId && this.drag.kind === 'lamp') {
+        if (Math.hypot(x - this.drag.startX, y - this.drag.startY) > 4) {
+          this.drag.moved = true;
+        }
+        this.applyLampDrag(x, true);
+        return;
+      }
+
+      // 悬停手势光标提示
+      if (canDragLamp()) {
+        const lampY = this.activeScene() === 'phototropism' ? 34 : 26;
+        const nearLamp = Math.hypot(x - this.anim.lampX, y - (lampY + 12)) < 44;
+        this.canvas.style.cursor = nearLamp ? 'grab' : 'pointer';
+      } else {
+        this.canvas.style.cursor = 'pointer';
+      }
+    });
+
+    const endPointer = (e) => {
+      const { x, y } = toCanvasCoords(e);
+      if (this.drag.active && this.drag.pointerId === e.pointerId) {
+        this.drag.active = false;
+        this.drag.pointerId = null;
+        this.drag.kind = null;
+        this.canvas.releasePointerCapture?.(e.pointerId);
+        if (this.drag.moved) {
+          sound.playSunChime();
+          return;
+        }
+      }
+      this.handleCanvasClick(x, y);
+    };
+
+    this.canvas.addEventListener('pointerup', endPointer);
+    this.canvas.addEventListener('pointercancel', () => {
+      this.drag.active = false;
+      this.drag.pointerId = null;
+      this.drag.kind = null;
+    });
+  }
+
+  applyLampDrag(canvasX, liveFeedback) {
+    const { plantZoneW } = this.getPlantZoneMetrics();
+    const minX = 64;
+    const maxX = Math.max(120, plantZoneW - 64);
+    const clampedX = clamp(canvasX, minX, maxX);
+    const norm = clamp((clampedX - minX) / Math.max(1, maxX - minX), 0, 1);
+    this.lab.lampNormX = lerp(0.14, 0.86, norm);
+    this.anim.lampX = clampedX;
+
+    const nextSide = norm < 0.34 ? 'left' : (norm > 0.66 ? 'right' : 'top');
+    const changedSide = this.lab.lightSide !== nextSide;
+    this.lab.lightSide = nextSide;
+    if (!this.lab.testedLightSides.includes(nextSide)) {
+      this.lab.testedLightSides.push(nextSide);
+    }
+    if (changedSide && liveFeedback) {
+      const info = computeStemBend(nextSide);
+      this.setFeedback(`🌻 已将太阳灯拖至「${info.label}」：${info.directionLabel}！`, 'normal');
+    }
+    this.syncUI();
+  }
+
   handleArrowShortcut(delta, e) {
     const scene = this.activeScene();
     if (scene === 'phototropism') {
@@ -389,7 +1213,13 @@ class PlantGreenhouseGame {
       const sides = ['left', 'top', 'right'];
       const idx = clamp(sides.indexOf(this.lab.lightSide) + delta, 0, 2);
       this.setLightSide(sides[idx]);
-    } else if (scene === 'photosynthesis') {
+    } else if (scene === 'diurnal') {
+      e.preventDefault();
+      this.lab.diurnalAuto = false;
+      this.lab.hourOfDay = (this.lab.hourOfDay + delta + 24) % 24;
+      sound.playClick();
+      this.syncUI();
+    } else if (scene === 'photosynthesis' || scene === 'stomata') {
       const cfg = this.currentConfig();
       const controls = cfg.controls || [];
       if (controls.includes('tempSlider') && !controls.includes('lightSlider')) {
@@ -402,7 +1232,7 @@ class PlantGreenhouseGame {
         this.lab.waterPct = clamp(this.lab.waterPct + delta * 5, 0, 100);
         sound.playWaterPour();
         this.syncUI();
-      } else if (controls.includes('lightSlider')) {
+      } else if (controls.includes('lightSlider') || this.isSandbox) {
         e.preventDefault();
         this.lab.lightPct = clamp(this.lab.lightPct + delta * 5, 0, 100);
         sound.playSunChime();
@@ -424,6 +1254,7 @@ class PlantGreenhouseGame {
   setLightSide(side) {
     if (!LIGHT_SIDES[side]) return;
     this.lab.lightSide = side;
+    this.lab.lampNormX = side === 'left' ? 0.2 : (side === 'right' ? 0.8 : 0.5);
     if (!this.lab.testedLightSides.includes(side)) {
       this.lab.testedLightSides.push(side);
     }
@@ -521,6 +1352,8 @@ class PlantGreenhouseGame {
     this.hintsUsed = 0;
     this.solved = false;
     this.o2Bubbles = [];
+    this.respParticles = [];
+    this.vaporParticles = [];
     this.microO2 = [];
     this.microInputs = [];
     this.pollenParticles = [];
@@ -553,6 +1386,8 @@ class PlantGreenhouseGame {
     this.lab = this.cloneState(SANDBOX_MODE.initialState);
     this.solved = false;
     this.o2Bubbles = [];
+    this.respParticles = [];
+    this.vaporParticles = [];
     this.microO2 = [];
     this.microInputs = [];
     this.pollenParticles = [];
@@ -563,11 +1398,50 @@ class PlantGreenhouseGame {
     this.elHintBtn.hidden = true;
     this.elHelperRow.classList.add('single');
 
-    this.setFeedback('🧪 自由实验台模式：切换三大实验台或点击上方快捷预设，尽情探索种子萌发与光合作用吧！', 'normal');
+    this.setFeedback('🧪 自由实验台模式：可在 6 大生态实验台间自由切换，体验 24h 昼夜光谱、气孔显微蒸腾与叶绿体工厂！', 'normal');
     this.renderNav();
     this.syncUI();
 
     if (announce) sound.speak('sandbox');
+  }
+
+  enterProBench(benchId) {
+    this.isSandbox = true;
+    const base = this.cloneState(SANDBOX_MODE.initialState);
+    base.sandboxBench = benchId;
+    if (benchId === 'diurnal') {
+      base.hourOfDay = 8;
+      base.diurnalAuto = true;
+      base.lightColor = 'white';
+      base.waterPct = 85;
+      base.co2Pct = 85;
+      base.tempC = 25;
+      base.stomataOpen = false;
+    } else if (benchId === 'stomata') {
+      base.lightPct = 90;
+      base.waterPct = 86;
+      base.co2Pct = 85;
+      base.tempC = 26;
+      base.stomataOpen = true;
+      base.microscopeOpen = false;
+    }
+    this.lab = base;
+    this.solved = false;
+    this.o2Bubbles = [];
+    this.respParticles = [];
+    this.vaporParticles = [];
+    this.elScienceCard.hidden = true;
+    this.elSubmitBtn.hidden = true;
+    this.elHintBtn.hidden = true;
+    this.elHelperRow.classList.add('single');
+
+    if (benchId === 'diurnal') {
+      this.setFeedback('🌗 24h 昼夜与光谱温室已启动！观察白天净释放 O₂、夜晚仅呼吸消耗 O₂，并切换白/红/蓝/绿光测试叶绿素光谱！', 'ok');
+    } else if (benchId === 'stomata') {
+      this.setFeedback('🔬 气孔显微与蒸腾实验台已启动！点击不同情境或调节水分与光照，看一对保卫细胞如何张开蒸腾或闭合保水！', 'ok');
+    }
+    this.renderNav();
+    this.syncUI();
   }
 
   renderNav() {
@@ -576,7 +1450,7 @@ class PlantGreenhouseGame {
 
     const activeChapter = this.isSandbox ? null : LEVELS[this.levelIdx].chapter;
 
-    // 篇章条 + 自由实验台
+    // 篇章条 + 2 个专业生命科学实验台直达 + 自由实验台
     this.elChapterStrip.innerHTML = '';
     for (const ch of CHAPTERS) {
       const btn = document.createElement('button');
@@ -591,9 +1465,29 @@ class PlantGreenhouseGame {
       this.elChapterStrip.appendChild(btn);
     }
 
+    const diurnalBtn = document.createElement('button');
+    diurnalBtn.type = 'button';
+    diurnalBtn.className = `chap-btn pro-tab${this.isSandbox && this.lab.sandboxBench === 'diurnal' ? ' active' : ''}`;
+    diurnalBtn.textContent = '🌗 24h昼夜与光谱';
+    diurnalBtn.addEventListener('click', () => {
+      sound.playSunChime();
+      this.enterProBench('diurnal');
+    });
+    this.elChapterStrip.appendChild(diurnalBtn);
+
+    const stomataBtn = document.createElement('button');
+    stomataBtn.type = 'button';
+    stomataBtn.className = `chap-btn pro-tab${this.isSandbox && this.lab.sandboxBench === 'stomata' ? ' active' : ''}`;
+    stomataBtn.textContent = '🔬 气孔显微视角';
+    stomataBtn.addEventListener('click', () => {
+      sound.playClick();
+      this.enterProBench('stomata');
+    });
+    this.elChapterStrip.appendChild(stomataBtn);
+
     const sbBtn = document.createElement('button');
     sbBtn.type = 'button';
-    sbBtn.className = `chap-btn sandbox-tab${this.isSandbox ? ' active' : ''}`;
+    sbBtn.className = `chap-btn sandbox-tab${this.isSandbox && this.lab.sandboxBench !== 'diurnal' && this.lab.sandboxBench !== 'stomata' ? ' active' : ''}`;
     sbBtn.textContent = '🧪 自由实验台';
     sbBtn.addEventListener('click', () => {
       sound.playClick();
@@ -619,14 +1513,22 @@ class PlantGreenhouseGame {
           if (st.waterPct !== undefined) this.lab.waterPct = st.waterPct;
           if (st.co2Pct !== undefined) this.lab.co2Pct = st.co2Pct;
           if (st.tempC !== undefined) this.lab.tempC = st.tempC;
-          if (st.lightSide !== undefined) this.lab.lightSide = st.lightSide;
+          if (st.lightColor !== undefined) this.lab.lightColor = st.lightColor;
+          if (st.hourOfDay !== undefined) this.lab.hourOfDay = st.hourOfDay;
+          if (st.diurnalAuto !== undefined) this.lab.diurnalAuto = st.diurnalAuto;
+          if (st.lightSide !== undefined) {
+            this.lab.lightSide = st.lightSide;
+            this.lab.lampNormX = st.lightSide === 'left' ? 0.2 : (st.lightSide === 'right' ? 0.8 : 0.5);
+          }
           if (st.microscopeOpen !== undefined) this.lab.microscopeOpen = st.microscopeOpen;
+          if (st.stomataOpen !== undefined) this.lab.stomataOpen = st.stomataOpen;
           if (st.activeSeed !== undefined) this.lab.activeSeed = st.activeSeed;
           if (st.dispersalMatches) this.lab.dispersalMatches = { ...st.dispersalMatches };
           if (st.sandboxBench === 'travel' && st.activeSeed) {
             this.triggerDispersal(st.activeSeed, SEED_DISPERSAL[st.activeSeed].method);
           }
           this.setFeedback(`🧪 ${preset.tip}`, 'ok');
+          this.renderNav();
           this.syncUI();
         });
         this.elLevelStrip.appendChild(btn);
@@ -655,61 +1557,186 @@ class PlantGreenhouseGame {
     const scene = this.activeScene();
     const controls = cfg.controls || [];
 
-    this.elQuestion.textContent = cfg.question;
-    this.elLevelTag.textContent = this.isSandbox ? '🧪 自由实验台' : `第 ${cfg.id} / ${LEVELS.length} 关`;
+    if (this.isSandbox && scene === 'diurnal') {
+      this.elQuestion.textContent = '🌗 24 小时昼夜循环与光谱温室：切换白/红/蓝/绿补光灯，拖动或自动运行 00:00→24:00 时钟，对比白天光合净释 O₂ 与夜晚呼吸耗 O₂ 释 CO₂！';
+    } else if (this.isSandbox && scene === 'stomata') {
+      this.elQuestion.textContent = '🔬 叶片气孔显微与蒸腾速率计：观察一对肾形保卫细胞如何在湿润晴天吸水张开吐出水蒸气，又如何在干旱或黑夜紧闭保水！';
+    } else {
+      this.elQuestion.textContent = cfg.question;
+    }
+
+    this.elLevelTag.textContent = this.isSandbox
+      ? (scene === 'diurnal' ? '🌗 24h昼夜光谱' : (scene === 'stomata' ? '🔬 气孔显微台' : '🧪 自由实验台'))
+      : `第 ${cfg.id} / ${LEVELS.length} 关`;
     this.elLevelTag.classList.toggle('sandbox', this.isSandbox);
 
-    // 显微镜切换按钮仅在光合场景展示
-    const showMicroBtn = scene === 'photosynthesis';
-    this.elMicroToggle.hidden = !showMicroBtn;
-    if (showMicroBtn) {
-      this.elMicroToggle.classList.toggle('active', this.lab.microscopeOpen);
-      this.elMicroToggle.setAttribute('aria-pressed', String(this.lab.microscopeOpen));
-      this.elMicroToggle.textContent = this.lab.microscopeOpen ? '🔬 叶绿体微观窗：开' : '🔬 叶绿体微观窗：关';
+    // 显微镜与气孔放大镜按钮
+    const showChloroBtn = scene === 'photosynthesis';
+    const showStomataBtn = scene === 'photosynthesis' || scene === 'diurnal';
+    this.elMicroToggle.hidden = !showChloroBtn;
+    this.elStomataToggle.hidden = !showStomataBtn;
+
+    if (showChloroBtn) {
+      this.elMicroToggle.classList.toggle('active', this.lab.microscopeOpen && !this.lab.stomataOpen);
+      this.elMicroToggle.setAttribute('aria-pressed', String(this.lab.microscopeOpen && !this.lab.stomataOpen));
+      this.elMicroToggle.textContent = (this.lab.microscopeOpen && !this.lab.stomataOpen) ? '🔬 叶绿体窗：开' : '🔬 叶绿体窗：关';
+    }
+    if (showStomataBtn) {
+      this.elStomataToggle.classList.toggle('active', this.lab.stomataOpen);
+      this.elStomataToggle.setAttribute('aria-pressed', String(this.lab.stomataOpen));
+      this.elStomataToggle.textContent = this.lab.stomataOpen ? '🔎 气孔显微：开' : '🔎 气孔显微：关';
+    }
+
+    // 画布交互提示条
+    if (scene === 'photosynthesis' || scene === 'diurnal' || scene === 'stomata') {
+      this.elCanvasDragHint.hidden = false;
+      this.elCanvasDragHint.textContent = '✋ 左右拖动顶部补光灯观察向光弯曲 · 点击叶片聚焦气孔显微';
+    } else if (scene === 'phototropism') {
+      this.elCanvasDragHint.hidden = false;
+      this.elCanvasDragHint.textContent = '✋ 直接左右拖动顶部太阳灯，看盆栽茎叶追光弯曲！';
+    } else {
+      this.elCanvasDragHint.hidden = true;
     }
 
     // 控制组可见性
     this.elCtrlSandboxBench.hidden = !this.isSandbox;
     const showGerm = scene === 'germination';
     const showPhoto = scene === 'photosynthesis';
-    const showLightSide = scene === 'phototropism' || (this.isSandbox && scene === 'photosynthesis');
+    const showDiurnal = scene === 'diurnal';
+    const showStomata = scene === 'stomata';
+    const showSpectrum = showDiurnal || (this.isSandbox && (showPhoto || showStomata));
+    const showStomataPresets = showStomata || (showPhoto && this.lab.stomataOpen);
+    const showLightSide = scene === 'phototropism' || (this.isSandbox && showPhoto);
     const showOrgans = scene === 'organs';
     const showBee = scene === 'pollination';
     const showDispersal = scene === 'dispersal';
     const showChoice = !this.isSandbox && controls.includes('choice') && Array.isArray(cfg.choices);
 
     this.elCtrlGermination.hidden = !showGerm;
-    this.elCtrlLight.hidden = !(showPhoto && (this.isSandbox || controls.includes('lightSlider')));
-    this.elCtrlWater.hidden = !(showPhoto && (this.isSandbox || controls.includes('waterSlider')));
-    this.elCtrlCo2.hidden = !(showPhoto && (this.isSandbox || controls.includes('co2Slider')));
-    this.elCtrlTemp.hidden = !(showPhoto && (this.isSandbox || controls.includes('tempSlider')));
+    this.elCtrlDiurnal.hidden = !showDiurnal;
+    this.elCtrlSpectrum.hidden = !showSpectrum;
+    this.elCtrlStomataPresets.hidden = !showStomataPresets;
+
+    this.elCtrlLight.hidden = !((showPhoto && (this.isSandbox || controls.includes('lightSlider'))) || showStomata);
+    this.elCtrlWater.hidden = !((showPhoto && (this.isSandbox || controls.includes('waterSlider'))) || showDiurnal || showStomata);
+    this.elCtrlCo2.hidden = !((showPhoto && (this.isSandbox || controls.includes('co2Slider'))) || showDiurnal);
+    this.elCtrlTemp.hidden = !((showPhoto && (this.isSandbox || controls.includes('tempSlider'))) || showDiurnal || showStomata);
+
     this.elCtrlLightSide.hidden = !showLightSide;
     this.elCtrlOrgans.hidden = !showOrgans;
     this.elCtrlBee.hidden = !showBee;
     this.elCtrlDispersal.hidden = !showDispersal;
     this.elCtrlChoice.hidden = !showChoice;
-    this.elSandboxTele.hidden = !(this.isSandbox && scene === 'photosynthesis');
+
+    // 高对比度 OLED 仪表盘在所有光合/昼夜/气孔/向光场景均显示
+    const showOledTele = showPhoto || showDiurnal || showStomata || scene === 'phototropism';
+    this.elSandboxTele.hidden = !showOledTele;
 
     if (this.isSandbox) {
-      const benchNames = {
-        germination: '双杯萌发台',
-        photosynthesis: '光合叶绿体温室',
-        pollination: '蜜蜂授粉实验台',
-        travel: '种子旅行实验台',
-      };
-      this.elSandboxBenchVal.textContent = benchNames[this.lab.sandboxBench] || '光合温室';
+      this.elSandboxBenchVal.textContent = BENCH_NAMES[this.lab.sandboxBench] || '光合温室';
       this.elBenchBtns.forEach((b) => b.classList.toggle('active', b.dataset.bench === this.lab.sandboxBench));
     }
 
     if (showGerm) this.renderGerminationControls(controls);
-    if (showPhoto) this.syncPhotoControls();
+    if (showDiurnal) this.syncDiurnalControls();
+    if (showSpectrum) this.syncSpectrumControls();
+    if (showStomataPresets) this.syncStomataControls();
+    if (showPhoto || showDiurnal || showStomata) this.syncPhotoControls();
     if (showLightSide) this.syncLightSideControls();
     if (showOrgans) this.renderOrganControls();
     if (showBee) this.syncBeeControls();
     if (showDispersal) this.renderDispersalControls();
     if (showChoice) this.renderChoiceControls(cfg.choices);
+    if (showOledTele) this.syncOledTelemetry();
 
     this.syncStageBadges(scene);
+    this.syncGuideTab();
+    this.updatePoeForCurrentContext();
+    this.updateLiveCharts();
+    this.probe?.refresh();
+  }
+
+  syncDiurnalControls() {
+    const snap = this.getPhysiologySnapshot();
+    const d = snap.diurnal;
+    this.elHourSlider.value = String(this.lab.hourOfDay);
+    const icon = d.isDaytime ? '☀️' : '🌙';
+    this.elHourVal.textContent = `${icon} ${d.timeLabel} · 光强 ${d.solarPct}%`;
+    this.elDiurnalPhaseLine.textContent = d.phaseLabel;
+    this.elDiurnalAutoBtn.classList.toggle('active', this.lab.diurnalAuto);
+    this.elDiurnalAutoBtn.setAttribute('aria-pressed', String(this.lab.diurnalAuto));
+    this.elDiurnalAutoBtn.textContent = this.lab.diurnalAuto ? '⏱ 自动走时：开' : '⏱ 自动走时：关';
+  }
+
+  syncSpectrumControls() {
+    const spec = computeActionSpectrumRate(this.lab.lightColor);
+    this.elSpectrumVal.textContent = `${spec.shortLabel} · 效率 ${spec.ratePct}%`;
+    this.elSpectrumNote.textContent = `${spec.emoji} ${spec.note}`;
+    this.elSpectrumBtns.forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.color === this.lab.lightColor);
+    });
+  }
+
+  syncStomataControls() {
+    const snap = this.getPhysiologySnapshot();
+    const tr = snap.transp;
+    this.elStomataStatusVal.textContent = `${tr.statusLabel.split(' · ')[0]} · ${tr.aperturePct}%`;
+    this.elStomataNoteLine.textContent = `🔬 ${tr.guardCellNote}（蒸腾速率 ${tr.transpirationMlPerHr.toFixed(1)} mL/h）`;
+  }
+
+  syncOledTelemetry() {
+    const snap = this.getPhysiologySnapshot();
+    const netO2 = snap.netO2;
+    const netCO2 = snap.netCO2Absorb;
+
+    this.elTeleO2.textContent = `${formatSigned(netO2)} μmol`;
+    this.elTeleO2.className = `tele-v ${netO2 > 0.3 ? 'blue' : (netO2 < -0.3 ? 'red' : 'amber')}`;
+
+    this.elTeleCo2.textContent = `${formatSigned(netCO2)} μmol`;
+    this.elTeleCo2.className = `tele-v ${netCO2 > 0.3 ? 'green' : (netCO2 < -0.3 ? 'orange' : 'amber')}`;
+
+    this.elTeleSpectrum.textContent = `${snap.spectrum.shortLabel}`;
+    this.elTeleSpectrum.className = `tele-v ${snap.spectrum.id === 'green' ? 'red' : 'amber'}`;
+
+    this.elTeleTransp.textContent = `${snap.transp.transpirationMlPerHr.toFixed(1)} mL/h`;
+    this.elTeleTransp.className = `tele-v ${snap.transp.aperturePct >= 50 ? 'cyan' : 'amber'}`;
+
+    const shortStomata = snap.transp.aperturePct >= 65 ? '大开' : (snap.transp.aperturePct >= 25 ? '半开' : '闭合');
+    this.elTeleStomata.textContent = `${snap.transp.aperturePct}% · ${shortStomata}`;
+    this.elTeleStomata.className = `tele-v ${snap.transp.aperturePct >= 65 ? 'teal' : (snap.transp.aperturePct < 20 ? 'red' : 'amber')}`;
+
+    const limText = LIMIT_LABELS[snap.photo.limitingFactor] || '无短板';
+    this.elTeleRate.textContent = `${snap.photo.ratePct}% · ${limText.split(' · ')[0]}`;
+    this.elTeleRate.className = `tele-v ${snap.photo.ratePct >= 70 ? 'green' : (snap.photo.ratePct >= 30 ? 'amber' : 'red')}`;
+  }
+
+  syncGuideTab() {
+    const snap = this.getPhysiologySnapshot();
+    const tr = snap.transp;
+    if (this.elGuideApertureVal) this.elGuideApertureVal.textContent = `${tr.aperturePct}%`;
+    if (this.elGuideTurgorVal) this.elGuideTurgorVal.textContent = `${tr.turgorPct}%`;
+    if (this.elGuideTranspVal) this.elGuideTranspVal.textContent = `${tr.transpirationMlPerHr.toFixed(1)} mL/h`;
+    if (this.elGuideStomataDesc) this.elGuideStomataDesc.textContent = `${tr.statusLabel}：${tr.guardCellNote}`;
+
+    if (this.elGuideScienceList) {
+      const unlocked = LEVELS.filter((lv) => (this.progress[lv.id] || 0) > 0);
+      this.workbench?.setGuideBadge(unlocked.length);
+      if (unlocked.length === 0) {
+        this.elGuideScienceList.innerHTML = '<div class="guide-empty">完成任意关卡后，对应的植物生命科学原理卡将自动收录在这里，方便随时复盘！</div>';
+      } else {
+        this.elGuideScienceList.innerHTML = '';
+        for (const lv of unlocked) {
+          const item = document.createElement('div');
+          item.className = 'guide-unlocked-card';
+          item.innerHTML = `
+            <div class="guide-unlocked-head">第 ${lv.id} 关 · ${lv.scienceCard.title}</div>
+            <div class="guide-unlocked-body">${lv.scienceCard.body}</div>
+            <div class="guide-unlocked-formula">${lv.scienceCard.formula}</div>
+          `;
+          this.elGuideScienceList.appendChild(item);
+        }
+      }
+    }
   }
 
   renderGerminationControls(controls) {
@@ -877,14 +1904,6 @@ class PlantGreenhouseGame {
     this.elTempSlider.value = String(this.lab.tempC);
     const tempEmoji = this.lab.tempC < 10 ? '❄️' : (this.lab.tempC > 38 ? '🔥' : '🌤️');
     this.elTempVal.textContent = `${tempEmoji} ${this.lab.tempC}℃`;
-
-    if (this.isSandbox) {
-      const photo = computePhotosynthesis(this.lab);
-      this.elTeleRate.textContent = `${photo.ratePct}%`;
-      this.elTeleO2.textContent = `${photo.o2BubblesPerSec.toFixed(1)} 泡/秒`;
-      this.elTeleGlucose.textContent = `${photo.glucoseRate.toFixed(2)} /分`;
-      this.elTeleLimit.textContent = LIMIT_LABELS[photo.limitingFactor] || '无短板';
-    }
   }
 
   syncLightSideControls() {
@@ -1028,15 +2047,38 @@ class PlantGreenhouseGame {
         ? `🔬 单一变量：${GERMINATION_VAR_LABELS[diffs[0]]}`
         : `🔬 差异变量：${diffs.length} 项`;
       this.elBadge3.className = `status-pill ${diffs.length === 1 ? 'teal-pill' : 'state-bad'}`;
+    } else if (scene === 'diurnal') {
+      const snap = this.getPhysiologySnapshot();
+      const d = snap.diurnal;
+      this.elBadge1.textContent = `🕒 ${d.timeLabel} · ${d.isDaytime ? '☀️白天' : '🌙夜晚'}`;
+      this.elBadge1.className = `status-pill ${d.isDaytime ? 'warm-pill' : 'state-idle'}`;
+
+      this.elBadge2.textContent = `🫧 净 O₂ ${formatSigned(d.netO2Release)} μmol`;
+      this.elBadge2.className = `status-pill ${d.netO2Release > 0.3 ? 'state-good' : (d.netO2Release < -0.3 ? 'state-bad' : 'state-warn')}`;
+
+      this.elBadge3.textContent = `${snap.spectrum.emoji} ${snap.spectrum.shortLabel} (${snap.spectrum.ratePct}%)`;
+      this.elBadge3.className = `status-pill ${snap.spectrum.id === 'green' ? 'state-warn' : 'teal-pill'}`;
+    } else if (scene === 'stomata') {
+      const snap = this.getPhysiologySnapshot();
+      const tr = snap.transp;
+      this.elBadge1.textContent = `🔬 气孔开度 ${tr.aperturePct}%`;
+      this.elBadge1.className = `status-pill ${tr.aperturePct >= 65 ? 'state-good' : (tr.aperturePct < 20 ? 'state-bad' : 'state-warn')}`;
+
+      this.elBadge2.textContent = `💧 蒸腾 ${tr.transpirationMlPerHr.toFixed(1)} mL/h`;
+      this.elBadge2.className = 'status-pill teal-pill';
+
+      this.elBadge3.textContent = `🌿 ${tr.statusLabel.split(' · ')[0]}`;
+      this.elBadge3.className = `status-pill ${tr.aperturePct >= 65 ? 'state-good' : 'warm-pill'}`;
     } else if (scene === 'photosynthesis') {
-      const photo = computePhotosynthesis(this.lab);
+      const snap = this.getPhysiologySnapshot();
+      const photo = snap.photo;
       this.elBadge1.textContent = `⚡ 光合速率 ${photo.ratePct}%`;
       this.elBadge1.className = `status-pill ${photo.ratePct >= 70 ? 'state-good' : (photo.ratePct >= 30 ? 'state-warn' : 'state-bad')}`;
 
-      this.elBadge2.textContent = `🫧 氧气 ${photo.o2BubblesPerSec.toFixed(1)} 泡/秒`;
+      this.elBadge2.textContent = `🫧 O₂ ${photo.o2BubblesPerSec.toFixed(1)} 泡/秒`;
       this.elBadge2.className = 'status-pill teal-pill';
 
-      this.elBadge3.textContent = `🔍 ${LIMIT_LABELS[photo.limitingFactor]}`;
+      this.elBadge3.textContent = `🔍 ${LIMIT_LABELS[photo.limitingFactor] || '无短板'}`;
       this.elBadge3.className = `status-pill ${photo.limitingFactor === 'none' ? 'state-good' : 'warm-pill'}`;
     } else if (scene === 'phototropism') {
       const info = computeStemBend(this.lab.lightSide);
@@ -1080,7 +2122,6 @@ class PlantGreenhouseGame {
     if (kind === 'ok') this.elFeedback.classList.add('ok');
     else if (kind === 'warn') this.elFeedback.classList.add('warn');
     else if (kind === 'err') {
-      // 重触发轻微抖动
       void this.elFeedback.offsetWidth;
       this.elFeedback.classList.add('err');
     }
@@ -1105,12 +2146,19 @@ class PlantGreenhouseGame {
       }
       this.setFeedback(`🎉 ${res.feedback}（获得 ${'⭐'.repeat(stars)}）`, 'ok');
 
+      // 揭示本关 POE 假设验证结果
+      const poe = POE_PREDICTIONS[level.id];
+      if (poe) {
+        this.predictGate?.reveal(poe.correctId, poe.explain);
+      }
+
       this.elScienceTitle.textContent = level.scienceCard.title;
       this.elScienceBody.textContent = level.scienceCard.body;
       this.elScienceFormula.textContent = level.scienceCard.formula;
       this.elNextBtn.textContent = this.levelIdx < LEVELS.length - 1 ? '下一关 ➔' : '进入自由实验台 🧪';
       this.elScienceCard.hidden = false;
       this.renderNav();
+      this.syncGuideTab();
     } else {
       this.wrongAttempts++;
       sound.playWrong();
@@ -1133,33 +2181,45 @@ class PlantGreenhouseGame {
   handleReset() {
     sound.playClick();
     if (this.isSandbox) {
-      this.lab = this.cloneState(SANDBOX_MODE.initialState);
-      this.anim.dispersal = null;
-      this.setFeedback('↺ 自由实验台已恢复初始状态！', 'normal');
-      this.syncUI();
+      const prevBench = this.lab.sandboxBench;
+      if (prevBench === 'diurnal' || prevBench === 'stomata') {
+        this.enterProBench(prevBench);
+      } else {
+        this.lab = this.cloneState(SANDBOX_MODE.initialState);
+        this.anim.dispersal = null;
+        this.setFeedback('↺ 自由实验台已恢复初始状态！', 'normal');
+        this.syncUI();
+      }
     } else {
       this.loadLevel(this.levelIdx, false);
     }
   }
 
-  // ==================== 60fps 动画循环 ====================
+  // ==================== 60fps 仿真时间与动画循环 ====================
 
   startLoop() {
     const tick = (now) => {
       if (!this.lastFrame) this.lastFrame = now;
-      const dt = Math.min(0.05, (now - this.lastFrame) / 1000);
+      const rawDt = Math.min(0.05, (now - this.lastFrame) / 1000);
       this.lastFrame = now;
-      this.update(dt);
+      const effDt = this.timeCtrl ? this.timeCtrl.effectiveDt(rawDt) : rawDt;
+      if (effDt > 0) {
+        this.stepSimulation(effDt, false);
+      }
       this.render();
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
   }
 
-  update(dt) {
-    this.time += this.reducedMotion ? dt * 0.2 : dt;
+  stepSimulation(dt, isSingleStep = false) {
+    this.time += this.reducedMotion ? dt * 0.25 : dt;
     const scene = this.activeScene();
     const k = this.reducedMotion ? 1 : Math.min(1, dt * 6.5);
+
+    if (this.anim.leafFlashTimer > 0) {
+      this.anim.leafFlashTimer = Math.max(0, this.anim.leafFlashTimer - dt);
+    }
 
     if (scene === 'germination') {
       const targetA = evaluateGerminationCup(this.lab.cupA).sproutHeightMm;
@@ -1168,52 +2228,125 @@ class PlantGreenhouseGame {
       this.anim.sproutB = lerp(this.anim.sproutB, targetB, k);
     }
 
-    if (scene === 'photosynthesis' || scene === 'phototropism') {
-      const photo = scene === 'photosynthesis'
-        ? computePhotosynthesis(this.lab)
-        : { ratePct: 82, o2BubblesPerSec: 8, growthStage: 3 };
-      const targetGrowth = clamp(0.18 + (photo.ratePct / 100) * 0.88, 0.16, 1.06);
-      this.anim.plantGrowth = lerp(this.anim.plantGrowth, targetGrowth, k * 0.7);
+    // 24h 昼夜时钟自动推进（受 TimeController 倍速与暂停控制！）
+    if (scene === 'diurnal' && this.lab.diurnalAuto) {
+      const hoursPerSec = isSingleStep ? 6 : 1.15;
+      this.lab.hourOfDay = (this.lab.hourOfDay + dt * hoursPerSec) % 24;
+      this.chartSyncAccum += dt;
+      if (this.chartSyncAccum >= 0.18 || isSingleStep) {
+        this.chartSyncAccum = 0;
+        this.syncDiurnalControls();
+        this.syncOledTelemetry();
+        this.syncStageBadges('diurnal');
+        this.syncGuideTab();
+        if (this.workbench?.getTab() === 'data') {
+          this.updateLiveCharts();
+        }
+        if (this.probe?.isEnabled()) {
+          this.probe.refresh();
+        }
+        if (this.lab.hourOfDay >= 21.5 || this.lab.hourOfDay <= 3.5) {
+          this.maybeRevealSandboxPoe('diurnal');
+        }
+      }
+    }
 
-      const bendInfo = computeStemBend(scene === 'phototropism' || this.isSandbox ? this.lab.lightSide : 'top');
-      this.anim.stemBend = lerp(this.anim.stemBend, bendInfo.bendNormalized, k * 0.65);
+    if (scene === 'photosynthesis' || scene === 'phototropism' || scene === 'diurnal' || scene === 'stomata') {
+      const snap = this.getPhysiologySnapshot();
+      const photo = snap.photo;
+      const transp = snap.transp;
 
-      const centerW = scene === 'photosynthesis' && this.lab.microscopeOpen ? 360 : W;
-      const targetLampX = bendInfo.id === 'left'
-        ? centerW * 0.22
-        : (bendInfo.id === 'right' ? centerW * 0.78 : centerW * 0.5);
-      this.anim.lampX = lerp(this.anim.lampX, targetLampX, k);
+      const targetGrowth = scene === 'phototropism'
+        ? 0.85
+        : clamp(0.2 + (photo.ratePct / 100) * 0.85, 0.18, 1.05);
+      this.anim.plantGrowth = lerp(this.anim.plantGrowth, targetGrowth, k * 0.65);
 
-      // 氧气气泡生成与上浮
-      if (scene === 'photosynthesis' && !this.reducedMotion) {
-        this.bubbleAccum += photo.o2BubblesPerSec * dt;
-        const maxSpawn = 3;
-        let spawned = 0;
-        while (this.bubbleAccum >= 1 && spawned < maxSpawn) {
-          this.bubbleAccum -= 1;
-          spawned++;
-          const plantCenterX = this.lab.microscopeOpen ? 185 : 320;
-          this.o2Bubbles.push({
-            x: plantCenterX + (Math.random() - 0.5) * 90,
-            y: 235 - this.anim.plantGrowth * 95 + (Math.random() - 0.5) * 40,
-            vy: 28 + Math.random() * 24,
-            r: 3 + Math.random() * 3.2,
-            phase: Math.random() * Math.PI * 2,
-            life: 2.2,
-          });
-          if (this.lab.microscopeOpen) {
-            this.microO2.push({
-              x: 495 + (Math.random() - 0.5) * 76,
-              y: 168 + (Math.random() - 0.5) * 28,
-              vy: 36 + Math.random() * 26,
-              r: 3.5 + Math.random() * 3.5,
+      // 连续向光弯曲（支持直接拖拽太阳灯平滑响应！）
+      const targetBend = clamp((this.lab.lampNormX - 0.5) * 2.75, -1, 1);
+      this.anim.stemBend = lerp(this.anim.stemBend, targetBend, k * 0.7);
+
+      const { plantZoneW, plantCenterX } = this.getPlantZoneMetrics();
+      const targetLampX = clamp(this.lab.lampNormX * plantZoneW, 64, plantZoneW - 64);
+      if (!this.drag.active) {
+        this.anim.lampX = lerp(this.anim.lampX, targetLampX, k);
+      }
+
+      // 气孔开度与蒸腾计水柱推进
+      this.anim.stomataAperture = lerp(this.anim.stomataAperture, transp.apertureNorm, k * 0.8);
+      this.anim.potometerPhase = (this.anim.potometerPhase + dt * (transp.transpirationMlPerHr / 24)) % 1;
+
+      if (!this.reducedMotion) {
+        // 白天/有光合作用时产生 O2 气泡
+        const o2SpawnRate = scene === 'diurnal'
+          ? Math.max(0, snap.diurnal.netO2Release) * 0.95
+          : photo.o2BubblesPerSec;
+        if (o2SpawnRate > 0.2 && scene !== 'phototropism') {
+          this.bubbleAccum += o2SpawnRate * dt;
+          let spawned = 0;
+          while (this.bubbleAccum >= 1 && spawned < 3) {
+            this.bubbleAccum -= 1;
+            spawned++;
+            this.o2Bubbles.push({
+              x: plantCenterX + (Math.random() - 0.5) * 86,
+              y: 235 - this.anim.plantGrowth * 95 + (Math.random() - 0.5) * 38,
+              vy: 28 + Math.random() * 24,
+              r: 3 + Math.random() * 3.2,
               phase: Math.random() * Math.PI * 2,
-              life: 1.9,
+              life: 2.2,
+            });
+            if (scene === 'photosynthesis' && this.lab.microscopeOpen && !this.lab.stomataOpen) {
+              this.microO2.push({
+                x: 495 + (Math.random() - 0.5) * 76,
+                y: 168 + (Math.random() - 0.5) * 28,
+                vy: 36 + Math.random() * 26,
+                r: 3.5 + Math.random() * 3.5,
+                phase: Math.random() * Math.PI * 2,
+                life: 1.9,
+              });
+            }
+          }
+        }
+
+        // 夜晚仅呼吸作用（或光合<呼吸）时，叶片释放 CO2 粒子
+        if (scene === 'diurnal' && snap.diurnal.netO2Release < -0.3) {
+          this.respAccum += Math.abs(snap.diurnal.netO2Release) * 1.4 * dt;
+          while (this.respAccum >= 1) {
+            this.respAccum -= 1;
+            this.respParticles.push({
+              x: plantCenterX + (Math.random() - 0.5) * 82,
+              y: 220 - this.anim.plantGrowth * 78 + (Math.random() - 0.5) * 30,
+              vy: 20 + Math.random() * 18,
+              r: 3.2 + Math.random() * 2.2,
+              phase: Math.random() * Math.PI * 2,
+              life: 2.3,
             });
           }
         }
-        // 微观窗原料粒子（水 + CO2）
-        if (this.lab.microscopeOpen && Math.random() < dt * 7) {
+
+        // 气孔显微水蒸气蒸腾粒子 + 气体交换微粒
+        const showStomataView = scene === 'stomata' || this.lab.stomataOpen;
+        if (showStomataView && transp.vaporParticlesPerSec > 0.3) {
+          this.vaporAccum += transp.vaporParticlesPerSec * dt;
+          let spawned = 0;
+          while (this.vaporAccum >= 1 && spawned < 3) {
+            this.vaporAccum -= 1;
+            spawned++;
+            const kind = Math.random() < 0.65 ? 'h2o' : (snap.netO2 >= 0 ? 'o2' : 'co2');
+            this.vaporParticles.push({
+              kind,
+              x: (Math.random() - 0.5) * 18,
+              y: (Math.random() - 0.5) * 10,
+              vx: (Math.random() - 0.5) * 26,
+              vy: -(24 + Math.random() * 32),
+              r: kind === 'h2o' ? 3 + Math.random() * 2.5 : 3.6,
+              life: 1.5,
+              maxLife: 1.5,
+            });
+          }
+        }
+
+        // 叶绿体微观窗原料粒子（水 + CO2）
+        if (scene === 'photosynthesis' && this.lab.microscopeOpen && !this.lab.stomataOpen && Math.random() < dt * 7) {
           if (this.lab.waterPct > 8) {
             this.microInputs.push({
               kind: 'h2o',
@@ -1234,13 +2367,27 @@ class PlantGreenhouseGame {
       }
     }
 
-    // 更新氧气气泡
+    // 更新气泡与粒子
     for (let i = this.o2Bubbles.length - 1; i >= 0; i--) {
       const b = this.o2Bubbles[i];
       b.y -= b.vy * dt;
       b.x += Math.sin(this.time * 4 + b.phase) * 14 * dt;
       b.life -= dt;
       if (b.life <= 0 || b.y < 32) this.o2Bubbles.splice(i, 1);
+    }
+    for (let i = this.respParticles.length - 1; i >= 0; i--) {
+      const p = this.respParticles[i];
+      p.y -= p.vy * dt;
+      p.x += Math.cos(this.time * 3.5 + p.phase) * 15 * dt;
+      p.life -= dt;
+      if (p.life <= 0 || p.y < 34) this.respParticles.splice(i, 1);
+    }
+    for (let i = this.vaporParticles.length - 1; i >= 0; i--) {
+      const v = this.vaporParticles[i];
+      v.x += v.vx * dt;
+      v.y += v.vy * dt;
+      v.life -= dt;
+      if (v.life <= 0) this.vaporParticles.splice(i, 1);
     }
     for (let i = this.microO2.length - 1; i >= 0; i--) {
       const b = this.microO2[i];
@@ -1293,34 +2440,65 @@ class PlantGreenhouseGame {
 
     const scene = this.activeScene();
     if (scene === 'germination') {
-      this.drawGreenhouseBackdrop(25, 80);
+      this.drawGreenhouseBackdrop(25, 80, 'white');
       this.drawGerminationScene();
     } else if (scene === 'photosynthesis') {
-      this.drawGreenhouseBackdrop(this.lab.tempC, this.lab.lightPct);
+      this.drawGreenhouseBackdrop(this.lab.tempC, this.lab.lightPct, this.lab.lightColor);
       this.drawPhotosynthesisScene();
+    } else if (scene === 'diurnal') {
+      this.drawDiurnalScene();
+    } else if (scene === 'stomata') {
+      this.drawGreenhouseBackdrop(this.lab.tempC, this.lab.lightPct, this.lab.lightColor);
+      this.drawStomataScene();
     } else if (scene === 'phototropism') {
-      this.drawGreenhouseBackdrop(25, 90);
+      this.drawGreenhouseBackdrop(25, 90, 'white');
       this.drawPhototropismScene();
     } else if (scene === 'organs') {
-      this.drawGreenhouseBackdrop(25, 88);
+      this.drawGreenhouseBackdrop(25, 88, 'white');
       this.drawOrgansScene();
     } else if (scene === 'pollination') {
-      this.drawGreenhouseBackdrop(26, 92);
+      this.drawGreenhouseBackdrop(26, 92, 'white');
       this.drawPollinationScene();
     } else if (scene === 'dispersal') {
       this.drawDispersalScene();
     }
+
+    // 定格对照浮标（当点击 TimeController「📌 定格对照曲线」时展示）
+    if (this.snapshot && (scene === 'photosynthesis' || scene === 'diurnal' || scene === 'stomata')) {
+      this.drawSnapshotOverlay();
+    }
   }
 
-  drawGreenhouseBackdrop(tempC, lightPct) {
+  drawSnapshotOverlay() {
+    const ctx = this.ctx;
+    const s = this.snapshot;
+    ctx.save();
+    roundRectPath(ctx, 326, 340, 304, 30, 9);
+    ctx.fillStyle = 'rgba(15, 28, 46, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = '#fde68a';
+    ctx.font = 'bold 10.5px ui-monospace, Menlo, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(
+      `📌 对照[${s.label}] 净O₂ ${formatSigned(s.netO2)} · 气孔${s.aperturePct}%`,
+      335,
+      359,
+    );
+    ctx.restore();
+  }
+
+  drawGreenhouseBackdrop(tempC, lightPct, lightColor = 'white') {
     const ctx = this.ctx;
     const brightness = clamp(lightPct / 100, 0.1, 1);
 
     // 玻璃房窗外天空渐变（随光照与温度变色）
     const sky = ctx.createLinearGradient(0, 0, 0, 330);
     if (lightPct < 15) {
-      sky.addColorStop(0, '#1e293b');
-      sky.addColorStop(1, '#334155');
+      sky.addColorStop(0, '#0f172a');
+      sky.addColorStop(1, '#1e293b');
     } else if (tempC < 10) {
       sky.addColorStop(0, '#bae6fd');
       sky.addColorStop(1, '#e0f2fe');
@@ -1335,9 +2513,21 @@ class PlantGreenhouseGame {
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, W, H);
 
+    // 单色光谱滤镜氛围（红/蓝/绿补光灯染色）
+    if (lightColor !== 'white' && lightPct > 10) {
+      const spec = computeActionSpectrumRate(lightColor);
+      ctx.fillStyle = `rgba(${spec.beamRgb}, ${(lightPct / 100) * 0.16})`;
+      ctx.fillRect(0, 0, W, 330);
+    }
+
     // 玻璃温室穹顶框架肋条
+    this.drawGreenhouseFrame(lightPct < 15, tempC);
+  }
+
+  drawGreenhouseFrame(isDarkSky, tempC) {
+    const ctx = this.ctx;
     ctx.save();
-    ctx.strokeStyle = lightPct < 15 ? 'rgba(148, 163, 184, 0.35)' : 'rgba(21, 128, 61, 0.2)';
+    ctx.strokeStyle = isDarkSky ? 'rgba(148, 163, 184, 0.3)' : 'rgba(21, 128, 61, 0.18)';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(0, 48);
@@ -1352,7 +2542,7 @@ class PlantGreenhouseGame {
     }
 
     // 玻璃反光斜纹
-    ctx.fillStyle = lightPct < 15 ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.22)';
+    ctx.fillStyle = isDarkSky ? 'rgba(255,255,255,0.035)' : 'rgba(255,255,255,0.22)';
     for (let i = 0; i < 3; i++) {
       const gx = 55 + i * 210;
       ctx.beginPath();
@@ -1374,7 +2564,7 @@ class PlantGreenhouseGame {
         ctx.fillText('❄️', sx, sy + 20);
       }
     } else if (tempC > 38) {
-      ctx.strokeStyle = 'rgba(234, 88, 12, 0.25)';
+      ctx.strokeStyle = 'rgba(234, 88, 12, 0.26)';
       ctx.lineWidth = 2;
       for (let i = 0; i < 5; i++) {
         const hx = 70 + i * 125;
@@ -1389,7 +2579,7 @@ class PlantGreenhouseGame {
     }
     ctx.restore();
 
-    // 木质实验台面
+    // 专业实验台台面
     const bench = ctx.createLinearGradient(0, 326, 0, H);
     bench.addColorStop(0, '#d6b081');
     bench.addColorStop(0.18, '#b98b55');
@@ -1433,11 +2623,9 @@ class PlantGreenhouseGame {
       ctx.fillText(`⚠️ 同时改变了 ${diffCheck.changedVariables.length} 项（${names}），违背单一变量原则！`, W / 2, 34);
     }
 
-    // 绘制 A 杯与 B 杯
     this.drawSingleGerminationCup(170, 145, 'A 号杯', cupA, evalA, this.anim.sproutA, '#16a34a');
     this.drawSingleGerminationCup(470, 145, 'B 号杯', cupB, evalB, this.anim.sproutB, '#2563eb');
 
-    // 中央 VS 对比徽章
     ctx.save();
     ctx.beginPath();
     ctx.arc(W / 2, 226, 22, 0, Math.PI * 2);
@@ -1460,7 +2648,6 @@ class PlantGreenhouseGame {
     const leftX = cx - cupW / 2;
     const bottomY = topY + cupH;
 
-    // 1. 光照太阳光线（放在杯子后方/上方）
     if (cup.light) {
       ctx.save();
       const grad = ctx.createRadialGradient(cx, topY - 46, 6, cx, topY - 46, 75);
@@ -1472,7 +2659,6 @@ class PlantGreenhouseGame {
       ctx.arc(cx, topY - 46, 75, 0, Math.PI * 2);
       ctx.fill();
 
-      // 太阳圆盘
       ctx.beginPath();
       ctx.arc(cx, topY - 46, 15, 0, Math.PI * 2);
       ctx.fillStyle = '#facc15';
@@ -1481,7 +2667,6 @@ class PlantGreenhouseGame {
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      // 光束锥
       ctx.fillStyle = 'rgba(254, 240, 138, 0.24)';
       ctx.beginPath();
       ctx.moveTo(cx - 16, topY - 32);
@@ -1492,7 +2677,6 @@ class PlantGreenhouseGame {
       ctx.fill();
       ctx.restore();
     } else {
-      // 黑暗遮光罩提示图标
       ctx.save();
       roundRectPath(ctx, cx - 54, topY - 62, 108, 24, 12);
       ctx.fillStyle = '#1e293b';
@@ -1504,14 +2688,12 @@ class PlantGreenhouseGame {
       ctx.restore();
     }
 
-    // 2. 玻璃杯内部背景（黑暗罩时偏深色带透视窗）
     ctx.save();
     roundRectPath(ctx, leftX, topY, cupW, cupH, 16);
     ctx.fillStyle = cup.light ? 'rgba(255, 255, 255, 0.72)' : 'rgba(15, 23, 42, 0.82)';
     ctx.fill();
     ctx.clip();
 
-    // 水分状态渲染
     if (cup.water === 'dry') {
       ctx.fillStyle = '#e7e5e4';
       ctx.fillRect(leftX, bottomY - 26, cupW, 26);
@@ -1529,7 +2711,6 @@ class PlantGreenhouseGame {
       ctx.textAlign = 'center';
       ctx.fillText('湿润棉纸', cx, bottomY - 8);
     } else if (cup.water === 'flooded') {
-      // 全淹没高位水体
       const waterTop = topY + 52;
       const wg = ctx.createLinearGradient(0, waterTop, 0, bottomY);
       wg.addColorStop(0, 'rgba(56, 189, 248, 0.62)');
@@ -1537,7 +2718,6 @@ class PlantGreenhouseGame {
       ctx.fillStyle = wg;
       ctx.fillRect(leftX, waterTop, cupW, bottomY - waterTop);
 
-      // 水面波纹
       ctx.strokeStyle = '#e0f2fe';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
@@ -1554,7 +2734,6 @@ class PlantGreenhouseGame {
       ctx.fillText('🌊 水淹没顶 · 隔绝空气', cx, waterTop + 22);
     }
 
-    // 3. 四颗绿豆 + 实时萌发根芽
     const beanPositions = [cx - 42, cx - 14, cx + 14, cx + 42];
     const beanBaseY = bottomY - 31;
     const growthRatio = clamp(animHeightMm / 42, 0, 1);
@@ -1563,14 +2742,12 @@ class PlantGreenhouseGame {
       const bx = beanPositions[i];
       const by = beanBaseY + (i % 2 === 0 ? 1 : -1);
 
-      // 萌发后的白根与弯茎子叶
       if (growthRatio > 0.03) {
         const stemH = growthRatio * (cup.light ? 78 : 94) + (i % 2) * 7;
         const sway = Math.sin(this.time * 2 + i * 1.4) * 3;
         const tipX = bx + (i - 1.5) * 3 + sway;
         const tipY = by - stemH;
 
-        // 向下白色胚根
         ctx.strokeStyle = '#f8fafc';
         ctx.lineWidth = 2;
         ctx.beginPath();
@@ -1578,7 +2755,6 @@ class PlantGreenhouseGame {
         ctx.quadraticCurveTo(bx - 4, by + 13, bx + 2, by + 20);
         ctx.stroke();
 
-        // 向上胚轴茎（光照组嫩绿，黑暗组淡黄纤细——真实生物学特征！）
         ctx.strokeStyle = cup.light ? '#4ade80' : '#fef08a';
         ctx.lineWidth = cup.light ? 3.4 : 2.8;
         ctx.lineCap = 'round';
@@ -1587,7 +2763,6 @@ class PlantGreenhouseGame {
         ctx.quadraticCurveTo(bx + sway * 0.5, by - stemH * 0.5, tipX, tipY);
         ctx.stroke();
 
-        // 顶部两片展开幼叶
         if (growthRatio > 0.3) {
           const leafScale = clamp((growthRatio - 0.3) / 0.7, 0.2, 1);
           ctx.fillStyle = cup.light ? '#22c55e' : '#fde047';
@@ -1600,7 +2775,6 @@ class PlantGreenhouseGame {
         }
       }
 
-      // 绿豆种皮本体
       ctx.fillStyle = cup.water === 'dry' ? '#4d7c0f' : '#16a34a';
       ctx.beginPath();
       ctx.ellipse(bx, by, 7.5, 5.5, 0.15 * (i - 1.5), 0, Math.PI * 2);
@@ -1608,12 +2782,10 @@ class PlantGreenhouseGame {
       ctx.strokeStyle = '#14532d';
       ctx.lineWidth = 1.2;
       ctx.stroke();
-      // 种脐白点
       ctx.fillStyle = '#fefce8';
       ctx.fillRect(bx - 2, by - 1, 3.5, 1.5);
     }
 
-    // 空气流通或密封标记（杯内上方）
     if (cup.air && cup.water !== 'flooded') {
       ctx.fillStyle = cup.light ? 'rgba(13, 148, 136, 0.75)' : 'rgba(153, 246, 228, 0.85)';
       ctx.font = 'bold 11px sans-serif';
@@ -1626,7 +2798,6 @@ class PlantGreenhouseGame {
       ctx.fillText('🚫 密封无空气', cx, topY + 34);
     }
 
-    // 高度标尺读数
     if (evalRes.sprouted) {
       ctx.fillStyle = cup.light ? '#15803d' : '#fef08a';
       ctx.font = 'bold 11px sans-serif';
@@ -1635,17 +2806,14 @@ class PlantGreenhouseGame {
     }
     ctx.restore();
 
-    // 4. 玻璃杯外轮廓与高光
     roundRectPath(ctx, leftX, topY, cupW, cupH, 16);
     ctx.strokeStyle = cup.light ? '#64748b' : '#334155';
     ctx.lineWidth = 3;
     ctx.stroke();
 
-    // 玻璃竖向反光条
     ctx.fillStyle = 'rgba(255,255,255,0.28)';
     ctx.fillRect(leftX + 8, topY + 12, 7, cupH - 28);
 
-    // 密封橡胶塞（air === false）
     if (!cup.air) {
       roundRectPath(ctx, leftX + 8, topY - 12, cupW - 16, 20, 6);
       ctx.fillStyle = '#78716c';
@@ -1659,7 +2827,6 @@ class PlantGreenhouseGame {
       ctx.fillText('密封塞（隔绝空气）', cx, topY + 2);
     }
 
-    // 5. 侧边微型温度计
     const thX = leftX + cupW + 14;
     const thY = topY + 18;
     const thH = 122;
@@ -1686,7 +2853,6 @@ class PlantGreenhouseGame {
     ctx.textAlign = 'center';
     ctx.fillText(`${cup.tempC}℃`, thX + 6, thY - 6);
 
-    // 6. 底部杯子铭牌与结果条
     roundRectPath(ctx, leftX - 4, bottomY + 14, cupW + 8, 42, 10);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
     ctx.fill();
@@ -1716,29 +2882,712 @@ class PlantGreenhouseGame {
   // ==================== 场景二：光合作用与叶绿体微观工厂 ====================
 
   drawPhotosynthesisScene() {
-    const ctx = this.ctx;
-    const photo = computePhotosynthesis(this.lab);
-    const microOpen = this.lab.microscopeOpen;
-    const plantZoneW = microOpen ? 364 : W;
-    const plantCenterX = microOpen ? 184 : 320;
+    const snap = this.getPhysiologySnapshot();
+    const { plantZoneW, plantCenterX } = this.getPlantZoneMetrics();
 
-    // 1. 顶部太阳补光灯与光束
-    const lampX = clamp(this.anim.lampX, 75, plantZoneW - 75);
-    this.drawSunLamp(lampX, 26, this.lab.lightPct, plantCenterX, 210);
+    // 1. 顶部可拖动太阳补光灯与光谱光束
+    const lampX = clamp(this.anim.lampX, 64, plantZoneW - 64);
+    this.drawSunLamp(lampX, 26, this.lab.lightPct, plantCenterX, 210, this.lab.lightColor, true);
 
     // 2. CO2 气阀管路与进入气雾
     this.drawCo2Nozzle(26, 118, this.lab.co2Pct, plantCenterX);
 
     // 3. 温室墙面温度表
-    this.drawWallThermometer(plantZoneW - 38, 66, this.lab.tempC);
+    this.drawWallThermometer(plantZoneW - 34, 66, this.lab.tempC);
 
-    // 4. 透明玻璃花盆 + 土壤湿度 + 根系吸水动画
-    this.drawPlantAndRoots(plantCenterX, 326, this.anim.plantGrowth, this.anim.stemBend, photo, this.lab.waterPct);
+    // 4. 透明玻璃花盆 + 土壤湿度 + 根系吸水 + 可点击叶片聚焦气孔显微
+    this.drawPlantAndRoots(plantCenterX, 326, this.anim.plantGrowth, this.anim.stemBend, snap.photo, this.lab.waterPct, this.lab.lightColor);
+    this.registerLeafTapHotspot(plantCenterX);
 
     // 5. 叶片飘出的 O2 气泡
+    this.drawO2Bubbles();
+
+    // 6. 右侧：叶绿体微观窗 或 圆形气孔显微放大镜
+    if (this.lab.stomataOpen) {
+      this.drawStomataMicroscopeInset(374, 16, 254, 306, snap, plantCenterX + 34, 188);
+    } else if (this.lab.microscopeOpen) {
+      this.drawChloroplastMicroscope(374, 18, 252, 302, snap.photo, plantCenterX + 34, 188);
+    }
+  }
+
+  // ==================== 新增实验①：24小时昼夜循环与光谱温室 ====================
+
+  drawDiurnalScene() {
+    const ctx = this.ctx;
+    const snap = this.getPhysiologySnapshot();
+    const d = snap.diurnal;
+    const h = d.hourOfDay;
+    const { plantZoneW, plantCenterX } = this.getPlantZoneMetrics();
+
+    // 1. 24 小时连续天空渐变（午夜深蓝 -> 黎明绯红 -> 正午晴空 -> 黄昏橙紫 -> 夜晚）
+    const nightTop = [11, 19, 43];
+    const nightBot = [24, 38, 72];
+    const dawnTop = [249, 115, 22];
+    const dawnBot = [254, 240, 138];
+    const dayTop = [125, 211, 252];
+    const dayBot = [220, 252, 231];
+    const duskTop = [99, 102, 241];
+    const duskBot = [251, 146, 60];
+
+    let topC;
+    let botC;
+    if (h < 5) {
+      topC = lerpRgb(nightTop, nightTop, 0);
+      botC = lerpRgb(nightBot, nightBot, 0);
+    } else if (h < 7) {
+      const t = (h - 5) / 2;
+      topC = lerpRgb(nightTop, dawnTop, t);
+      botC = lerpRgb(nightBot, dawnBot, t);
+    } else if (h < 9.5) {
+      const t = (h - 7) / 2.5;
+      topC = lerpRgb(dawnTop, dayTop, t);
+      botC = lerpRgb(dawnBot, dayBot, t);
+    } else if (h < 16.5) {
+      topC = lerpRgb(dayTop, dayTop, 0);
+      botC = lerpRgb(dayBot, dayBot, 0);
+    } else if (h < 19) {
+      const t = (h - 16.5) / 2.5;
+      topC = lerpRgb(dayTop, duskTop, t);
+      botC = lerpRgb(dayBot, duskBot, t);
+    } else if (h < 21) {
+      const t = (h - 19) / 2;
+      topC = lerpRgb(duskTop, nightTop, t);
+      botC = lerpRgb(duskBot, nightBot, t);
+    } else {
+      topC = lerpRgb(nightTop, nightTop, 0);
+      botC = lerpRgb(nightBot, nightBot, 0);
+    }
+
+    const sky = ctx.createLinearGradient(0, 0, 0, 330);
+    sky.addColorStop(0, topC);
+    sky.addColorStop(1, botC);
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+
+    // 2. 夜晚繁星与月亮 / 白天穹顶太阳轨迹弧
+    const isNight = !d.isDaytime;
+    if (h < 6.4 || h > 18.6) {
+      const starAlpha = h < 5.5 || h > 19.5 ? 0.9 : 0.4;
+      ctx.save();
+      ctx.fillStyle = `rgba(248, 250, 252, ${starAlpha})`;
+      const stars = [[42, 42], [95, 28], [156, 54], [220, 30], [285, 48], [335, 26], [68, 86], [312, 78]];
+      for (let i = 0; i < stars.length; i++) {
+        const [sx, sy] = stars[i];
+        const tw = 1.4 + Math.sin(this.time * 3 + i * 1.9) * 0.8;
+        ctx.beginPath();
+        ctx.arc(sx, sy, tw, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // 月亮沿夜间弧线移动
+      const nightPhase = h >= 19 ? (h - 19) / 11 : (h + 5) / 11;
+      const moonX = lerp(42, plantZoneW - 42, clamp(nightPhase, 0, 1));
+      const moonY = 92 - Math.sin(clamp(nightPhase, 0, 1) * Math.PI) * 58;
+      ctx.beginPath();
+      ctx.arc(moonX, moonY, 13, 0, Math.PI * 2);
+      ctx.fillStyle = '#fef08a';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(moonX + 5, moonY - 3, 11, 0, Math.PI * 2);
+      ctx.fillStyle = topC;
+      ctx.fill();
+      ctx.restore();
+    } else {
+      // 白天太阳沿穹顶弧线滑行
+      const dayPhase = clamp((h - 5.5) / 14, 0, 1);
+      const sunX = lerp(38, plantZoneW - 38, dayPhase);
+      const sunY = 96 - Math.sin(dayPhase * Math.PI) * 62;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.arc(plantZoneW / 2, 165, 136, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const glow = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 34);
+      glow.addColorStop(0, `rgba(${snap.spectrum.beamRgb}, 0.95)`);
+      glow.addColorStop(1, `rgba(${snap.spectrum.beamRgb}, 0)`);
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, 34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, 11, 0, Math.PI * 2);
+      ctx.fillStyle = '#fef08a';
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 光谱染色滤镜（白天显示补光波长色）
+    if (this.lab.lightColor !== 'white' && d.solarPct > 5) {
+      ctx.fillStyle = `rgba(${snap.spectrum.beamRgb}, ${(d.solarPct / 100) * 0.2})`;
+      ctx.fillRect(0, 0, plantZoneW, 330);
+    }
+
+    this.drawGreenhouseFrame(isNight, this.lab.tempC);
+
+    // 3. 顶部可拖动光谱补光灯
+    const lampX = clamp(this.anim.lampX, 64, plantZoneW - 64);
+    this.drawSunLamp(lampX, 26, d.solarPct, plantCenterX, 210, this.lab.lightColor, true);
+
+    // 4. 温室植物 + 可点击叶片
+    this.drawPlantAndRoots(plantCenterX, 326, this.anim.plantGrowth, this.anim.stemBend, snap.photo, this.lab.waterPct, this.lab.lightColor);
+    this.registerLeafTapHotspot(plantCenterX);
+
+    // 5. 白天 O2 气泡流 vs 夜晚 CO2 呼吸粒子流
+    this.drawO2Bubbles();
+    this.drawRespirationParticles();
+
+    // 6. 顶部时钟与净气体方向 HUD 徽章
+    ctx.save();
+    roundRectPath(ctx, 10, 52, 174, 42, 10);
+    ctx.fillStyle = 'rgba(15, 28, 46, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = d.isCompensationPoint ? '#fbbf24' : (d.netO2Release > 0 ? '#38bdf8' : '#fb923c');
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '900 12px ui-monospace, Menlo, sans-serif';
+    ctx.fillText(`${d.isDaytime ? '☀️' : '🌙'} ${d.timeLabel} · ${snap.spectrum.shortLabel}`, 19, 70);
+
+    ctx.font = 'bold 10.5px sans-serif';
+    ctx.fillStyle = d.isCompensationPoint ? '#fde047' : (d.netO2Release > 0 ? '#4ade80' : '#fca5a5');
+    const netText = d.isCompensationPoint
+      ? '🌅 光补偿点：收支平衡'
+      : (d.netO2Release > 0
+        ? `O₂↑ 净释放 +${d.netO2Release.toFixed(1)} · CO₂↓`
+        : `🌙 仅呼吸：O₂↓ · CO₂↑ +${d.netCO2Release.toFixed(1)}`);
+    ctx.fillText(netText, 19, 87);
+    ctx.restore();
+
+    // 7. 右侧面板：若打开了气孔显微视角则显示气孔放大镜，否则显示 24h 实时昼夜气体仪表窗
+    if (this.lab.stomataOpen) {
+      this.drawStomataMicroscopeInset(374, 16, 254, 306, snap, plantCenterX + 34, 188);
+    } else {
+      this.drawDiurnalMonitorPanel(374, 18, 252, 302, snap);
+    }
+  }
+
+  drawDiurnalMonitorPanel(x, y, w, h, snap) {
+    const ctx = this.ctx;
+    const d = snap.diurnal;
+    ctx.save();
+
+    roundRectPath(ctx, x, y, w, h, 18);
+    const bg = ctx.createLinearGradient(x, y, x, y + h);
+    bg.addColorStop(0, '#0b1628');
+    bg.addColorStop(1, '#132742');
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    // 标题
+    ctx.fillStyle = '#bae6fd';
+    ctx.font = '900 12.5px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('🌗 24h 气体收支监视仪', x + 12, y + 22);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#fde047';
+    ctx.font = '900 12px ui-monospace, Menlo, sans-serif';
+    ctx.fillText(d.timeLabel, x + w - 12, y + 22);
+
+    // 迷你 24h 曲线框
+    const px = x + 14;
+    const py = y + 36;
+    const pw = w - 28;
+    const ph = 114;
+    roundRectPath(ctx, px, py, pw, ph, 10);
+    ctx.fillStyle = '#070d18';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.28)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    const toX = (hr) => px + 8 + (hr / 24) * (pw - 16);
+    const toY = (val) => py + ph - 14 - ((clamp(val, -4.5, 11) + 4.5) / 15.5) * (ph - 24);
+    const zeroY = toY(0);
+
+    // 昼夜底色带（夜间微暗蓝，白天微暖）
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.08)';
+    ctx.fillRect(toX(5.5), py + 2, toX(19.5) - toX(5.5), ph - 4);
+
+    // 零平衡线（光补偿点）
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+    ctx.setLineDash([4, 3]);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(px + 6, zeroY);
+    ctx.lineTo(px + pw - 6, zeroY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const curve = computeDiurnalCurveSeries(this.lab.tempC, this.lab.waterPct, this.lab.lightColor, this.lab.co2Pct);
+    // O2 净释放曲线（亮天蓝）
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    curve.o2Points.forEach((pt, i) => {
+      const cxp = toX(pt.x);
+      const cyp = toY(pt.y);
+      if (i === 0) ctx.moveTo(cxp, cyp);
+      else ctx.lineTo(cxp, cyp);
+    });
+    ctx.stroke();
+
+    // CO2 净释放曲线（暖橙色）
+    ctx.strokeStyle = '#fb923c';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    curve.co2Points.forEach((pt, i) => {
+      const cxp = toX(pt.x);
+      const cyp = toY(pt.y);
+      if (i === 0) ctx.moveTo(cxp, cyp);
+      else ctx.lineTo(cxp, cyp);
+    });
+    ctx.stroke();
+
+    // 当前时刻垂直扫描游标 + 双光点
+    const curX = toX(d.hourOfDay);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(curX, py + 6);
+    ctx.lineTo(curX, py + ph - 6);
+    ctx.stroke();
+
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(curX, toY(d.netO2Release), 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.fillStyle = '#fb923c';
+    ctx.beginPath();
+    ctx.arc(curX, toY(d.netCO2Release), 3.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.font = 'bold 9.5px ui-monospace, monospace';
+    ctx.fillStyle = '#94a3b8';
+    ctx.textAlign = 'left';
+    ctx.fillText('0h', px + 6, py + ph - 3);
+    ctx.textAlign = 'center';
+    ctx.fillText('12h 正午', px + pw / 2, py + ph - 3);
+    ctx.textAlign = 'right';
+    ctx.fillText('24h', px + pw - 6, py + ph - 3);
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText('补偿点=0', px + pw - 6, zeroY - 4);
+
+    // 光合产氧 vs 呼吸耗氧实时双进度条
+    const barX = x + 14;
+    const barW = w - 28;
+    const drawMiniBar = (by, label, val, maxVal, color) => {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = 'bold 10.5px sans-serif';
+      ctx.fillText(label, barX, by);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = color;
+      ctx.font = 'bold 10.5px ui-monospace, monospace';
+      ctx.fillText(`${val.toFixed(1)} μmol`, barX + barW, by);
+
+      roundRectPath(ctx, barX, by + 5, barW, 8, 4);
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      ctx.fill();
+      const fw = clamp(val / maxVal, 0, 1) * barW;
+      if (fw > 1) {
+        roundRectPath(ctx, barX, by + 5, Math.max(6, fw), 8, 4);
+        ctx.fillStyle = color;
+        ctx.fill();
+      }
+    };
+
+    drawMiniBar(y + 166, '☀️ 总光合产氧', d.grossO2Produced, 12, '#4ade80');
+    drawMiniBar(y + 190, '🌙 细胞呼吸耗氧 (24h)', d.respirationO2Consumed, 12, '#fb923c');
+
+    // 叶绿素光谱 4 柱对比小图
+    const spY = y + 216;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = 'bold 10.5px sans-serif';
+    ctx.fillText('🌈 四色光谱作用效率（点击右侧切换）', barX, spY);
+
+    const specKeys = ['blue', 'green', 'red', 'white'];
+    const colW = (barW - 18) / 4;
+    specKeys.forEach((sk, idx) => {
+      const sp = LIGHT_SPECTRUMS[sk];
+      const bx = barX + idx * (colW + 6);
+      const isAct = sk === this.lab.lightColor;
+      const maxH = 34;
+      const bh = Math.max(5, (sp.ratePct / 100) * maxH);
+      const baseLine = spY + 62;
+
+      ctx.fillStyle = isAct ? sp.barColor : 'rgba(148, 163, 184, 0.32)';
+      roundRectPath(ctx, bx, baseLine - bh, colW, bh, 4);
+      ctx.fill();
+      if (isAct) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = isAct ? '#ffffff' : '#94a3b8';
+      ctx.font = 'bold 9.5px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${sp.ratePct}%`, bx + colW / 2, baseLine - bh - 4);
+      ctx.fillText(sp.id === 'white' ? '白光' : `${sp.wavelengthNm}`, bx + colW / 2, baseLine + 12);
+    });
+
+    ctx.restore();
+  }
+
+  // ==================== 新增实验②：叶片气孔显微放大镜 & 蒸腾速率计 ====================
+
+  drawStomataScene() {
+    const snap = this.getPhysiologySnapshot();
+    const { plantZoneW, plantCenterX } = this.getPlantZoneMetrics();
+
+    const lampX = clamp(this.anim.lampX, 64, plantZoneW - 64);
+    this.drawSunLamp(lampX, 26, this.lab.lightPct, plantCenterX, 210, this.lab.lightColor, true);
+    this.drawWallThermometer(plantZoneW - 34, 66, this.lab.tempC);
+    this.drawPlantAndRoots(plantCenterX, 326, this.anim.plantGrowth, this.anim.stemBend, snap.photo, this.lab.waterPct, this.lab.lightColor);
+    this.registerLeafTapHotspot(plantCenterX);
+    this.drawO2Bubbles();
+
+    // 大尺寸高精度圆形气孔与保卫细胞显微镜 + 蒸腾速率计
+    this.drawStomataMicroscopeInset(370, 14, 258, 310, snap, plantCenterX + 34, 186);
+  }
+
+  drawStomataMicroscopeInset(x, y, w, h, snap, leafX, leafY) {
+    const ctx = this.ctx;
+    const tr = snap.transp;
+    const ap = clamp(this.anim.stomataAperture, 0, 1);
+
+    ctx.save();
+
+    // 叶片到气孔显微镜的放大射线
+    ctx.strokeStyle = 'rgba(13, 148, 136, 0.58)';
+    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(leafX, leafY);
+    ctx.lineTo(x + 28, y + 66);
+    ctx.moveTo(leafX, leafY);
+    ctx.lineTo(x + 28, y + 204);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 叶片采样框圈
+    ctx.beginPath();
+    ctx.arc(leafX, leafY, 10, 0, Math.PI * 2);
+    ctx.strokeStyle = '#2dd4bf';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // 显微镜仪器深色外壳
+    roundRectPath(ctx, x, y, w, h, 18);
+    const panelBg = ctx.createLinearGradient(x, y, x, y + h);
+    panelBg.addColorStop(0, '#072227');
+    panelBg.addColorStop(1, '#0b3438');
+    ctx.fillStyle = panelBg;
+    ctx.fill();
+    ctx.strokeStyle = '#2dd4bf';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // 顶部标题与开合度读数
+    ctx.fillStyle = '#99f6e4';
+    ctx.font = '900 12px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('🔬 气孔与保卫细胞显微 (400×)', x + 12, y + 21);
+
+    // 圆形显微镜光学视野
+    const cx = x + w / 2;
+    const cy = y + 122;
+    const radius = 86;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    const lensBg = ctx.createRadialGradient(cx, cy, 10, cx, cy, radius);
+    lensBg.addColorStop(0, '#dcfce7');
+    lensBg.addColorStop(0.75, '#bbf7d0');
+    lensBg.addColorStop(1, '#86efac');
+    ctx.fillStyle = lensBg;
+    ctx.fill();
+    ctx.clip();
+
+    // 表皮细胞铺路石纹理背景
+    ctx.strokeStyle = 'rgba(21, 128, 61, 0.25)';
+    ctx.lineWidth = 1.6;
+    const cellCoords = [
+      [-68, -48], [0, -68], [68, -48],
+      [-74, 10], [74, 10],
+      [-58, 64], [0, 74], [58, 64],
+    ];
+    for (const [ox, oy] of cellCoords) {
+      ctx.beginPath();
+      ctx.ellipse(cx + ox, cy + oy, 34, 24, (ox * 0.01), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 气孔中央孔隙（随保卫细胞开合动画平滑张开/闭合！）
+    const poreHalfW = lerp(1.5, 22, ap);
+    const poreHalfH = lerp(26, 36, ap);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, poreHalfW, poreHalfH, 0, 0, Math.PI * 2);
+    ctx.fillStyle = ap > 0.2 ? '#0f172a' : '#14532d';
+    ctx.fill();
+
+    // 绘制左右一对肾形【保卫细胞 (Guard Cells)】
+    const drawGuardCell = (side) => {
+      // side = -1 (左) 或 +1 (右)
+      const bow = lerp(5, 24, ap);
+      const cellThick = lerp(18, 26, tr.turgorPct / 100);
+      const innerEdgeX = cx + side * (poreHalfW - 1);
+      const outerCtrlX = cx + side * (poreHalfW + cellThick + bow * 0.72);
+      const topY = cy - 42;
+      const botY = cy + 42;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(cx + side * 2, topY);
+      ctx.bezierCurveTo(
+        outerCtrlX,
+        topY - 6,
+        outerCtrlX,
+        botY + 6,
+        cx + side * 2,
+        botY,
+      );
+      ctx.quadraticCurveTo(
+        innerEdgeX + side * (ap > 0.15 ? 4 : -1),
+        cy,
+        cx + side * 2,
+        topY,
+      );
+      ctx.closePath();
+
+      // 细胞质绿色渐变（缺水萎蔫时略发黄暗）
+      const cellGrad = ctx.createLinearGradient(cx, topY, outerCtrlX, botY);
+      if (tr.turgorPct < 30) {
+        cellGrad.addColorStop(0, '#bef264');
+        cellGrad.addColorStop(1, '#65a30d');
+      } else {
+        cellGrad.addColorStop(0, '#4ade80');
+        cellGrad.addColorStop(1, '#16a34a');
+      }
+      ctx.fillStyle = cellGrad;
+      ctx.fill();
+
+      // 细胞壁外轮廓 & 内壁加厚（真实植物解剖特征！）
+      ctx.strokeStyle = '#14532d';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+
+      // 内壁加厚弧线
+      ctx.strokeStyle = '#064e3b';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(cx + side * 3, topY + 6);
+      ctx.quadraticCurveTo(innerEdgeX + side * 3, cy, cx + side * 3, botY - 6);
+      ctx.stroke();
+
+      // 内部蓝色液泡（水分充沛时饱满膨胀！）
+      const vacScale = clamp(tr.turgorPct / 100, 0.22, 1);
+      const vacX = cx + side * (poreHalfW + cellThick * 0.48);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.52)';
+      ctx.beginPath();
+      ctx.ellipse(vacX, cy, 7 * vacScale, 20 * vacScale, side * -0.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 保卫细胞内的迷你叶绿体小豆（5 颗）
+      ctx.fillStyle = '#15803d';
+      const chlAngles = [-0.85, -0.42, 0, 0.42, 0.85];
+      for (const a of chlAngles) {
+        const chx = cx + side * (poreHalfW + cellThick * 0.65 - Math.abs(a) * 6);
+        const chy = cy + a * 30;
+        ctx.beginPath();
+        ctx.ellipse(chx, chy, 4.2, 2.5, a * side, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
+    drawGuardCell(-1);
+    drawGuardCell(1);
+
+    // 气孔张开时的气体与水蒸气交换微粒（H2O 水蒸气微滴 + O2 呼出 + CO2 吸入）
+    if (ap > 0.16) {
+      // CO2 箭头进入气孔
+      if (snap.effectiveLightPct > 10) {
+        ctx.fillStyle = '#0f766e';
+        ctx.font = 'bold 9.5px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('↓ CO₂进', cx, cy + 54);
+      }
+
+      // 蒸腾水蒸气与氧气微粒
+      const liveVapor = this.vaporParticles.length > 0
+        ? this.vaporParticles
+        : [
+          { kind: 'h2o', x: -5, y: -22, r: 4, life: 1, maxLife: 1 },
+          { kind: 'o2', x: 8, y: -36, r: 4.5, life: 1, maxLife: 1 },
+          { kind: 'h2o', x: 0, y: -48, r: 3.5, life: 1, maxLife: 1 },
+        ];
+      for (const v of liveVapor) {
+        const vx = cx + v.x;
+        const vy = cy + v.y;
+        ctx.save();
+        ctx.globalAlpha = clamp(v.life / v.maxLife, 0.15, 0.92);
+        ctx.beginPath();
+        ctx.arc(vx, vy, v.r, 0, Math.PI * 2);
+        if (v.kind === 'h2o') {
+          ctx.fillStyle = 'rgba(224, 242, 254, 0.85)';
+          ctx.strokeStyle = '#0284c7';
+        } else if (v.kind === 'o2') {
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.72)';
+          ctx.strokeStyle = '#0369a1';
+        } else {
+          ctx.fillStyle = 'rgba(251, 146, 60, 0.78)';
+          ctx.strokeStyle = '#c2410c';
+        }
+        ctx.fill();
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.fillStyle = '#0369a1';
+      ctx.font = 'bold 9.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('💧H₂O蒸腾 ↑ O₂出', cx, cy - 58);
+    } else {
+      // 闭孔保水醒目标签
+      roundRectPath(ctx, cx - 54, cy - 66, 108, 20, 10);
+      ctx.fillStyle = 'rgba(185, 28, 28, 0.9)';
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(tr.status === 'closed_drought' ? '🔒 干旱闭孔保水' : '🌙 夜间闭合保水', cx, cy - 52);
+    }
+
+    ctx.restore(); // 结束圆形光学视野裁剪
+
+    // 显微镜目镜金属高光边框
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = '#5eead4';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // 显微镜底部标注（保卫细胞）
+    ctx.fillStyle = '#a7f3d0';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`保卫细胞膨压 ${tr.turgorPct}% ｜ 气孔开度 ${tr.aperturePct}%`, cx, y + 224);
+
+    // 底部：实时【💧 蒸腾速率计 (Potometer mL/h)】玻璃毛细管与移动气泡
+    const pmX = x + 14;
+    const pmY = y + 236;
+    const pmW = w - 28;
+    roundRectPath(ctx, pmX, pmY, pmW, 62, 10);
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.65)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.4)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#bae6fd';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText('💧 蒸腾速率计', pmX + 10, pmY + 18);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = tr.transpirationMlPerHr >= 10 ? '#22d3ee' : '#fbbf24';
+    ctx.font = '900 13px ui-monospace, Menlo, sans-serif';
+    ctx.fillText(`${tr.transpirationMlPerHr.toFixed(1)} mL/h`, pmX + pmW - 10, pmY + 18);
+
+    // 毛细管刻度与流动示踪气泡
+    const tubeX = pmX + 10;
+    const tubeY = pmY + 28;
+    const tubeW = pmW - 20;
+    roundRectPath(ctx, tubeX, tubeY, tubeW, 14, 7);
+    ctx.fillStyle = 'rgba(14, 165, 233, 0.25)';
+    ctx.fill();
+    ctx.strokeStyle = '#7dd3fc';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // 速率进度填充
+    const rateFill = clamp(tr.transpirationMlPerHr / 28, 0, 1) * tubeW;
+    if (rateFill > 2) {
+      roundRectPath(ctx, tubeX, tubeY, Math.max(8, rateFill), 14, 7);
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.55)';
+      ctx.fill();
+    }
+
+    // 移动示踪气泡（速度与蒸腾速率成正比！）
+    if (tr.transpirationMlPerHr > 0.4) {
+      const bx = tubeX + 8 + this.anim.potometerPhase * (tubeW - 16);
+      ctx.beginPath();
+      ctx.arc(bx, tubeY + 7, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+    }
+
+    // 毛细管刻度文字
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 9.5px ui-monospace, monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('0', tubeX, pmY + 55);
+    ctx.textAlign = 'center';
+    ctx.fillText('15 mL/h', tubeX + tubeW / 2, pmY + 55);
+    ctx.textAlign = 'right';
+    ctx.fillText('30', tubeX + tubeW, pmY + 55);
+
+    ctx.restore();
+  }
+
+  registerLeafTapHotspot(plantCenterX) {
+    const scene = this.activeScene();
+    this.canvasHotspots.push({
+      x: plantCenterX - 66,
+      y: 120,
+      w: 132,
+      h: 130,
+      onClick: () => {
+        sound.playClick();
+        this.anim.leafFlashTimer = 0.65;
+        if (scene === 'photosynthesis' || scene === 'diurnal') {
+          this.lab.stomataOpen = !this.lab.stomataOpen;
+          if (this.lab.stomataOpen) this.lab.microscopeOpen = false;
+          this.setFeedback(
+            this.lab.stomataOpen
+              ? '🔬 已聚焦叶片下表皮！在右侧圆形气孔显微镜中观察一对保卫细胞与蒸腾速率计吧！'
+              : '🔬 已切回温室/叶绿体标准视角（再点叶片可随时打开气孔显微放大镜）！',
+            'ok',
+          );
+          this.syncUI();
+        } else if (scene === 'stomata') {
+          const tr = this.getPhysiologySnapshot().transp;
+          this.setFeedback(`🍃 叶片当前气孔开合度 ${tr.aperturePct}%，蒸腾速率 ${tr.transpirationMlPerHr.toFixed(1)} mL/h！`, 'normal');
+        }
+      },
+    });
+  }
+
+  drawO2Bubbles() {
+    const ctx = this.ctx;
     for (const b of this.o2Bubbles) {
       ctx.save();
-      ctx.globalAlpha = clamp(b.life / 1.5, 0, 0.9);
+      ctx.globalAlpha = clamp(b.life / 1.5, 0, 0.92);
       ctx.beginPath();
       ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
@@ -1758,24 +3607,42 @@ class PlantGreenhouseGame {
       }
       ctx.restore();
     }
+  }
 
-    // 6. 右侧 🔬 叶绿体微观气泡窗
-    if (microOpen) {
-      this.drawChloroplastMicroscope(374, 18, 252, 302, photo, plantCenterX + 34, 188);
+  drawRespirationParticles() {
+    const ctx = this.ctx;
+    for (const p of this.respParticles) {
+      ctx.save();
+      ctx.globalAlpha = clamp(p.life / 1.8, 0, 0.88);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(251, 146, 60, 0.42)';
+      ctx.fill();
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      if (p.r > 4.0) {
+        ctx.fillStyle = '#ffedd5';
+        ctx.font = 'bold 7.5px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('CO₂', p.x, p.y + 2.5);
+      }
+      ctx.restore();
     }
   }
 
-  drawSunLamp(lx, ly, lightPct, targetX, targetY) {
+  drawSunLamp(lx, ly, lightPct, targetX, targetY, lightColor = 'white', showDragHandle = false) {
     const ctx = this.ctx;
     const alpha = clamp(lightPct / 100, 0, 1);
+    const spec = computeActionSpectrumRate(lightColor);
 
-    // 金色光束锥
+    // 彩色光谱光束锥
     if (alpha > 0.03) {
       ctx.save();
       const beamGrad = ctx.createLinearGradient(lx, ly + 12, targetX, targetY + 60);
-      beamGrad.addColorStop(0, `rgba(253, 224, 71, ${0.42 * alpha})`);
-      beamGrad.addColorStop(0.7, `rgba(254, 240, 138, ${0.18 * alpha})`);
-      beamGrad.addColorStop(1, 'rgba(254, 240, 138, 0)');
+      beamGrad.addColorStop(0, `rgba(${spec.beamRgb}, ${0.48 * alpha})`);
+      beamGrad.addColorStop(0.7, `rgba(${spec.beamRgb}, ${0.2 * alpha})`);
+      beamGrad.addColorStop(1, `rgba(${spec.beamRgb}, 0)`);
       ctx.fillStyle = beamGrad;
       ctx.beginPath();
       ctx.moveTo(lx - 20, ly + 14);
@@ -1784,10 +3651,32 @@ class PlantGreenhouseGame {
       ctx.lineTo(targetX - 105, targetY + 75);
       ctx.closePath();
       ctx.fill();
+
+      // 绿光特有科学动画：叶片反射绿光波束！
+      if (lightColor === 'green' && alpha > 0.2) {
+        ctx.strokeStyle = `rgba(74, 222, 128, ${0.72 * alpha})`;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 3]);
+        for (const dx of [-32, 0, 32]) {
+          const bounce = ((this.time * 42) % 36);
+          ctx.beginPath();
+          ctx.moveTo(targetX + dx, 186);
+          ctx.lineTo(targetX + dx * 1.6, 150 - bounce * 0.4);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        roundRectPath(ctx, targetX - 58, 108, 116, 20, 10);
+        ctx.fillStyle = 'rgba(20, 83, 45, 0.9)';
+        ctx.fill();
+        ctx.fillStyle = '#86efac';
+        ctx.font = 'bold 10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('🟢 绿光被叶片反射!', targetX, 122);
+      }
       ctx.restore();
     }
 
-    // 灯罩
+    // 顶部滑轨与灯罩
     ctx.save();
     ctx.strokeStyle = '#475569';
     ctx.lineWidth = 3;
@@ -1805,11 +3694,18 @@ class PlantGreenhouseGame {
     ctx.closePath();
     ctx.fill();
 
-    // 灯泡发光核心
+    // 灯泡发光核心（按光谱色发亮）
     ctx.beginPath();
     ctx.arc(lx, ly + 15, 11, 0, Math.PI);
-    ctx.fillStyle = alpha > 0.05 ? `rgba(250, 204, 21, ${0.35 + alpha * 0.65})` : '#94a3b8';
+    ctx.fillStyle = alpha > 0.05 ? `rgba(${spec.beamRgb}, ${0.42 + alpha * 0.58})` : '#94a3b8';
     ctx.fill();
+
+    if (showDragHandle) {
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = 'bold 9.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('↔ 拖动', lx, ly + 10);
+    }
     ctx.restore();
   }
 
@@ -1855,7 +3751,6 @@ class PlantGreenhouseGame {
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // 最佳温区绿色参考段 (20..32℃)
     const barTop = y + 14;
     const barH = 70;
     const optTop = barTop + (1 - 32 / 50) * barH;
@@ -1863,7 +3758,6 @@ class PlantGreenhouseGame {
     ctx.fillStyle = 'rgba(34, 197, 94, 0.25)';
     ctx.fillRect(x - 7, optTop, 14, optBot - optTop);
 
-    // 水银柱
     const norm = clamp(tempC / 50, 0.04, 1);
     const fillH = norm * barH;
     const color = tempC < 12 ? '#0284c7' : (tempC > 36 ? '#ef4444' : '#16a34a');
@@ -1880,13 +3774,13 @@ class PlantGreenhouseGame {
     ctx.restore();
   }
 
-  drawPlantAndRoots(cx, baseY, growth, bendNorm, photo, waterPct) {
+  drawPlantAndRoots(cx, baseY, growth, bendNorm, photo, waterPct, lightColor = 'white') {
     const ctx = this.ctx;
     const potW = 136;
     const potH = 74;
     const potTopY = baseY - potH;
 
-    // 1. 透明剖面玻璃花盆（可直视土壤湿润度与根系吸水）
+    // 1. 透明剖面玻璃花盆（土壤湿润度与根系吸水）
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(cx - potW / 2, potTopY);
@@ -1896,7 +3790,6 @@ class PlantGreenhouseGame {
     ctx.closePath();
     ctx.clip();
 
-    // 土壤颜色随含水量变化（干燥沙土 -> 肥沃深棕湿土）
     const wNorm = clamp(waterPct / 100, 0, 1);
     const r = Math.round(lerp(196, 86, wNorm));
     const g = Math.round(lerp(164, 58, wNorm));
@@ -1904,13 +3797,11 @@ class PlantGreenhouseGame {
     ctx.fillStyle = `rgb(${r},${g},${b})`;
     ctx.fillRect(cx - potW / 2, potTopY + 8, potW, potH);
 
-    // 土壤水分润泽光晕
     if (wNorm > 0.25) {
       ctx.fillStyle = `rgba(56, 189, 248, ${wNorm * 0.28})`;
       ctx.fillRect(cx - potW / 2, baseY - potH * 0.72 * wNorm, potW, potH);
     }
 
-    // 白色分支根系
     ctx.strokeStyle = '#f8fafc';
     ctx.lineWidth = 2.4;
     ctx.lineCap = 'round';
@@ -1923,7 +3814,6 @@ class PlantGreenhouseGame {
       ctx.stroke();
     }
 
-    // 根系吸收的蓝色水滴（沿根系向上移动）
     if (waterPct > 10) {
       const dropCount = Math.max(2, Math.round(wNorm * 6));
       for (let i = 0; i < dropCount; i++) {
@@ -1939,7 +3829,6 @@ class PlantGreenhouseGame {
     }
     ctx.restore();
 
-    // 花盆玻璃外框与上沿
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(cx - potW / 2, potTopY);
@@ -1960,7 +3849,7 @@ class PlantGreenhouseGame {
     ctx.restore();
 
     // 2. 动态弯曲成长的主茎与枝叶花果
-    const stemH = lerp(52, 162, clamp(growth, 0.15, 1.05));
+    const stemH = lerp(54, 160, clamp(growth, 0.15, 1.05));
     const sway = Math.sin(this.time * 1.8) * (this.reducedMotion ? 0 : 2.5);
     const tipX = cx + bendNorm * 58 + sway;
     const tipY = potTopY - stemH;
@@ -1968,11 +3857,12 @@ class PlantGreenhouseGame {
     const ctrlY = potTopY - stemH * 0.56;
 
     const healthNorm = clamp((photo?.ratePct ?? 70) / 100, 0, 1);
-    const leafGreen = healthNorm < 0.2 ? '#a3a86b' : (healthNorm < 0.5 ? '#4ade80' : '#16a34a');
+    const leafGreen = waterPct < 18
+      ? '#a3a86b'
+      : (lightColor === 'green' ? '#4ade80' : (healthNorm < 0.2 ? '#86a86b' : (healthNorm < 0.5 ? '#4ade80' : '#16a34a')));
 
-    // 主茎
     ctx.save();
-    ctx.strokeStyle = healthNorm < 0.2 ? '#848c52' : '#15803d';
+    ctx.strokeStyle = waterPct < 18 ? '#848c52' : '#15803d';
     ctx.lineWidth = lerp(5, 9, clamp(growth, 0.2, 1));
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -1980,7 +3870,6 @@ class PlantGreenhouseGame {
     ctx.quadraticCurveTo(ctrlX, ctrlY, tipX, tipY);
     ctx.stroke();
 
-    // 茎内向上输送的蓝色微水滴
     if (waterPct > 12) {
       for (let i = 0; i < 3; i++) {
         const t = (this.time * 0.55 + i * 0.33) % 1;
@@ -1993,30 +3882,35 @@ class PlantGreenhouseGame {
       }
     }
 
-    // 叶片层级（随生长阶段舒展）
     const leafPairs = growth > 0.65 ? 3 : (growth > 0.35 ? 2 : 1);
     for (let p = 0; p < leafPairs; p++) {
       const t = 0.36 + (p / Math.max(1, leafPairs)) * 0.54;
       const lx = (1 - t) * (1 - t) * cx + 2 * (1 - t) * t * ctrlX + t * t * tipX;
       const ly = (1 - t) * (1 - t) * (potTopY - 2) + 2 * (1 - t) * t * ctrlY + t * t * tipY;
       const lSize = lerp(15, 29, clamp(growth, 0.2, 1)) * (1 - p * 0.12);
-      const droop = healthNorm < 0.2 ? 0.55 : -0.15;
+      const droop = waterPct < 20 ? 0.58 : (healthNorm < 0.2 ? 0.35 : -0.15);
 
       this.drawLeaf(lx, ly, -1, lSize, droop + bendNorm * 0.16, leafGreen);
       this.drawLeaf(lx, ly, 1, lSize, -droop + bendNorm * 0.16, leafGreen);
     }
 
-    // 顶部嫩叶冠
     this.drawLeaf(tipX, tipY, -0.5, 18 * clamp(growth, 0.4, 1), -0.6 + bendNorm * 0.25, '#22c55e');
     this.drawLeaf(tipX, tipY, 0.5, 18 * clamp(growth, 0.4, 1), 0.6 + bendNorm * 0.25, '#22c55e');
 
-    // 第 3 阶段：绽放阳光小花
+    // 点击叶片聚焦脉冲反馈圈
+    if (this.anim.leafFlashTimer > 0) {
+      ctx.beginPath();
+      ctx.arc(cx + 26, potTopY - stemH * 0.55, 22 + (0.65 - this.anim.leafFlashTimer) * 24, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(45, 212, 191, ${this.anim.leafFlashTimer * 1.3})`;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+
     const stage = photo?.growthStage ?? 2;
     if (stage >= 3) {
       this.drawSmallBlossom(tipX - 24, tipY + 18, 9);
       this.drawSmallBlossom(tipX + 26, tipY + 26, 8);
     }
-    // 第 4 阶段：结出红彤彤的大果实！
     if (stage >= 4) {
       const fruitCoords = [
         [tipX - 30, tipY + 46],
@@ -2046,7 +3940,6 @@ class PlantGreenhouseGame {
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
-    // 叶脉
     ctx.strokeStyle = 'rgba(220, 252, 231, 0.65)';
     ctx.lineWidth = 1.1;
     ctx.beginPath();
@@ -2087,7 +3980,6 @@ class PlantGreenhouseGame {
     ctx.strokeStyle = '#7f1d1d';
     ctx.lineWidth = 1.2;
     ctx.stroke();
-    // 绿色果蒂
     ctx.fillStyle = '#15803d';
     ctx.beginPath();
     ctx.moveTo(x - 4, y - r + 1);
@@ -2100,8 +3992,8 @@ class PlantGreenhouseGame {
 
   drawChloroplastMicroscope(x, y, w, h, photo, leafX, leafY) {
     const ctx = this.ctx;
+    const spec = photo.spectrum || computeActionSpectrumRate(this.lab.lightColor);
 
-    // 叶片到微观窗的放大虚线连线
     ctx.save();
     ctx.strokeStyle = 'rgba(13, 148, 136, 0.55)';
     ctx.setLineDash([5, 4]);
@@ -2114,7 +4006,6 @@ class PlantGreenhouseGame {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // 显微镜深翠绿面板外壳
     roundRectPath(ctx, x, y, w, h, 18);
     const bg = ctx.createLinearGradient(x, y, x, y + h);
     bg.addColorStop(0, '#042f2e');
@@ -2125,7 +4016,6 @@ class PlantGreenhouseGame {
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    // 标题栏
     ctx.fillStyle = '#99f6e4';
     ctx.font = '900 12.5px sans-serif';
     ctx.textAlign = 'left';
@@ -2136,7 +4026,6 @@ class PlantGreenhouseGame {
     ctx.font = '900 12.5px sans-serif';
     ctx.fillText(`O₂ ${photo.o2BubblesPerSec.toFixed(1)} 泡/秒`, x + w - 12, y + 22);
 
-    // 细胞质圆形视野
     const cx = x + w / 2;
     const cy = y + 132;
     ctx.save();
@@ -2149,10 +4038,9 @@ class PlantGreenhouseGame {
     ctx.stroke();
     ctx.clip();
 
-    // 光能波束自上而下射入叶绿体
     if (this.lab.lightPct > 5) {
       const alpha = clamp(this.lab.lightPct / 100, 0.15, 1);
-      ctx.strokeStyle = `rgba(250, 204, 21, ${alpha * 0.85})`;
+      ctx.strokeStyle = `rgba(${spec.beamRgb}, ${alpha * 0.9})`;
       ctx.lineWidth = 2;
       for (let i = -1; i <= 1; i++) {
         const rx = cx + i * 24;
@@ -2167,10 +4055,9 @@ class PlantGreenhouseGame {
       ctx.fillStyle = '#fde047';
       ctx.font = 'bold 10px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('☀️ 光能', cx, cy - 64);
+      ctx.fillText(`${spec.emoji} ${spec.shortLabel}`, cx, cy - 64);
     }
 
-    // 椭圆叶绿体本体 + 类囊体片层基粒
     const pulse = 1 + Math.sin(this.time * 4) * (photo.ratePct / 100) * 0.04;
     ctx.save();
     ctx.translate(cx, cy + 12);
@@ -2187,7 +4074,6 @@ class PlantGreenhouseGame {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // 类囊体基粒堆叠
     ctx.fillStyle = '#15803d';
     for (let g = -2; g <= 2; g++) {
       for (let s = 0; s < 3; s++) {
@@ -2201,7 +4087,6 @@ class PlantGreenhouseGame {
     ctx.fillText('叶绿体工厂', 0, 24);
     ctx.restore();
 
-    // 原料粒子流：H2O (左下) 与 CO2 (右下) 涌向叶绿体
     for (const p of this.microInputs) {
       const startX = p.kind === 'h2o' ? cx - 48 : cx + 48;
       const startY = cy + 54 + p.offset * 0.5;
@@ -2213,7 +4098,6 @@ class PlantGreenhouseGame {
       ctx.fill();
     }
 
-    // 产出的闪亮 O2 气泡上升（减弱动效模式也展示静态参考气泡）
     const activeMicroO2 = this.microO2.length > 0
       ? this.microO2
       : (photo.o2BubblesPerSec >= 1 ? [
@@ -2238,7 +4122,6 @@ class PlantGreenhouseGame {
     }
     ctx.restore();
 
-    // 底部进料标签（绘制于圆形裁剪区外并置于视野下方安全区，彻底杜绝裁剪）
     ctx.font = 'bold 10px sans-serif';
     ctx.textAlign = 'left';
     ctx.fillStyle = '#7dd3fc';
@@ -2247,7 +4130,6 @@ class PlantGreenhouseGame {
     ctx.fillStyle = '#5eead4';
     ctx.fillText('↖💨CO₂', cx + 50, cy + 59);
 
-    // 底部实时仪表与温度钟形曲线小图
     const barX = x + 14;
     const barY = y + 230;
     const barW = w - 28;
@@ -2268,7 +4150,6 @@ class PlantGreenhouseGame {
       ctx.fill();
     }
 
-    // 迷你温度曲线 + 当前温度圆点
     const curveY = y + 286;
     const curveW = 92;
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
@@ -2292,7 +4173,7 @@ class PlantGreenhouseGame {
     ctx.font = 'bold 11px sans-serif';
     ctx.fillStyle = photo.limitingFactor === 'none' ? '#86efac' : '#fca5a5';
     ctx.fillText(
-      photo.limitingFactor === 'none' ? '✅ 全速光合运转' : `⚠️ ${LIMIT_LABELS[photo.limitingFactor]}`,
+      photo.limitingFactor === 'none' ? '✅ 全速光合运转' : `⚠️ ${LIMIT_LABELS[photo.limitingFactor] || '条件受限'}`,
       barX + barW,
       curveY - 6,
     );
@@ -2305,7 +4186,6 @@ class PlantGreenhouseGame {
     const ctx = this.ctx;
     const info = computeStemBend(this.lab.lightSide);
 
-    // 顶部可点击滑轨
     ctx.save();
     ctx.strokeStyle = '#64748b';
     ctx.lineWidth = 4;
@@ -2339,10 +4219,9 @@ class PlantGreenhouseGame {
     }
     ctx.restore();
 
-    this.drawSunLamp(this.anim.lampX, 34, 92, W / 2, 220);
+    this.drawSunLamp(this.anim.lampX, 34, 92, W / 2, 220, 'white', true);
     this.drawPlantAndRoots(W / 2, 326, 0.85, this.anim.stemBend, { ratePct: 86, growthStage: 3 }, 85);
 
-    // 生长素背光侧原理解析标注
     roundRectPath(ctx, 24, 268, 212, 46, 12);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
     ctx.fill();
@@ -2368,10 +4247,8 @@ class PlantGreenhouseGame {
     const cx = 240;
     const active = this.lab.activeOrgan;
 
-    // 绘制完整健康植物（根茎叶花果实俱全）
     this.drawPlantAndRoots(cx, 326, 1.0, 0, { ratePct: 95, growthStage: 4 }, 90);
 
-    // 4 个可点击器官热区高亮圈
     const spots = [
       { id: 'root', x: cx, y: 292, r: 34, label: '🌱 根' },
       { id: 'stem', x: cx, y: 205, r: 24, label: '🎋 茎' },
@@ -2418,7 +4295,6 @@ class PlantGreenhouseGame {
       });
     }
 
-    // 右侧器官百科观察卡
     const org = PLANT_ORGANS[active] || PLANT_ORGANS.root;
     roundRectPath(ctx, 376, 46, 240, 244, 18);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
@@ -2439,7 +4315,6 @@ class PlantGreenhouseGame {
     ctx.font = 'bold 13px sans-serif';
     ctx.fillText(org.roleTitle, 496, 168);
 
-    // 多行换行说明
     ctx.fillStyle = '#334155';
     ctx.font = 'bold 12.5px sans-serif';
     const text = org.roleDesc;
@@ -2458,7 +4333,6 @@ class PlantGreenhouseGame {
   drawPollinationScene() {
     const ctx = this.ctx;
 
-    // 绿色花枝
     ctx.save();
     ctx.strokeStyle = '#15803d';
     ctx.lineWidth = 8;
@@ -2468,16 +4342,13 @@ class PlantGreenhouseGame {
     ctx.quadraticCurveTo(280, 290, 560, 270);
     ctx.stroke();
 
-    // 叶片装饰
     this.drawLeaf(170, 312, -1, 34, -0.3, '#16a34a');
     this.drawLeaf(440, 280, 1, 34, 0.2, '#16a34a');
     ctx.restore();
 
-    // 中央放大花朵剖面（清晰展示雄蕊花药与雌蕊柱头+子房）
     const fx = 320;
     const fy = 198;
 
-    // 5 片粉色大花瓣
     ctx.save();
     for (let i = 0; i < 5; i++) {
       const a = -Math.PI / 2 + (i * Math.PI * 2) / 5;
@@ -2492,7 +4363,6 @@ class PlantGreenhouseGame {
       ctx.stroke();
     }
 
-    // 绿色花托与子房
     ctx.beginPath();
     ctx.arc(fx, fy + 28, 22, 0, Math.PI * 2);
     ctx.fillStyle = '#4ade80';
@@ -2501,7 +4371,6 @@ class PlantGreenhouseGame {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // 雄蕊（左右金黄色花药，点击可采花粉）
     const stamens = [
       { x: 248, y: 170 },
       { x: 392, y: 170 },
@@ -2522,7 +4391,6 @@ class PlantGreenhouseGame {
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      // 花粉金粒点缀
       ctx.fillStyle = '#fef08a';
       ctx.beginPath();
       ctx.arc(st.x - 4, st.y - 2, 2.5, 0, Math.PI * 2);
@@ -2530,7 +4398,6 @@ class PlantGreenhouseGame {
       ctx.fill();
     }
 
-    // 雄蕊点击热区与标注
     roundRectPath(ctx, 186, 124, 96, 24, 12);
     ctx.fillStyle = '#fef3c7';
     ctx.fill();
@@ -2549,7 +4416,6 @@ class PlantGreenhouseGame {
       onClick: () => this.flyBeeToStamen(),
     });
 
-    // 中央雌蕊（柱头 + 花柱，点击送花粉）
     ctx.strokeStyle = '#16a34a';
     ctx.lineWidth = 7;
     ctx.beginPath();
@@ -2584,7 +4450,6 @@ class PlantGreenhouseGame {
     });
     ctx.restore();
 
-    // 右侧枝头果实发育展示栏（3 颗果实随授粉进度膨大变红！）
     roundRectPath(ctx, 464, 34, 154, 114, 16);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
     ctx.fill();
@@ -2615,7 +4480,6 @@ class PlantGreenhouseGame {
       }
     }
 
-    // 绘制花粉粒子
     for (const p of this.pollenParticles) {
       ctx.save();
       ctx.globalAlpha = clamp(p.life / p.maxLife, 0, 1);
@@ -2626,7 +4490,6 @@ class PlantGreenhouseGame {
       ctx.restore();
     }
 
-    // 绘制小蜜蜂
     this.drawBee(this.anim.beeX, this.anim.beeY + Math.sin(this.time * 9) * (this.reducedMotion ? 0 : 4), this.lab.hasPollen);
   }
 
@@ -2635,7 +4498,6 @@ class PlantGreenhouseGame {
     ctx.save();
     ctx.translate(x, y);
 
-    // 振动小翅膀
     const wingY = -11 - Math.abs(Math.sin(this.time * 28)) * 5;
     ctx.fillStyle = 'rgba(224, 242, 254, 0.85)';
     ctx.beginPath();
@@ -2646,7 +4508,6 @@ class PlantGreenhouseGame {
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
-    // 蜜蜂身体
     ctx.fillStyle = '#facc15';
     ctx.beginPath();
     ctx.ellipse(0, 0, 17, 11, 0, 0, Math.PI * 2);
@@ -2655,18 +4516,15 @@ class PlantGreenhouseGame {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // 黑色条纹
     ctx.fillStyle = '#1e293b';
     ctx.fillRect(-6, -10, 4, 20);
     ctx.fillRect(2, -10, 4, 20);
 
-    // 眼睛
     ctx.fillStyle = '#0f172a';
     ctx.beginPath();
     ctx.arc(11, -3, 2.2, 0, Math.PI * 2);
     ctx.fill();
 
-    // 携带金闪闪花粉球！
     if (hasPollen) {
       ctx.fillStyle = '#fef08a';
       ctx.strokeStyle = '#f59e0b';
@@ -2689,7 +4547,6 @@ class PlantGreenhouseGame {
     const prog = anim && anim.seedId === seedId ? anim.progress : 0;
     const isCorrectAnim = Boolean(anim && anim.seedId === seedId && anim.correct);
 
-    // 生态自然场景背景（按植物类型自适应）
     const sky = ctx.createLinearGradient(0, 0, 0, 290);
     sky.addColorStop(0, '#bae6fd');
     sky.addColorStop(1, '#f0fdf4');
@@ -2697,14 +4554,12 @@ class PlantGreenhouseGame {
     ctx.fillRect(0, 0, W, H);
 
     if (seedId === 'coconut') {
-      // 碧蓝海面 + 远方热带小岛
       const sea = ctx.createLinearGradient(0, 245, 0, H);
       sea.addColorStop(0, '#38bdf8');
       sea.addColorStop(1, '#0369a1');
       ctx.fillStyle = sea;
       ctx.fillRect(0, 248, W, H - 248);
 
-      // 左侧棕榈沙滩与右侧目标新岛
       ctx.fillStyle = '#fde68a';
       ctx.beginPath();
       ctx.arc(82, 310, 88, Math.PI, 0);
@@ -2713,7 +4568,6 @@ class PlantGreenhouseGame {
       ctx.arc(560, 315, 76, Math.PI, 0);
       ctx.fill();
 
-      // 海浪纹理
       ctx.strokeStyle = 'rgba(255,255,255,0.65)';
       ctx.lineWidth = 2;
       for (let i = 0; i < 4; i++) {
@@ -2727,7 +4581,6 @@ class PlantGreenhouseGame {
         ctx.stroke();
       }
     } else {
-      // 阳光绿草地与远山
       ctx.fillStyle = '#bbf7d0';
       ctx.beginPath();
       ctx.ellipse(180, 300, 240, 68, 0, Math.PI, 0);
@@ -2741,7 +4594,6 @@ class PlantGreenhouseGame {
       ctx.fillRect(0, 286, W, H - 286);
     }
 
-    // 顶部植物旅行卡片
     roundRectPath(ctx, 90, 14, 460, 42, 16);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
     ctx.fill();
@@ -2753,12 +4605,10 @@ class PlantGreenhouseGame {
     ctx.font = '900 14px sans-serif';
     ctx.fillText(`${seed.emoji} ${seed.name} · 特征：${seed.trait}`, W / 2, 40);
 
-    // 左侧母株与动画种子轨迹
     const startX = 110;
     const endX = 536;
 
     if (seedId === 'dandelion') {
-      // 蒲公英花茎与白色绒球
       ctx.strokeStyle = '#15803d';
       ctx.lineWidth = 4;
       ctx.beginPath();
@@ -2771,7 +4621,6 @@ class PlantGreenhouseGame {
       ctx.fill();
 
       if (isCorrectAnim) {
-        // 风力线条 + 5 朵飘扬降落伞种子
         ctx.strokeStyle = 'rgba(14, 165, 233, 0.45)';
         ctx.lineWidth = 2;
         for (let w = 0; w < 3; w++) {
@@ -2799,7 +4648,6 @@ class PlantGreenhouseGame {
         }
       }
     } else if (seedId === 'coconut') {
-      // 椰子树干
       ctx.strokeStyle = '#92400e';
       ctx.lineWidth = 10;
       ctx.beginPath();
@@ -2822,7 +4670,6 @@ class PlantGreenhouseGame {
       ctx.font = 'bold 12px sans-serif';
       ctx.fillText('🥥', cocoX, cocoY + 5);
     } else if (seedId === 'cocklebur') {
-      // 苍耳灌木
       ctx.fillStyle = '#15803d';
       ctx.beginPath();
       ctx.arc(startX, 260, 32, 0, Math.PI * 2);
@@ -2830,7 +4677,6 @@ class PlantGreenhouseGame {
       ctx.font = '24px sans-serif';
       ctx.fillText('🌿', startX, 268);
 
-      // 可爱小狗带着苍耳种子奔跑
       const dogX = isCorrectAnim ? lerp(150, 520, prog) : 200;
       const dogY = 264 - (isCorrectAnim ? Math.abs(Math.sin(prog * 14)) * 12 : 0);
       ctx.font = '44px sans-serif';
@@ -2845,7 +4691,6 @@ class PlantGreenhouseGame {
         ctx.fillText('挂住毛发搭顺风车！', dogX, dogY - 28);
       }
     } else if (seedId === 'balsam') {
-      // 凤仙花/豌豆弹射果荚
       ctx.strokeStyle = '#15803d';
       ctx.lineWidth = 5;
       ctx.beginPath();
@@ -2861,7 +4706,6 @@ class PlantGreenhouseGame {
       ctx.stroke();
 
       if (isCorrectAnim) {
-        // 果荚爆裂弹射 5 颗种子抛物线！
         for (let i = 0; i < 5; i++) {
           const p = clamp(prog * 1.15, 0, 1);
           const dist = 160 + i * 72;
@@ -2880,7 +4724,6 @@ class PlantGreenhouseGame {
       }
     }
 
-    // 不匹配方式的温和动效提示
     if (anim && anim.seedId === seedId && !anim.correct) {
       const wobble = Math.sin(prog * Math.PI * 6) * 7;
       roundRectPath(ctx, W / 2 - 170 + wobble, 118, 340, 34, 14);
@@ -2895,7 +4738,6 @@ class PlantGreenhouseGame {
       ctx.fillText(`🤔 ${DISPERSAL_METHODS[anim.methodId].name}带不动它哦，换一种试试！`, W / 2 + wobble, 140);
     }
 
-    // 终点生根发芽小苗庆祝！
     if (isCorrectAnim && prog > 0.85) {
       ctx.font = '28px sans-serif';
       ctx.fillText('🌱', endX, 286);

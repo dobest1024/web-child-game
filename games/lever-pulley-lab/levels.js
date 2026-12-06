@@ -539,3 +539,193 @@ export const LEVELS = [
     },
   },
 ];
+
+// 无剧透 POE（先猜一猜 → 动手验证 → 解释发现）概念假设提示
+export const POE_PROMPTS = {
+  1: {
+    prompt: '左右力臂完全相同时，要让木杆稳稳水平平衡，右侧钩码重量应该与左侧相比如何？',
+    options: [
+      { id: 'equal', label: '一样重（力与臂都相等）' },
+      { id: 'lighter', label: '必须更轻才行' },
+      { id: 'heavier', label: '必须重两倍才行' },
+    ],
+    correctId: 'equal',
+    explain: '当动力臂等于阻力臂时，只有动力等于阻力，两侧力矩才会相等。',
+  },
+  2: {
+    prompt: '只有更轻的钩码去平衡沉重大铁块，应该把它挂得离支点更近还是更远？',
+    options: [
+      { id: 'far', label: '离支点更远（拉长动力臂）' },
+      { id: 'near', label: '离支点更近（缩短动力臂）' },
+      { id: 'same', label: '挂在任何位置都一样' },
+    ],
+    correctId: 'far',
+    explain: '力臂越长，同样大小的力产生的转动效果（力矩）越大，所以轻钩码挂远就能以轻胜重！',
+  },
+  3: {
+    prompt: '石块和小砝码位置不动，要想用小砝码托平大石块，三角形支点应该往哪边移？',
+    options: [
+      { id: 'toward_rock', label: '移近大石块（缩短阻力臂）' },
+      { id: 'toward_small', label: '移近小砝码（缩短动力臂）' },
+      { id: 'center', label: '必须一直停在正中央' },
+    ],
+    correctId: 'toward_rock',
+    explain: '支点靠近重物会同时缩短阻力臂、拉长动力臂，大幅提升省力倍数！',
+  },
+  4: {
+    prompt: '要把省力倍数提高到 3 倍以上，动力臂和阻力臂的长度应该满足什么关系？',
+    options: [
+      { id: 'triple_arm', label: '动力臂至少是阻力臂的 3 倍' },
+      { id: 'equal_arm', label: '动力臂等于阻力臂' },
+      { id: 'short_arm', label: '动力臂越短越省力' },
+    ],
+    correctId: 'triple_arm',
+    explain: '理想杠杆的省力倍数 MA = 动力臂 ÷ 阻力臂，臂长比决定省力倍数。',
+  },
+  5: {
+    prompt: '实验室用托盘天平称重，如果左右臂不等长，平衡时砝码重量还能直接等于物体重量吗？',
+    options: [
+      { id: 'need_equal', label: '不能！只有等臂平衡时两者重量才相等' },
+      { id: 'always_equal', label: '无论臂长怎么变，平衡时重量永远相等' },
+    ],
+    correctId: 'need_equal',
+    explain: '托盘天平正是等臂杠杆（MA = 1），因此平衡时砝码读数才精准等于物重。',
+  },
+  6: {
+    prompt: '用长手柄工具撬开紧卡的物体，手用力的距离和物体被撬起的高度相比会怎样？',
+    options: [
+      { id: 'longer_hand', label: '省了力，但手移动的距离更长' },
+      { id: 'both_save', label: '既省力又省距离' },
+    ],
+    correctId: 'longer_hand',
+    explain: '省力杠杆通过拉长动力臂减小拉力，但符合功的原理：省力必费距离！',
+  },
+  7: {
+    prompt: '钓鱼竿和镊子明明更费力，为什么人们在生活里依然离不开它们？',
+    options: [
+      { id: 'save_dist', label: '手只需微动一小段，末端就能大幅灵巧移动' },
+      { id: 'magic_light', label: '它们能把鱼和物体变得更轻' },
+    ],
+    correctId: 'save_dist',
+    explain: '费力杠杆的动力臂短于阻力臂，虽费力却换来成倍的距离放大与灵活控制。',
+  },
+  8: {
+    prompt: '同一侧挂上 2 个不同位置的钩码，它们产生的总转动效果应该怎么算？',
+    options: [
+      { id: 'sum_torque', label: '每个钩码各自的「力×力臂」分别算出再相加' },
+      { id: 'only_outer', label: '只算最外侧那一个钩码就够了' },
+    ],
+    correctId: 'sum_torque',
+    explain: '力矩满足线性叠加原理：同侧总力矩 = ∑(各力 × 各自力臂)。',
+  },
+  9: {
+    prompt: '如果只追求改变拉绳方向（站地面顺手向下拉），最简单的滑轮会不会同时帮你省一半力？',
+    options: [
+      { id: 'no_save', label: '不省力（拉力仍等于物重），但能改变方向' },
+      { id: 'half_force', label: '一定会自动省一半力' },
+    ],
+    correctId: 'no_save',
+    explain: '固定不动的滑轮相当于等臂杠杆，只改变用力方向，不省力也不省距离。',
+  },
+  10: {
+    prompt: '当 2 股绳子共同托住重物让拉力减半时，手拉出的绳子长度和重物上升高度相比会怎样？',
+    options: [
+      { id: 'double_s', label: '拉绳长度变为上升高度的 2 倍' },
+      { id: 'same_s', label: '拉绳长度和上升高度一样长' },
+      { id: 'half_s', label: '拉绳长度只有上升高度的一半' },
+    ],
+    correctId: 'double_s',
+    explain: '两股绳都要随重物缩短，所以 s = 2h，完美验证“省力必费距离”！',
+  },
+  11: {
+    prompt: '如果把承担重物的绳子股数继续增加，测力计读数和拉绳距离会如何变化？',
+    options: [
+      { id: 'less_f_more_s', label: '拉力越来越小，但拉绳距离成倍变长' },
+      { id: 'less_both', label: '拉力变小，拉绳距离也变短' },
+    ],
+    correctId: 'less_f_more_s',
+    explain: '承重绳股数 n 越多，理想拉力 F = G/n 越小，同时 s = n·h 成倍增长。',
+  },
+  12: {
+    prompt: '不管换用几股理想滑轮组把小象吊上 2m 树屋，「拉力 × 拉绳距离」总功会怎么变？',
+    options: [
+      { id: 'conserved', label: '始终等于 物重 × 高度（任何机械不省功）' },
+      { id: 'less_work', label: '滑轮越多，做的总功越少' },
+    ],
+    correctId: 'conserved',
+    explain: '理想机械中 F × s = (G/n) × (n·h) = G × h，能量与机械功严格守恒！',
+  },
+  'sandbox-lever': {
+    prompt: '保持左侧阻力矩不变，把右侧钩码逐渐向更远刻度移动，平衡所需拉力会呈什么曲线？',
+    options: [
+      { id: 'inverse', label: '反比例下降曲线（力臂加倍、需力减半）' },
+      { id: 'linear_up', label: '直线上升（力臂越长需力越大）' },
+    ],
+    correctId: 'inverse',
+    explain: '因为 F₁ · L₁ = 常数，所以 F₁ 与 L₁ 呈经典的反比例双曲线！',
+  },
+  'sandbox-pulley': {
+    prompt: '开启「真实物理模式（含动滑轮重与摩擦）」后，加重吊篮重物 G，机械效率 η 会如何变化？',
+    options: [
+      { id: 'eta_up', label: '效率 η 会升高（有用功占比变大）' },
+      { id: 'eta_same', label: '效率 η 永远固定不变' },
+      { id: 'eta_down', label: '重物越重效率越低' },
+    ],
+    correctId: 'eta_up',
+    explain: '动滑轮自重带来的额外功相对固定，重物越重时有用功 W有用 占比越高，机械效率 η 随之上升！',
+  },
+  'tool-crowbar': {
+    prompt: '撬棍属于第一类杠杆（支点 O 在中间）。如果把双手握点往支点方向移近，撬起同一块巨石需要用的力会？',
+    options: [
+      { id: 'more_force', label: '需要更大的力（动力臂变短了）' },
+      { id: 'less_force', label: '更省力' },
+    ],
+    correctId: 'more_force',
+    explain: '动力臂 L₁ 缩短会使 MA = L₁/L₂ 减小，所以离支点越远握撬棍才越省力！',
+  },
+  'tool-scissors': {
+    prompt: '用剪刀剪很硬的厚纸板时，把纸板放在靠近中心铆钉处还是靠近刀尖处更省力？',
+    options: [
+      { id: 'near_pivot', label: '靠近中心铆钉处（缩短阻力臂 L₂）' },
+      { id: 'near_tip', label: '靠近最外侧刀尖处' },
+    ],
+    correctId: 'near_pivot',
+    explain: '靠近支点 O 能显著缩短阻力臂 L₂、提高省力倍数 MA，这正是铁皮剪短刃长柄的设计原理！',
+  },
+  'tool-nutcracker': {
+    prompt: '核桃夹的铰链支点 O 在最前端、核桃在中间、手握在最外端。它有没有可能变成费力杠杆？',
+    options: [
+      { id: 'never', label: '不可能！动力臂永远大于阻力臂，必然省力' },
+      { id: 'maybe', label: '只要用力轻一点就会变成费力杠杆' },
+    ],
+    correctId: 'never',
+    explain: '第二类杠杆（O—F₂—F₁）在几何结构上保证 L₁ 恒大于 L₂，因此永远是省力杠杆！',
+  },
+  'tool-wheelbarrow': {
+    prompt: '推独轮车装砖头时，把砖头堆得更靠近前轮还是更靠近手把，抬起车把时更轻松？',
+    options: [
+      { id: 'near_wheel', label: '更靠近前轮轴（支点 O），缩短阻力臂' },
+      { id: 'near_handle', label: '更靠近手把，拉长阻力臂' },
+    ],
+    correctId: 'near_wheel',
+    explain: '前轮轴就是支点 O，重物越靠近前轮，阻力臂 L₂ 越短，手抬车把所需的动力 F₁ 就越小！',
+  },
+  'tool-tweezers': {
+    prompt: '用镊子夹取微小物体时，手指施加的力与镊尖夹住物体的力相比谁更大？',
+    options: [
+      { id: 'effort_bigger', label: '手指动力更大（费力），但换来更灵敏的尖端行程' },
+      { id: 'effort_smaller', label: '手指动力更小，非常省力' },
+    ],
+    correctId: 'effort_bigger',
+    explain: '镊子是第三类杠杆（O—F₁—F₂），L₁ < L₂，虽费力却能放大小幅手指动作并避免压坏精细物体！',
+  },
+  'tool-fishingRod': {
+    prompt: '扬起钓鱼竿提鱼时，手腕移动距离和鱼竿尖端移动距离相比谁更大？',
+    options: [
+      { id: 'tip_bigger', label: '竿尖移动距离远大于手腕（费力但大幅省距离）' },
+      { id: 'hand_bigger', label: '手腕移动距离比竿尖更长' },
+    ],
+    correctId: 'tip_bigger',
+    explain: '第三类杠杆的距离放大比 = L₂ / L₁ > 1，手腕轻轻一抖就能让竿尖快速甩出大弧度！',
+  },
+};
