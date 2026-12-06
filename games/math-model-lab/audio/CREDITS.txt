@@ -1,0 +1,4 @@
+应用题线段图实验室 · 中文语音配音说明
+
+语音资源由 Microsoft Neural TTS（zh-CN-XiaoyiNeural 声线，语速 +4%）离线预生成，并经 ffmpeg 响度标准化（loudnorm）压缩为轻量 MP3 打包，确保离线与静态站点秒开播放。
+共生成 12 条配音素材（chapter_1, chapter_2, chapter_3, whistle_lift, swap_method, tree_interval, wood_stairs, meet_line, chase_line, sandbox, hint, win）。

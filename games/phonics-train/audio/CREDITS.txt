@@ -1,0 +1,13 @@
+自然拼读小火车 (phonics-train) · 双语语音与音效资源说明
+
+1. 中文列车长引导配音（audio/voice/*.mp3，共 8 条）：
+   - 声线：Microsoft Neural TTS `zh-CN-XiaoyiNeural`（语速 +4%）
+   - 处理：经 `edge-tts` 逐条离线顺序生成，并由 `ffmpeg` 统一重采样为 24kHz 单声道 48kbps MP3。
+
+2. 美式英语核心单词标准发音（audio/words/*.mp3，共 48 条）：
+   - 声线：Microsoft Neural TTS `en-US-AnaNeural`（儿童友好美式英语自然女童声线，语速 -6%）
+   - 词表：覆盖 4 大自然拼读世界 × 3 座车站共 48 个核心拼读词（CVC 短元音、双辅音组合、Magic-e 静音长元音、元音字母组合）。
+   - 处理：经 `edge-tts` 逐条离线顺序生成，保留完整首尾辅音吐字细节，由 `ffmpeg` 压缩为轻量 MP3，确保零机械机器音、离线秒开播放。
+
+3. 蒸汽火车汽笛、车厢磁吸挂钩、音素烟圈钟琴与外星飞碟音效：
+   - 由浏览器原生 Web Audio API (`audio.js`) 实时合成，无外部音频依赖。

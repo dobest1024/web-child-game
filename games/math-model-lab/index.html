@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-lab-theme="bench">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>应用题线段图实验室 - 鸡兔同笼·植树间隔·行程线段图</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/portal/lab-kit/lab-kit.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+    <h1 class="game-title">应用题线段图实验室 📐✨</h1>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge">⭐ 0 / 36</span>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 3 大篇章 + 自由建模沙盒导航 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="篇章与沙盒导航"></nav>
+    <!-- 当前篇章 4 关直选 / 沙盒预设 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡与沙盒预设直选"></nav>
+
+    <section class="workspace">
+      <!-- 左侧可视化数学建模实验舞台 -->
+      <div class="stage-card">
+        <div class="question-bar">
+          <div id="question-text" class="question-text">正在启动应用题线段图实验台...</div>
+          <div class="question-meta">
+            <button id="speak-btn" class="pill-btn" type="button" aria-label="语音读题">🔊 读题</button>
+            <span id="level-tag" class="level-tag">第 1 / 12 关</span>
+          </div>
+        </div>
+
+        <div class="canvas-frame">
+          <canvas id="stage-canvas" width="660" height="400" role="img" aria-label="应用题数形结合动态建模与线段图画布"></canvas>
+          <span id="canvas-drag-hint" class="canvas-hint-chip">📣 点击动物或吹哨观察抬腿规律</span>
+        </div>
+
+        <div class="stage-tools">
+          <button id="visual-helper-btn" class="pill-btn active" type="button" aria-pressed="true">🔗 辅助标注与配对线：开</button>
+          <div class="status-pills">
+            <span id="bench-badge" class="status-pill">🐔🐇 鸡兔同笼台</span>
+            <span id="formula-badge" class="status-pill state-ok">数形结合推演中</span>
+            <span id="target-badge" class="status-pill">目标校验</span>
+          </div>
+        </div>
+
+        <!-- 仿真时间控制、按秒单步推进、定格对照与线段测量尺 -->
+        <div id="timebar-mount"></div>
+
+        <!-- 非阻塞 POE 先猜一猜假设验证条 -->
+        <div id="predict-mount"></div>
+      </div>
+
+      <!-- 右侧三标签精密数学建模工作台 -->
+      <aside class="control-card">
+        <div id="rail-tabs-mount"></div>
+
+        <!-- 标签页 1：🎛️ 建模操控 -->
+        <div id="rail-pane-control" class="lk-rail-pane">
+          <div class="controls-header">
+            <h2 class="panel-title">🎛️ 数学建模操作台</h2>
+            <span class="shortcut-tip">←/→ 调参 · Space 播放 · H 提示</span>
+          </div>
+
+          <div class="controls-stack">
+            <!-- 沙盒模式：三大实验台自由切换 -->
+            <div id="ctrl-sandbox-bench" class="control-group" hidden>
+              <div class="ctrl-label-row">
+                <span class="ctrl-label">🛠️ 切换三大应用题建模台</span>
+                <span id="sandbox-bench-val" class="ctrl-val">鸡兔同笼</span>
+              </div>
+              <div class="seg-group three" role="group" aria-label="三大应用题建模台">
+                <button id="sb-bench-cage" class="seg-btn active" type="button" data-bench="cage">🐔🐇 鸡兔同笼</button>
+                <button id="sb-bench-tree" class="seg-btn" type="button" data-bench="tree">🌳 植树间隔</button>
+                <button id="sb-bench-motion" class="seg-btn" type="button" data-bench="motion">🚂 行程线段</button>
+              </div>
+            </div>
+
+            <!-- ============ 实验台 ①：🐔🐇 鸡兔同笼实验室控件 ============ -->
+            <div id="ctrl-cage-panel" class="bench-panel">
+              <div id="ctrl-cage-archetype" class="control-group" hidden>
+                <div class="ctrl-label-row">
+                  <span class="ctrl-label">🎭 切换同笼变形题场景</span>
+                  <span id="cage-arch-val" class="ctrl-val">鸡兔同笼</span>
+                </div>
+                <div class="seg-group two" role="group" aria-label="同笼变形题场景">
+                  <button class="seg-btn active" type="button" data-archetype="farm">🐔🐇 鸡兔同笼</button>
+                  <button class="seg-btn" type="button" data-archetype="tricycle">🛺🚗 三轮与轿车</button>
+                  <button class="seg-btn" type="button" data-archetype="coin">🪙🏅 2分与5分</button>
+                  <button class="seg-btn" type="button" data-archetype="squirrel">🌧️☀️ 松鼠采松果</button>
+                </div>
+              </div>
+
+              <div class="control-group whistle-group">
+                <div class="ctrl-label-row">
+                  <span class="ctrl-label">📣 魔法吹哨抬腿法（直观消元）</span>
+                  <span id="whistle-val" class="ctrl-val warm-val">已吹 0 次</span>
+                </div>
+                <div class="whistle-btn-row">
+                  <button id="whistle-blow-btn" class="whistle-primary-btn" type="button">📣 吹哨各抬1条腿</button>
+                  <button id="whistle-reset-btn" class="whistle-secondary-btn" type="button">🐾 放下腿复原</button>
+                </div>
+                <div id="whistle-insight" class="mini-telemetry-line">
+                  点击吹哨：看看所有小鸡坐到草地上时，地上剩下的腿属于谁！
+                </div>
+              </div>
+
+              <div id="ctrl-cage-heads" class="control-group" hidden>
+                <div class="ctrl-label-row">
+                  <label for="cage-heads-slider" class="ctrl-label">🧮 总头数（总个数）</label>
+                  <span id="cage-heads-val" class="ctrl-val">8 只</span>
+                </div>
+                <div class="slider-row">
+                  <button id="cage-heads-dec" class="step-btn" type="button" aria-label="减少总头数">-1</button>
+                  <input id="cage-heads-slider" class="lab-slider" type="range" min="3" max="14" step="1" value="8">
+                  <button id="cage-heads-inc" class="step-btn" type="button" aria-label="增加总头数">+1</button>
+                </div>
+              </div>
+
+              <div class="control-group">
+                <div class="ctrl-label-row">
+                  <label for="cage-swap-slider" id="cage-swap-label" class="ctrl-label">🔄 假设替换滑块（全鸡 ➔ 换兔）</label>
+                  <span id="cage-swap-val" class="ctrl-val teal-val">0 兔 · 8 鸡</span>
+                </div>
+                <div class="slider-row">
+                  <button id="cage-swap-dec" class="step-btn" type="button" aria-label="换回1个小量">-1</button>
+                  <input id="cage-swap-slider" class="lab-slider teal-slider" type="range" min="0" max="8" step="1" value="0">
+                  <button id="cage-swap-inc" class="step-btn" type="button" aria-label="替换1个大量">+1</button>
+                </div>
+                <div id="cage-swap-hint" class="scale-labels">
+                  <span>全为小鸡 (最小腿数)</span>
+                  <span>每换1只 +2 条腿</span>
+                  <span>全为小兔</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- ============ 实验台 ②：🌳 植树与间隔实验室控件 ============ -->
+            <div id="ctrl-tree-panel" class="bench-panel" hidden>
+              <div id="ctrl-tree-scene" class="control-group" hidden>
+                <div class="ctrl-label-row">
+                  <span class="ctrl-label">🪵 间隔变形场景切换</span>
+                  <span id="tree-scene-val" class="ctrl-val">林荫道植树</span>
+                </div>
+                <div class="seg-group three" role="group" aria-label="间隔变形场景">
+                  <button class="seg-btn active" type="button" data-tree-scene="road">🌳 植树</button>
+                  <button class="seg-btn" type="button" data-tree-scene="wood">🪵 锯木头</button>
+                  <button class="seg-btn" type="button" data-tree-scene="stairs">🏢 爬楼梯</button>
+                </div>
+              </div>
+
+              <div id="ctrl-tree-topo" class="control-group">
+                <div class="ctrl-label-row">
+                  <span class="ctrl-label">🌲 四种植树/间隔拓扑模式</span>
+                  <span id="tree-topo-val" class="ctrl-val teal-val">两端都栽 (+1)</span>
+                </div>
+                <div class="seg-group two" role="group" aria-label="植树两端模式">
+                  <button class="seg-btn active" type="button" data-topo="both">🌲 两端都栽 (+1)</button>
+                  <button class="seg-btn" type="button" data-topo="one">🏠 只栽一端 (=)</button>
+                  <button class="seg-btn" type="button" data-topo="none">🌉 两端不栽 (-1)</button>
+                  <button class="seg-btn" type="button" data-topo="ring">⭕ 环形池塘 (=)</button>
+                </div>
+              </div>
+
+              <div id="ctrl-tree-length" class="control-group">
+                <div class="ctrl-label-row">
+                  <label for="tree-length-slider" id="tree-length-label" class="ctrl-label">📏 路线总长 L</label>
+                  <span id="tree-length-val" class="ctrl-val">20 米</span>
+                </div>
+                <div class="slider-row">
+                  <button id="tree-length-dec" class="step-btn" type="button" aria-label="减小总长度">-1</button>
+                  <input id="tree-length-slider" class="lab-slider" type="range" min="6" max="40" step="1" value="20">
+                  <button id="tree-length-inc" class="step-btn" type="button" aria-label="增大总长度">+1</button>
+                </div>
+              </div>
+
+              <div id="ctrl-tree-floor" class="control-group" hidden>
+                <div class="ctrl-label-row">
+                  <label for="tree-floor-slider" class="ctrl-label">🏢 从 1 楼走到几楼？</label>
+                  <span id="tree-floor-val" class="ctrl-val warm-val">5 楼 (爬 4 层)</span>
+                </div>
+                <div class="slider-row">
+                  <button id="tree-floor-dec" class="step-btn" type="button" aria-label="降低目标楼层">-1F</button>
+                  <input id="tree-floor-slider" class="lab-slider" type="range" min="2" max="8" step="1" value="5">
+                  <button id="tree-floor-inc" class="step-btn" type="button" aria-label="升高目标楼层">+1F</button>
+                </div>
+              </div>
+
+              <div class="control-group">
+                <div class="ctrl-label-row">
+                  <label for="tree-spacing-slider" id="tree-spacing-label" class="ctrl-label">📐 间距 d（也可在画布拖拽标尺）</label>
+                  <span id="tree-spacing-val" class="ctrl-val teal-val">4 米</span>
+                </div>
+                <div class="slider-row">
+                  <button id="tree-spacing-dec" class="step-btn" type="button" aria-label="减小间距">-1</button>
+                  <input id="tree-spacing-slider" class="lab-slider teal-slider" type="range" min="2" max="20" step="1" value="4">
+                  <button id="tree-spacing-inc" class="step-btn" type="button" aria-label="增大间距">+1</button>
+                </div>
+                <div id="tree-pair-summary" class="mini-telemetry-line">
+                  一一对应配对：每 1 段间隔配 1 棵树，观察终点收尾变化！
+                </div>
+              </div>
+            </div>
+
+            <!-- ============ 实验台 ③：🚂 相遇与追及线段图台控件 ============ -->
+            <div id="ctrl-motion-panel" class="bench-panel" hidden>
+              <div class="control-group">
+                <div class="ctrl-label-row">
+                  <span class="ctrl-label">🚂 行程线段图模式切换</span>
+                  <span id="motion-mode-val" class="ctrl-val">相向相遇</span>
+                </div>
+                <div class="seg-group two" role="group" aria-label="行程问题模式">
+                  <button class="seg-btn active" type="button" data-motion-mode="meet">🤝 相向相遇</button>
+                  <button class="seg-btn" type="button" data-motion-mode="chase">🏃 同向追及</button>
+                  <button class="seg-btn" type="button" data-motion-mode="ring">🔄 环形跑道</button>
+                  <button class="seg-btn" type="button" data-motion-mode="bridge">🌉 火车过桥</button>
+                </div>
+              </div>
+
+              <div id="ctrl-ring-dir" class="control-group" hidden>
+                <div class="ctrl-label-row">
+                  <span class="ctrl-label">🧭 环形跑道出发方向</span>
+                  <span id="ring-dir-val" class="ctrl-val teal-val">背向相遇</span>
+                </div>
+                <div class="seg-group two" role="group" aria-label="环形跑道出发方向">
+                  <button class="seg-btn active" type="button" data-ring-dir="opposite">↔️ 背向出发 (合走1圈)</button>
+                  <button class="seg-btn" type="button" data-ring-dir="same">➡️ 同向套圈 (多跑1圈)</button>
+                </div>
+              </div>
+
+              <div class="control-group">
+                <div class="ctrl-label-row">
+                  <label for="motion-dist-slider" id="motion-dist-label" class="ctrl-label">📏 总路程 S</label>
+                  <span id="motion-dist-val" class="ctrl-val">450 米</span>
+                </div>
+                <div class="slider-row">
+                  <button id="motion-dist-dec" class="step-btn" type="button" aria-label="减小路程">-10</button>
+                  <input id="motion-dist-slider" class="lab-slider" type="range" min="30" max="600" step="6" value="450">
+                  <button id="motion-dist-inc" class="step-btn" type="button" aria-label="增大路程">+10</button>
+                </div>
+              </div>
+
+              <div class="control-group">
+                <div class="ctrl-label-row">
+                  <label for="motion-va-slider" id="motion-va-label" class="ctrl-label">🚂 甲车速度 v甲</label>
+                  <span id="motion-va-val" class="ctrl-val">50 m/s</span>
+                </div>
+                <div class="slider-row">
+                  <button id="motion-va-dec" class="step-btn" type="button" aria-label="减小甲速度">-1</button>
+                  <input id="motion-va-slider" class="lab-slider" type="range" min="5" max="80" step="1" value="50">
+                  <button id="motion-va-inc" class="step-btn" type="button" aria-label="增大甲速度">+1</button>
+                </div>
+              </div>
+
+              <div id="ctrl-motion-vb" class="control-group">
+                <div class="ctrl-label-row">
+                  <label for="motion-vb-slider" id="motion-vb-label" class="ctrl-label">🚄 乙车速度 v乙</label>
+                  <span id="motion-vb-val" class="ctrl-val warm-val">40 m/s</span>
+                </div>
+                <div class="slider-row">
+                  <button id="motion-vb-dec" class="step-btn" type="button" aria-label="减小乙速度">-1</button>
+                  <input id="motion-vb-slider" class="lab-slider teal-slider" type="range" min="4" max="80" step="1" value="40">
+                  <button id="motion-vb-inc" class="step-btn" type="button" aria-label="增大乙速度">+1</button>
+                </div>
+              </div>
+
+              <div id="ctrl-motion-train" class="control-group" hidden>
+                <div class="ctrl-label-row">
+                  <label for="motion-train-slider" class="ctrl-label">🚃 动车车身长度 L车</label>
+                  <span id="motion-train-val" class="ctrl-val teal-val">120 米</span>
+                </div>
+                <div class="slider-row">
+                  <button id="motion-train-dec" class="step-btn" type="button" aria-label="减小车身长度">-10</button>
+                  <input id="motion-train-slider" class="lab-slider teal-slider" type="range" min="40" max="240" step="10" value="120">
+                  <button id="motion-train-inc" class="step-btn" type="button" aria-label="增大车身长度">+10</button>
+                </div>
+              </div>
+
+              <div class="motion-quick-bar">
+                <button id="motion-play-btn" class="whistle-primary-btn" type="button">▶ 发车演示线段</button>
+                <button id="motion-step1s-btn" class="whistle-secondary-btn" type="button">⏭ 按每秒单步推进</button>
+                <button id="motion-rewind-btn" class="mini-ghost-btn" type="button">⏮ 回到起点 (0s)</button>
+              </div>
+            </div>
+
+            <!-- 建模结论选择题（部分关卡启用） -->
+            <div id="ctrl-choice" class="control-group choice-group" hidden>
+              <div class="ctrl-label-row">
+                <span id="choice-title" class="ctrl-label">🔎 选出正确的建模结论</span>
+              </div>
+              <div id="choice-list" class="choice-list" role="radiogroup" aria-label="数学建模结论选项"></div>
+            </div>
+
+            <!-- 高对比度 OLED 实时数字仪表盘（随三大实验台自动切换） -->
+            <div id="sandbox-telemetry" class="sandbox-telemetry">
+              <div class="tele-grid">
+                <div class="tele-item">
+                  <span id="tele-k1" class="tele-k">🐔 小鸡数量</span>
+                  <strong id="tele-v1" class="tele-v amber">8 只</strong>
+                </div>
+                <div class="tele-item">
+                  <span id="tele-k2" class="tele-k">🐇 小兔数量</span>
+                  <strong id="tele-v2" class="tele-v teal">0 只</strong>
+                </div>
+                <div class="tele-item">
+                  <span id="tele-k3" class="tele-k">🦵 当前总腿数</span>
+                  <strong id="tele-v3" class="tele-v blue">16 条腿</strong>
+                </div>
+                <div class="tele-item">
+                  <span id="tele-k4" class="tele-k">📣 地上剩余腿</span>
+                  <strong id="tele-v4" class="tele-v green">16 条腿</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <button id="submit-btn" class="submit-btn" type="button">✅ 验证建模推演</button>
+
+          <div class="helper-row">
+            <button id="hint-btn" class="hint-btn" type="button">💡 解题锦囊</button>
+            <button id="reset-btn" class="reset-btn" type="button">↺ 重置本关</button>
+          </div>
+
+          <div id="feedback-box" class="feedback-box" aria-live="polite">
+            动手吹响抬腿哨、调整植树间距或单步推进线段图，让隐藏的数量关系自己跳出来吧！
+          </div>
+
+          <!-- 过关后展示的数学模型锦囊卡 -->
+          <section id="science-card" class="science-card" hidden aria-live="polite">
+            <div class="science-card-head">
+              <span class="science-badge">📘 解题模型卡</span>
+              <strong id="science-title" class="science-title"></strong>
+            </div>
+            <p id="science-body" class="science-body"></p>
+            <div id="science-formula" class="science-formula"></div>
+            <button id="next-btn" class="next-btn" type="button">下一关 ➔</button>
+          </section>
+        </div>
+
+        <!-- 标签页 2：📊 规律图表与记录 -->
+        <div id="rail-pane-data" class="lk-rail-pane lk-pane-hidden">
+          <div id="chart-cage-wrap"></div>
+          <div id="chart-tree-wrap" hidden></div>
+          <div id="chart-motion-wrap" hidden></div>
+          <div id="data-notebook-mount"></div>
+        </div>
+
+        <!-- 标签页 3：📖 解题锦囊与沙盒 -->
+        <div id="rail-pane-guide" class="lk-rail-pane lk-pane-hidden">
+          <div class="guide-oled-card">
+            <div class="guide-card-title">📐 小学三大必考应用题黄金线段口诀</div>
+            <div class="guide-formula-list">
+              <div class="guide-formula-row">
+                <span class="gf-name">🐔🐇 抬腿假设法</span>
+                <code class="gf-eq">兔数 = (总腿 - 2×总头) ÷ (4 - 2)</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">🌲 两端都栽树</span>
+                <code class="gf-eq">棵数 = 总长 ÷ 间距 + 1</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">⭕ 一端 / 环形池塘</span>
+                <code class="gf-eq">棵数 = 总长 ÷ 间距 = 间隔数</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">🪵 两端不栽 / 锯木</span>
+                <code class="gf-eq">棵数(锯次) = 间隔数(段数) - 1</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">🤝 相向相遇线段</span>
+                <code class="gf-eq">路程和 = (v甲 + v乙) × t相遇</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">🏃 同向追及线段</span>
+                <code class="gf-eq">路程差 = (v快 - v慢) × t追及</code>
+              </div>
+              <div class="guide-formula-row">
+                <span class="gf-name">🌉 火车完全过桥</span>
+                <code class="gf-eq">总路程 = 桥长 + 车身长</code>
+              </div>
+            </div>
+          </div>
+
+          <div class="guide-ref-card">
+            <div class="guide-ref-title">🛠️ 一键进入自由建模实验台</div>
+            <p class="guide-sandbox-desc">想把课本或作业里的应用题输入实验台自己搭线段图？点击下方按钮立即进入自由沙盒：</p>
+            <div class="guide-sandbox-btns">
+              <button class="sandbox-preset-btn" type="button" data-quick-sandbox="sb_cage">🐔🐇 自由鸡兔台</button>
+              <button class="sandbox-preset-btn" type="button" data-quick-sandbox="sb_tree">🌳 自由植树台</button>
+              <button class="sandbox-preset-btn" type="button" data-quick-sandbox="sb_meet">🤝 自由相遇台</button>
+              <button class="sandbox-preset-btn" type="button" data-quick-sandbox="sb_bridge">🌉 自由过桥台</button>
+            </div>
+          </div>
+
+          <div class="guide-ref-card">
+            <div class="guide-ref-title">📘 已解锁关卡解题模型卡</div>
+            <div id="guide-science-list" class="guide-science-list">
+              <div class="guide-empty">通关任意关卡后，对应的数形结合解题模型卡会自动收录到这里，方便考前随时温习！</div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>自然拼读小火车 - 趣味英语自然拼读闯关与摩天轮工坊</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <div class="brand-group">
+      <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+      <h1 class="game-title">自然拼读小火车 <span aria-hidden="true">🚂🌈</span></h1>
+    </div>
+
+    <nav class="mode-tabs" aria-label="玩法模式切换">
+      <button type="button" class="mode-tab active" data-mode="adventure">🚂 闯关车站</button>
+      <button type="button" class="mode-tab" data-mode="wheel">🎡 拼读摩天轮</button>
+      <button type="button" class="mode-tab" data-mode="book">📖 单词图鉴 <span id="book-badge" class="tab-count">0/48</span></button>
+    </nav>
+
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge" title="车站通关星星">⭐ 0 / 36</span>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== 模式 1：12 站闯关铁道舞台 ==================== -->
+    <section id="view-adventure" class="view-section active" aria-label="自然拼读闯关车站">
+      <nav id="world-strip" class="world-strip" aria-label="四大拼读路线"></nav>
+      <div class="station-nav-row">
+        <nav id="station-strip" class="station-strip" aria-label="当前路线车站选择"></nav>
+        <div id="word-progress" class="word-progress" aria-label="本站小火车进度"></div>
+      </div>
+
+      <div class="railway-workspace">
+        <!-- 左侧核心舞台：拼读彩虹蒸汽小火车 + 滑音拼读器 -->
+        <div class="train-stage-card">
+          <div class="station-signboard">
+            <div class="clue-main">
+              <div id="clue-emoji" class="clue-medallion" aria-hidden="true">🐱</div>
+              <div class="clue-copy">
+                <div class="clue-topline">
+                  <span id="station-tag" class="station-tag">第 1-1 站 · -at / -ap / -an</span>
+                  <span id="clue-ipa" class="clue-ipa">/kæt/</span>
+                </div>
+                <div id="clue-zh" class="clue-zh">目标单词：小猫</div>
+              </div>
+            </div>
+            <button id="speak-word-btn" class="listen-btn" type="button">
+              🔊 听美式发音
+            </button>
+          </div>
+
+          <!-- 第 3 站专属：魔法静音 e 变身对比条 -->
+          <div id="magic-pair-bar" class="magic-pair-bar" hidden>
+            <div class="magic-pair-text" id="magic-pair-text"></div>
+            <button id="magic-toggle-btn" class="magic-toggle-btn" type="button">
+              🪄 拔掉/加上魔法 e 看变身
+            </button>
+          </div>
+
+          <!-- 铁道草地与三节耦合蒸汽小火车舞台 -->
+          <div id="track-meadow" class="track-meadow">
+            <div class="sky-clouds" aria-hidden="true">
+              <span class="cloud c1">☁️</span>
+              <span class="cloud c2">☁️</span>
+            </div>
+
+            <!-- 魔法静音 e 彩虹光束层 -->
+            <div id="magic-arc" class="magic-arc" hidden aria-hidden="true">
+              <span class="magic-arc-label">✨ 静音 e 施展魔法 ➔ 元音读字母本音！</span>
+            </div>
+
+            <!-- 音素蒸汽烟圈气泡层 -->
+            <div id="smoke-banner" class="smoke-banner" aria-live="polite">
+              点点任意车厢喷出音素蒸汽烟圈 ✨
+            </div>
+
+            <!-- 火车车厢耦合总成 -->
+            <div id="train-assembly" class="train-assembly" role="group" aria-label="拼读小火车车厢">
+              <!-- 由 game.js 动态渲染车头 Onset、元音核心 Nucleus、车尾 Coda 与可选魔法静音 e -->
+            </div>
+
+            <!-- 铁轨与枕木 -->
+            <div class="railroad-bed" aria-hidden="true">
+              <div class="steel-rail"></div>
+              <div class="wooden-sleepers"></div>
+            </div>
+
+            <!-- 合体成功欢呼横幅 -->
+            <div id="coupled-banner" class="coupled-banner" hidden>
+              <div class="coupled-word-main">
+                <span id="coupled-emoji" class="coupled-emoji">🐱</span>
+                <div>
+                  <div class="coupled-word-line">
+                    <strong id="coupled-word">cat</strong>
+                    <span id="coupled-ipa">/kæt/</span>
+                  </div>
+                  <div id="coupled-zh" class="coupled-zh">小猫 · 已收入拼读图鉴！</div>
+                </div>
+              </div>
+              <div class="coupled-actions">
+                <button id="replay-win-btn" class="secondary-btn" type="button">🔊 再听发音</button>
+                <button id="next-word-btn" class="next-train-btn" type="button">下一列小火车 ➔</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 触感滑音拼读器 (Tactile Sound-by-Sound Slider) -->
+          <div class="blend-slider-panel">
+            <div class="slider-header">
+              <span class="slider-title">🎛️ 滑音拼读器：向右拖动滑块逐节喷烟，滑到底合体发车！</span>
+              <span id="slider-step-hint" class="slider-step-hint">准备就绪</span>
+            </div>
+            <div class="slider-control-row">
+              <div class="slider-track-wrap">
+                <input
+                  id="blend-slider"
+                  class="blend-slider"
+                  type="range"
+                  min="0"
+                  max="100"
+                  value="0"
+                  aria-label="滑音拼读滑块"
+                >
+                <div class="slider-stops" aria-hidden="true">
+                  <span data-stop="1">1 车头音</span>
+                  <span data-stop="2">2 元音核</span>
+                  <span data-stop="3">3 结尾音</span>
+                  <span data-stop="4">🏁 合体!</span>
+                </div>
+              </div>
+              <button id="blend-btn" class="blend-launch-btn" type="button">
+                🚂 合体发车 Blend!
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 右侧调度台：车厢字母卡片选择 + 列车长拼读口诀 -->
+        <aside class="dispatcher-card">
+          <div class="dispatcher-head">
+            <div>
+              <h2 class="dispatcher-title">🧰 车厢零件调度台</h2>
+              <p id="active-slot-tip" class="active-slot-tip">点选下方字母装入空车厢</p>
+            </div>
+            <span class="kbd-tip">键 1–5 选卡 · ↵ 发车</span>
+          </div>
+
+          <div id="tile-grid" class="tile-grid" role="group" aria-label="车厢字母零件选择"></div>
+
+          <div class="tool-btn-row">
+            <button id="undo-btn" class="secondary-btn" type="button" title="快捷键 Backspace">↩ 撤回零件</button>
+            <button id="clear-btn" class="secondary-btn" type="button">🧹 重排空厢</button>
+            <button id="hint-btn" class="hint-btn" type="button" title="快捷键 H">💡 拼读提示</button>
+          </div>
+
+          <div id="feedback-box" class="feedback-box" aria-live="polite">
+            先听听目标单词发音，把缺少的车厢零件装好，再合体发车吧！
+          </div>
+
+          <div class="coach-rule-card">
+            <div class="coach-rule-head">
+              <span id="rule-title" class="rule-title">🚂 短元音三节车口诀</span>
+              <button id="coach-voice-btn" class="mini-voice-btn" type="button">🔊 列车长讲解</button>
+            </div>
+            <p id="rule-rhyme" class="rule-rhyme">
+              辅音车头打头阵，短元音坐中间舱，辅音车尾收好音，三声滑读咔嚓合！
+            </p>
+            <p id="station-tip" class="station-tip"></p>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== 模式 2：自由拼读摩天轮 ==================== -->
+    <section id="view-wheel" class="view-section" hidden aria-label="自由拼读摩天轮工坊">
+      <div class="wheel-layout">
+        <div class="wheel-card">
+          <div class="wheel-header">
+            <div>
+              <h2 class="section-heading">🎡 自由拼读摩天轮工坊</h2>
+              <p class="section-sub">自由转动「辅音车头」与「元音韵尾」，看看能拼出地球真词还是搞笑外星词！</p>
+            </div>
+            <button id="wheel-random-btn" class="random-spin-btn" type="button">🎲 随机转一转</button>
+          </div>
+
+          <div class="dual-wheels">
+            <!-- 左侧车头轮 -->
+            <div class="wheel-column">
+              <div class="wheel-col-title">🚂 辅音车头轮 (Onset)</div>
+              <div class="wheel-spinner">
+                <button id="onset-prev" class="spin-arrow" type="button" aria-label="上一个车头">◀</button>
+                <div id="onset-display" class="wheel-big-slot onset-theme">c</div>
+                <button id="onset-next" class="spin-arrow" type="button" aria-label="下一个车头">▶</button>
+              </div>
+              <div id="onset-chips" class="wheel-chips" role="group" aria-label="全部车头选择"></div>
+            </div>
+
+            <div class="wheel-plus" aria-hidden="true">➕</div>
+
+            <!-- 右侧韵尾轮 -->
+            <div class="wheel-column">
+              <div class="wheel-col-title">🚃🚋 韵尾能量轮 (Rime)</div>
+              <div class="wheel-spinner">
+                <button id="rime-prev" class="spin-arrow" type="button" aria-label="上一个韵尾">◀</button>
+                <div id="rime-display" class="wheel-big-slot rime-theme">-at</div>
+                <button id="rime-next" class="spin-arrow" type="button" aria-label="下一个韵尾">▶</button>
+              </div>
+              <div id="rime-chips" class="wheel-chips" role="group" aria-label="全部韵尾选择"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 摩天轮鉴定结果与迷你小火车展示 -->
+        <div id="wheel-result-card" class="wheel-result-card real">
+          <div class="wheel-result-badge" id="wheel-badge">🌟 核心图鉴真词</div>
+          <div id="wheel-mini-train" class="wheel-mini-train" aria-label="摩天轮拆解车厢"></div>
+          <div class="wheel-word-hero">
+            <span id="wheel-emoji" class="wheel-emoji">🐱</span>
+            <div>
+              <div class="wheel-word-title">
+                <strong id="wheel-word">cat</strong>
+                <span id="wheel-ipa">/kæt/</span>
+              </div>
+              <div id="wheel-zh" class="wheel-zh">小猫</div>
+            </div>
+          </div>
+          <p id="wheel-message" class="wheel-message"></p>
+          <div class="wheel-actions">
+            <button id="wheel-speak-btn" class="listen-btn" type="button">🔊 听美式发音</button>
+            <span id="wheel-stats" class="wheel-stats">摩天轮已发现真词：0 个</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 模式 3：拼读单词图鉴 ==================== -->
+    <section id="view-book" class="view-section" hidden aria-label="拼读单词图鉴">
+      <div class="book-header-card">
+        <div>
+          <h2 class="section-heading">📖 拼读彩虹单词图鉴</h2>
+          <p class="section-sub">点按任意单词卡，随时听纯正美式英语发音并查看三节车厢拼读拆解！通关收集后点亮金星印章。</p>
+        </div>
+        <div id="book-summary" class="book-summary">已点亮 0 / 48 核心词</div>
+      </div>
+
+      <div id="book-filters" class="book-filters" role="group" aria-label="按拼读世界筛选"></div>
+      <div id="book-grid" class="book-grid"></div>
+    </section>
+  </main>
+
+  <!-- 车站通关结算弹窗 -->
+  <div id="station-modal" class="modal-backdrop" hidden>
+    <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-whistle" aria-hidden="true">🚂🎉</div>
+      <h2 id="modal-title" class="modal-title">小猫果酱站 · 准点通关！</h2>
+      <div id="modal-stars" class="modal-stars">⭐⭐⭐</div>
+      <p id="modal-desc" class="modal-desc">本站 4 列拼读小火车全部顺利发车！点单词可再听一遍：</p>
+      <div id="modal-words" class="modal-words"></div>
+      <div class="modal-actions">
+        <button id="modal-replay-btn" class="secondary-btn" type="button">🔄 重玩本站</button>
+        <button id="modal-next-btn" class="next-train-btn" type="button">前往下一站 ➔</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

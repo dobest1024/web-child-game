@@ -1,0 +1,1652 @@
+/* 自然拼读小火车 (phonics-train) - 阳光铁道木玩蒸汽火车主题 */
+:root {
+  --sky-meadow: #e8f6ff;
+  --meadow-grass: #dcf5e3;
+  --station-board: #fffdf7;
+  --rail-ink: #172554;
+  --rail-muted: #475569;
+  --loco-coral: #e63946;
+  --loco-dark: #b91c1c;
+  --boiler-amber: #f59e0b;
+  --boiler-dark: #b45309;
+  --caboose-teal: #0d9488;
+  --caboose-dark: #0f766e;
+  --magic-plum: #7c3aed;
+  --magic-soft: #f3e8ff;
+  --track-steel: #64748b;
+  --sleeper-wood: #92400e;
+  --board-border: #cbd5e1;
+  --font-en: "Avenir Next Rounded", "Arial Rounded MT Bold", "Trebuchet MS", system-ui, -apple-system, sans-serif;
+  --font-ui: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  overscroll-behavior: none;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+body {
+  font-family: var(--font-ui);
+  color: var(--rail-ink);
+  background: linear-gradient(180deg, var(--sky-meadow) 0%, #f3fbff 55%, var(--meadow-grass) 100%);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+button,
+input {
+  font-family: inherit;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible {
+  outline: 3px solid #0284c7;
+  outline-offset: 2px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* ==================== 顶部铁道站牌导航 ==================== */
+.top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 14px;
+  background: rgba(255, 253, 247, 0.95);
+  border-bottom: 2px solid #bae6fd;
+  flex-wrap: wrap;
+}
+
+.brand-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.back-link {
+  color: var(--rail-ink);
+  text-decoration: none;
+  font-weight: 800;
+  font-size: 13px;
+  padding: 6px 11px;
+  background: #e0f2fe;
+  border: 1.5px solid #7dd3fc;
+  border-radius: 10px;
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+
+.back-link:hover {
+  background: #bae6fd;
+}
+
+.game-title {
+  font-size: clamp(16px, 2vw, 20px);
+  font-weight: 900;
+  color: var(--rail-ink);
+  white-space: nowrap;
+}
+
+.mode-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #e2f1fb;
+  padding: 4px;
+  border-radius: 12px;
+  flex-wrap: wrap;
+}
+
+.mode-tab {
+  border: none;
+  background: transparent;
+  color: #334155;
+  font-weight: 800;
+  font-size: 13px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background 0.15s, color 0.15s;
+}
+
+.mode-tab:hover {
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.mode-tab.active {
+  background: #ffffff;
+  color: var(--loco-coral);
+  box-shadow: 0 2px 6px rgba(23, 37, 84, 0.1);
+}
+
+.tab-count {
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  border: 1px solid #fcd34d;
+}
+
+.top-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.star-badge {
+  background: #fef9c3;
+  border: 1.5px solid #facc15;
+  color: #854d0e;
+  font-weight: 900;
+  font-size: 13px;
+  padding: 5px 11px;
+  border-radius: 99px;
+  white-space: nowrap;
+}
+
+.pill-btn {
+  background: #ffffff;
+  border: 1.5px solid #94a3b8;
+  color: var(--rail-ink);
+  font-weight: 800;
+  font-size: 13px;
+  padding: 5px 11px;
+  border-radius: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pill-btn:hover {
+  background: #f1f5f9;
+}
+
+/* ==================== 主体容器与路线车票栏 ==================== */
+.container {
+  flex: 1;
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 10px 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.view-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.world-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.world-ticket {
+  background: rgba(255, 255, 255, 0.85);
+  border: 2px solid #bae6fd;
+  border-radius: 12px;
+  padding: 7px 10px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  transition: transform 0.1s, border-color 0.15s, background 0.15s;
+}
+
+.world-ticket:hover {
+  background: #ffffff;
+  border-color: #38bdf8;
+}
+
+.world-ticket.active {
+  background: #ffffff;
+  border-color: var(--loco-coral);
+  box-shadow: 0 3px 0 rgba(230, 57, 70, 0.18);
+}
+
+.world-icon {
+  font-size: 22px;
+  flex-shrink: 0;
+}
+
+.world-meta {
+  min-width: 0;
+}
+
+.world-name {
+  font-weight: 900;
+  font-size: 13.5px;
+  color: var(--rail-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.world-sub {
+  font-size: 11.5px;
+  color: var(--rail-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.station-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.station-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.station-pill {
+  background: rgba(255, 255, 255, 0.88);
+  border: 1.5px solid #cbd5e1;
+  border-radius: 99px;
+  padding: 5px 12px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #334155;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.station-pill.active {
+  background: var(--rail-ink);
+  border-color: var(--rail-ink);
+  color: #ffffff;
+}
+
+.word-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.word-dot {
+  border: 1.5px solid #94a3b8;
+  background: #ffffff;
+  color: #334155;
+  font-family: var(--font-en);
+  font-weight: 800;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  cursor: pointer;
+}
+
+.word-dot.active {
+  background: var(--boiler-amber);
+  border-color: var(--boiler-dark);
+  color: #ffffff;
+}
+
+.word-dot.done {
+  background: #dcfce7;
+  border-color: #16a34a;
+  color: #166534;
+}
+
+/* ==================== 双栏铁道工作台 ==================== */
+.railway-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.48fr) minmax(295px, 0.92fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.train-stage-card,
+.dispatcher-card {
+  background: var(--station-board);
+  border: 2px solid #bae6fd;
+  border-radius: 18px;
+  padding: 13px;
+  box-shadow: 0 6px 18px rgba(23, 37, 84, 0.06);
+  min-width: 0;
+}
+
+.train-stage-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 木牌线索栏 */
+.station-signboard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #fff8eb;
+  border: 2px solid #fcd34d;
+  border-radius: 14px;
+  padding: 9px 12px;
+  flex-wrap: wrap;
+}
+
+.clue-main {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.clue-medallion {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 2px solid #fbbf24;
+  display: grid;
+  place-items: center;
+  font-size: 31px;
+  flex-shrink: 0;
+  box-shadow: 0 3px 0 #fde68a;
+}
+
+.clue-copy {
+  min-width: 0;
+}
+
+.clue-topline {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.station-tag {
+  font-size: 12px;
+  font-weight: 800;
+  color: #92400e;
+  background: #fef3c7;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.clue-ipa {
+  font-family: var(--font-en);
+  font-size: 13px;
+  font-weight: 700;
+  color: #0369a1;
+  background: #e0f2fe;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.clue-zh {
+  font-size: 17px;
+  font-weight: 900;
+  color: var(--rail-ink);
+  margin-top: 3px;
+}
+
+.listen-btn {
+  background: #0284c7;
+  color: #ffffff;
+  border: none;
+  border-bottom: 3px solid #0369a1;
+  font-weight: 800;
+  font-size: 13.5px;
+  padding: 9px 14px;
+  border-radius: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.08s, background 0.15s;
+}
+
+.listen-btn:hover {
+  background: #0369a1;
+}
+
+.listen-btn:active {
+  transform: translateY(1px);
+}
+
+/* 魔法静音 e 最小对立组对比栏 */
+.magic-pair-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--magic-soft);
+  border: 1.5px solid #c084fc;
+  border-radius: 12px;
+  padding: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.magic-pair-text {
+  font-size: 13px;
+  font-weight: 800;
+  color: #581c87;
+}
+
+.magic-toggle-btn {
+  background: var(--magic-plum);
+  color: #ffffff;
+  border: none;
+  border-radius: 9px;
+  padding: 6px 11px;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.magic-toggle-btn:hover {
+  background: #6d28d9;
+}
+
+/* ==================== 铁道草地与三节小火车总成 ==================== */
+.track-meadow {
+  position: relative;
+  background: linear-gradient(180deg, #dff3ff 0%, #eefaff 58%, #bdecc8 58%, #9ce0ad 100%);
+  border: 2px solid #93c5fd;
+  border-radius: 16px;
+  padding: 12px 10px 26px;
+  min-height: 236px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+}
+
+.sky-clouds {
+  position: absolute;
+  top: 8px;
+  left: 14px;
+  right: 14px;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+  opacity: 0.72;
+  font-size: 22px;
+}
+
+.smoke-banner {
+  position: relative;
+  z-index: 2;
+  align-self: center;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1.5px solid #bae6fd;
+  border-radius: 99px;
+  padding: 4px 14px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--rail-ink);
+  text-align: center;
+  max-width: 100%;
+  box-shadow: 0 2px 8px rgba(23, 37, 84, 0.08);
+  transition: transform 0.15s, background 0.15s;
+}
+
+.smoke-banner.puff-active {
+  background: #fef9c3;
+  border-color: #facc15;
+  transform: scale(1.04);
+}
+
+.magic-arc {
+  position: relative;
+  z-index: 2;
+  align-self: center;
+  margin-top: 4px;
+  background: linear-gradient(90deg, #f59e0b, #9333ea);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 3px 12px;
+  border-radius: 99px;
+  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.28);
+}
+
+.train-assembly {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px;
+  margin: 18px auto 8px;
+  width: 100%;
+  max-width: 600px;
+  transition: gap 0.28s cubic-bezier(0.34, 1.56, 0.64, 1), transform 0.45s ease;
+}
+
+.train-assembly.coupled {
+  gap: 2px;
+  animation: train-chug 0.65s ease-in-out 2;
+}
+
+.train-assembly.wrong-shake {
+  animation: wrong-wiggle 0.36s ease;
+}
+
+@keyframes train-chug {
+  0%, 100% { transform: translateX(0) translateY(0); }
+  30% { transform: translateX(8px) translateY(-3px); }
+  65% { transform: translateX(14px) translateY(0); }
+}
+
+@keyframes wrong-wiggle {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-6px); }
+  75% { transform: translateX(6px); }
+}
+
+/* 单节火车车厢 */
+.train-car {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 152px;
+  border-radius: 14px 14px 8px 8px;
+  padding: 8px 6px 12px;
+  border: 2.5px solid transparent;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  color: #ffffff;
+  transition: transform 0.14s, box-shadow 0.15s, filter 0.15s;
+}
+
+.train-car:hover {
+  transform: translateY(-2px);
+}
+
+.train-car.puffing {
+  transform: translateY(-6px) scale(1.03);
+}
+
+/* 车头烟囱 */
+.car-onset {
+  background: linear-gradient(180deg, #ef4444 0%, var(--loco-coral) 100%);
+  border-color: var(--loco-dark);
+  box-shadow: 0 4px 0 var(--loco-dark);
+}
+
+.car-onset::before {
+  content: "";
+  position: absolute;
+  top: -12px;
+  left: 14px;
+  width: 16px;
+  height: 12px;
+  background: var(--loco-dark);
+  border-radius: 4px 4px 0 0;
+}
+
+.car-nucleus {
+  background: linear-gradient(180deg, #fbbf24 0%, var(--boiler-amber) 100%);
+  border-color: var(--boiler-dark);
+  box-shadow: 0 4px 0 var(--boiler-dark);
+  color: #1e293b;
+}
+
+.car-coda {
+  background: linear-gradient(180deg, #14b8a6 0%, var(--caboose-teal) 100%);
+  border-color: var(--caboose-dark);
+  box-shadow: 0 4px 0 var(--caboose-dark);
+}
+
+.car-magicE {
+  max-width: 112px;
+  background: linear-gradient(180deg, #a855f7 0%, var(--magic-plum) 100%);
+  border-color: #5b21b6;
+  box-shadow: 0 4px 0 #5b21b6;
+}
+
+.car-magicE.dimmed {
+  opacity: 0.35;
+  filter: grayscale(0.6);
+}
+
+/* 待填槽位高亮 */
+.train-car.slot-empty {
+  background: #ffffff;
+  color: var(--rail-ink);
+  border-style: dashed;
+}
+
+.car-onset.slot-empty { border-color: var(--loco-coral); }
+.car-nucleus.slot-empty { border-color: var(--boiler-amber); }
+.car-coda.slot-empty { border-color: var(--caboose-teal); }
+.car-magicE.slot-empty { border-color: var(--magic-plum); }
+
+.train-car.slot-selected {
+  box-shadow: 0 0 0 4px rgba(2, 132, 199, 0.38), 0 4px 0 rgba(15, 23, 42, 0.25);
+}
+
+.car-role {
+  font-size: 11px;
+  font-weight: 800;
+  opacity: 0.92;
+  white-space: nowrap;
+}
+
+.car-letters {
+  font-family: var(--font-en);
+  font-size: clamp(24px, 3.6vw, 34px);
+  font-weight: 900;
+  line-height: 1.08;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.car-phoneme {
+  font-family: var(--font-en);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.24);
+  white-space: nowrap;
+}
+
+.car-nucleus .car-phoneme,
+.train-car.slot-empty .car-phoneme {
+  background: rgba(15, 23, 42, 0.08);
+}
+
+/* 车轮与磁吸挂钩 */
+.car-wheels {
+  position: absolute;
+  bottom: -10px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.wheel {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #1e293b;
+  border: 3px solid #cbd5e1;
+}
+
+.coupler-link {
+  align-self: center;
+  font-size: 14px;
+  color: #475569;
+  font-weight: 900;
+  flex-shrink: 0;
+  margin-bottom: 12px;
+}
+
+.train-assembly.coupled .coupler-link {
+  color: #16a34a;
+}
+
+/* 铁轨与木枕 */
+.railroad-bed {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 22px;
+  pointer-events: none;
+}
+
+.steel-rail {
+  height: 5px;
+  background: var(--track-steel);
+  border-top: 1.5px solid #e2e8f0;
+}
+
+.wooden-sleepers {
+  height: 17px;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--sleeper-wood) 0px,
+    var(--sleeper-wood) 14px,
+    transparent 14px,
+    transparent 30px
+  );
+  opacity: 0.78;
+}
+
+/* 合体通关欢呼横幅 */
+.coupled-banner {
+  position: relative;
+  z-index: 3;
+  margin-top: 8px;
+  background: #ffffff;
+  border: 2.5px solid #22c55e;
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  box-shadow: 0 6px 16px rgba(22, 163, 74, 0.16);
+}
+
+.coupled-word-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.coupled-emoji {
+  font-size: 34px;
+}
+
+.coupled-word-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.coupled-word-line strong {
+  font-family: var(--font-en);
+  font-size: 24px;
+  color: #15803d;
+}
+
+.coupled-word-line span {
+  font-family: var(--font-en);
+  font-size: 14px;
+  color: #0369a1;
+  font-weight: 700;
+}
+
+.coupled-zh {
+  font-size: 13px;
+  font-weight: 800;
+  color: #334155;
+}
+
+.coupled-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ==================== 触感滑音拼读器 ==================== */
+.blend-slider-panel {
+  background: #f8fafc;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.slider-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.slider-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--rail-ink);
+}
+
+.slider-step-hint {
+  font-size: 12px;
+  font-weight: 800;
+  color: #0369a1;
+  background: #e0f2fe;
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+
+.slider-control-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.slider-track-wrap {
+  flex: 1 1 210px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.blend-slider {
+  width: 100%;
+  height: 12px;
+  accent-color: var(--loco-coral);
+  cursor: pointer;
+}
+
+.slider-stops {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--rail-muted);
+}
+
+.blend-launch-btn {
+  background: linear-gradient(180deg, #ef4444 0%, var(--loco-coral) 100%);
+  color: #ffffff;
+  border: none;
+  border-bottom: 3.5px solid var(--loco-dark);
+  border-radius: 12px;
+  padding: 10px 16px;
+  font-size: 15px;
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.08s, filter 0.15s;
+}
+
+.blend-launch-btn:hover {
+  filter: brightness(1.05);
+}
+
+.blend-launch-btn:active {
+  transform: translateY(1px);
+}
+
+.next-train-btn {
+  background: #16a34a;
+  color: #ffffff;
+  border: none;
+  border-bottom: 3px solid #15803d;
+  border-radius: 11px;
+  padding: 9px 15px;
+  font-size: 14px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.next-train-btn:hover {
+  background: #15803d;
+}
+
+/* ==================== 右侧车厢零件调度台 ==================== */
+.dispatcher-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.dispatcher-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dispatcher-title {
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--rail-ink);
+}
+
+.active-slot-tip {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #0284c7;
+  margin-top: 2px;
+}
+
+.kbd-tip {
+  font-size: 11.5px;
+  color: var(--rail-muted);
+  background: #f1f5f9;
+  padding: 3px 8px;
+  border-radius: 7px;
+}
+
+.tile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
+  gap: 8px;
+}
+
+.tile-btn {
+  position: relative;
+  background: #ffffff;
+  border: 2px solid #94a3b8;
+  border-bottom-width: 4px;
+  border-radius: 13px;
+  padding: 11px 6px 9px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  transition: transform 0.08s, border-color 0.14s, background 0.14s;
+}
+
+.tile-btn:hover {
+  background: #f0f9ff;
+  border-color: #0284c7;
+}
+
+.tile-btn:active {
+  transform: translateY(2px);
+}
+
+.tile-btn.used {
+  background: #e0f2fe;
+  border-color: #0284c7;
+}
+
+.tile-key {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #64748b;
+}
+
+.tile-letters {
+  font-family: var(--font-en);
+  font-size: 24px;
+  font-weight: 900;
+  color: var(--rail-ink);
+}
+
+.tool-btn-row {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.secondary-btn,
+.hint-btn {
+  flex: 1 1 auto;
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+}
+
+.secondary-btn:hover {
+  background: #f1f5f9;
+}
+
+.hint-btn {
+  background: #fef9c3;
+  border-color: #facc15;
+  color: #854d0e;
+}
+
+.hint-btn:hover {
+  background: #fef08a;
+}
+
+.feedback-box {
+  background: #f0f9ff;
+  border: 1.5px solid #7dd3fc;
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  font-weight: 700;
+  color: #0c4a6e;
+}
+
+.feedback-box.ok {
+  background: #dcfce7;
+  border-color: #4ade80;
+  color: #14532d;
+}
+
+.feedback-box.warn {
+  background: #fff1f2;
+  border-color: #fda4af;
+  color: #881337;
+}
+
+.coach-rule-card {
+  background: #fffbeb;
+  border: 1.5px solid #fde68a;
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.coach-rule-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.rule-title {
+  font-size: 13.5px;
+  font-weight: 900;
+  color: #92400e;
+}
+
+.mini-voice-btn {
+  background: #ffffff;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 4px 9px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.rule-rhyme {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #78350f;
+  font-weight: 700;
+}
+
+.station-tip {
+  font-size: 12px;
+  color: #92400e;
+}
+
+/* ==================== 模式 2：自由拼读摩天轮 ==================== */
+.wheel-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(290px, 0.95fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.wheel-card,
+.wheel-result-card,
+.book-header-card {
+  background: var(--station-board);
+  border: 2px solid #bae6fd;
+  border-radius: 18px;
+  padding: 15px;
+  min-width: 0;
+}
+
+.wheel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.section-heading {
+  font-size: 18px;
+  font-weight: 900;
+  color: var(--rail-ink);
+}
+
+.section-sub {
+  font-size: 13px;
+  color: var(--rail-muted);
+  margin-top: 3px;
+  max-width: 68ch;
+}
+
+.random-spin-btn {
+  background: var(--boiler-amber);
+  color: #1e293b;
+  border: none;
+  border-bottom: 3px solid var(--boiler-dark);
+  font-weight: 900;
+  font-size: 14px;
+  padding: 9px 15px;
+  border-radius: 11px;
+  cursor: pointer;
+}
+
+.dual-wheels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+
+.wheel-column {
+  background: #f8fafc;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 14px;
+  padding: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.wheel-col-title {
+  font-size: 13px;
+  font-weight: 900;
+  text-align: center;
+  color: var(--rail-ink);
+}
+
+.wheel-spinner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.spin-arrow {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1.5px solid #94a3b8;
+  background: #ffffff;
+  font-size: 15px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.wheel-big-slot {
+  flex: 1;
+  min-width: 0;
+  height: 58px;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-en);
+  font-size: 30px;
+  font-weight: 900;
+  color: #ffffff;
+}
+
+.onset-theme {
+  background: var(--loco-coral);
+}
+
+.rime-theme {
+  background: var(--caboose-teal);
+}
+
+.wheel-plus {
+  font-size: 22px;
+  text-align: center;
+}
+
+.wheel-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  justify-content: center;
+}
+
+.spoke-chip {
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-family: var(--font-en);
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+  color: var(--rail-ink);
+}
+
+.spoke-chip.active {
+  background: var(--rail-ink);
+  border-color: var(--rail-ink);
+  color: #ffffff;
+}
+
+.wheel-result-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wheel-result-card.real {
+  border-color: #22c55e;
+  background: linear-gradient(180deg, #f0fdf4 0%, #ffffff 100%);
+}
+
+.wheel-result-card.alien {
+  border-color: #a855f7;
+  background: linear-gradient(180deg, #faf5ff 0%, #ffffff 100%);
+}
+
+.wheel-result-badge {
+  align-self: flex-start;
+  font-size: 12.5px;
+  font-weight: 900;
+  padding: 4px 11px;
+  border-radius: 99px;
+  background: #dcfce7;
+  color: #166534;
+}
+
+.wheel-result-card.alien .wheel-result-badge {
+  background: #f3e8ff;
+  color: #6b21a8;
+}
+
+.wheel-mini-train {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.mini-car {
+  padding: 6px 12px;
+  border-radius: 10px;
+  font-family: var(--font-en);
+  font-size: 20px;
+  font-weight: 900;
+  color: #ffffff;
+}
+
+.mini-car.onset { background: var(--loco-coral); }
+.mini-car.nucleus { background: var(--boiler-amber); color: #1e293b; }
+.mini-car.coda { background: var(--caboose-teal); }
+.mini-car.magic { background: var(--magic-plum); }
+
+.wheel-word-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.wheel-emoji {
+  font-size: 46px;
+}
+
+.wheel-word-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wheel-word-title strong {
+  font-family: var(--font-en);
+  font-size: 30px;
+  color: var(--rail-ink);
+}
+
+.wheel-word-title span {
+  font-family: var(--font-en);
+  font-size: 15px;
+  color: #0369a1;
+  font-weight: 700;
+}
+
+.wheel-zh {
+  font-size: 16px;
+  font-weight: 900;
+  color: #334155;
+}
+
+.wheel-message {
+  font-size: 13.5px;
+  line-height: 1.5;
+  font-weight: 700;
+  color: #334155;
+}
+
+.wheel-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wheel-stats {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #475569;
+}
+
+/* ==================== 模式 3：拼读单词图鉴 ==================== */
+.book-header-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.book-summary {
+  background: #fef3c7;
+  border: 1.5px solid #fbbf24;
+  color: #92400e;
+  font-weight: 900;
+  font-size: 14px;
+  padding: 7px 14px;
+  border-radius: 99px;
+}
+
+.book-filters {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.filter-btn {
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 99px;
+  padding: 6px 13px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #334155;
+  cursor: pointer;
+}
+
+.filter-btn.active {
+  background: var(--rail-ink);
+  border-color: var(--rail-ink);
+  color: #ffffff;
+}
+
+.book-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 10px;
+}
+
+.book-card {
+  background: #ffffff;
+  border: 2px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 11px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: transform 0.1s, border-color 0.15s;
+}
+
+.book-card:hover {
+  transform: translateY(-2px);
+  border-color: #38bdf8;
+}
+
+.book-card.collected {
+  border-color: #fbbf24;
+  background: linear-gradient(180deg, #fffbeb 0%, #ffffff 100%);
+}
+
+.book-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.book-emoji {
+  font-size: 28px;
+}
+
+.book-stamp {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.book-card.collected .book-stamp {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.book-word {
+  font-family: var(--font-en);
+  font-size: 21px;
+  font-weight: 900;
+  color: var(--rail-ink);
+}
+
+.book-meaning {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.book-parts {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  font-family: var(--font-en);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.part-tag {
+  padding: 1px 6px;
+  border-radius: 5px;
+  color: #ffffff;
+}
+.part-tag.o { background: var(--loco-coral); }
+.part-tag.n { background: var(--boiler-amber); color: #1e293b; }
+.part-tag.c { background: var(--caboose-teal); }
+.part-tag.e { background: var(--magic-plum); }
+
+/* ==================== 车站通关结算弹窗 ==================== */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(15, 23, 42, 0.52);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+
+.modal-panel {
+  background: #ffffff;
+  border: 3px solid #fbbf24;
+  border-radius: 22px;
+  padding: 22px 20px;
+  max-width: 440px;
+  width: 100%;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.25);
+}
+
+.modal-whistle {
+  font-size: 42px;
+}
+
+.modal-title {
+  font-size: 21px;
+  font-weight: 900;
+  color: var(--rail-ink);
+}
+
+.modal-stars {
+  font-size: 30px;
+  letter-spacing: 4px;
+}
+
+.modal-desc {
+  font-size: 13.5px;
+  color: var(--rail-muted);
+  font-weight: 700;
+}
+
+.modal-words {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 4px 0;
+}
+
+.modal-word-chip {
+  background: #f8fafc;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 11px;
+  padding: 8px;
+  font-family: var(--font-en);
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.modal-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 6px;
+}
+
+/* ==================== 窄屏手机适配 (390×844 零横向溢出) ==================== */
+@media (max-width: 860px) {
+  .container {
+    padding: 8px 10px 16px;
+  }
+
+  .world-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .railway-workspace,
+  .wheel-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dual-wheels {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wheel-plus {
+    font-size: 18px;
+    line-height: 1;
+  }
+}
+
+@media (max-width: 480px) {
+  .top-bar {
+    padding: 8px 10px;
+    gap: 6px 8px;
+  }
+
+  .mode-tabs {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .mode-tab {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding: 6px 5px;
+    font-size: 11.5px;
+    gap: 3px;
+    white-space: nowrap;
+  }
+
+  .train-stage-card,
+  .dispatcher-card,
+  .wheel-card,
+  .wheel-result-card {
+    padding: 10px;
+  }
+
+  .train-assembly {
+    gap: 4px;
+  }
+
+  .coupler-link {
+    font-size: 11px;
+  }
+
+  .train-car {
+    padding: 7px 4px 11px;
+  }
+
+  .car-role {
+    font-size: 10px;
+  }
+
+  .car-letters {
+    font-size: 22px;
+    min-height: 30px;
+  }
+
+  .car-phoneme {
+    font-size: 10px;
+    padding: 1px 4px;
+  }
+
+  .blend-launch-btn {
+    width: 100%;
+    text-align: center;
+  }
+
+  .book-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
