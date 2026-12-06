@@ -1,0 +1,26 @@
+{
+  "name": "小小游乐岛 · 儿童益智游戏与科学实验",
+  "short_name": "小小游乐岛",
+  "description": "64 个儿童益智游戏与交互科学实验室，点开即玩，支持离线畅玩。",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8f8f2",
+  "theme_color": "#f8f8f2",
+  "categories": ["education", "games", "kids"],
+  "icons": [
+    {
+      "src": "/portal/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/portal/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

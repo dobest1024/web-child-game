@@ -1,0 +1,503 @@
+/* Gentle Eye-Care Timer & Parent Math Lock */
+.eyecare-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.player-actions .eyecare-pill,
+.eyecare-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 10px 13px;
+  border: 1px solid #dce3d3;
+  border-radius: 12px;
+  background: #fffef8;
+  color: var(--ink, #243f36);
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.18s, border-color 0.18s, color 0.18s;
+}
+
+.player-actions .eyecare-pill:hover,
+.eyecare-pill:hover {
+  background: #edf2e3;
+}
+
+.player-actions .eyecare-pill.is-active,
+.eyecare-pill.is-active {
+  background: #dff1e3;
+  border-color: #8cc29b;
+  color: #195941;
+  font-weight: 750;
+}
+
+.player-actions .eyecare-pill.is-active:hover,
+.eyecare-pill.is-active:hover {
+  background: #d2ead8;
+}
+
+.player-actions .eyecare-pill.is-soon,
+.eyecare-pill.is-soon {
+  background: #f5efd6;
+  border-color: #d4c078;
+  color: #5b4a14;
+  font-weight: 750;
+}
+
+.player-actions .eyecare-pill.is-resting,
+.eyecare-pill.is-resting {
+  background: #cfe8d6;
+  border-color: #74b287;
+  color: #164f39;
+  font-weight: 750;
+}
+
+.eyecare-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 9500;
+  width: 296px;
+  max-width: calc(100vw - 24px);
+  padding: 14px 15px;
+  border-radius: 18px;
+  background: #fffefb;
+  border: 1px solid #d3dfd0;
+  box-shadow: 0 14px 32px rgba(27, 68, 52, 0.16);
+  color: var(--ink, #243f36);
+  white-space: normal;
+  text-align: left;
+}
+
+.eyecare-popover[hidden] {
+  display: none !important;
+}
+
+.eyecare-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.eyecare-popover-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+  color: #1f4f3e;
+}
+
+.eyecare-popover-sub {
+  margin: 0 0 11px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #5f7262;
+}
+
+.eyecare-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.player-actions .eyecare-popover .eyecare-preset-btn,
+.eyecare-popover .eyecare-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid #d8e2d2;
+  border-radius: 11px;
+  background: #f7faf3;
+  color: #2b4a3d;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.player-actions .eyecare-popover .eyecare-preset-btn:hover,
+.eyecare-popover .eyecare-preset-btn:hover {
+  background: #eaf3e5;
+  border-color: #9ec09c;
+}
+
+.player-actions .eyecare-popover .eyecare-preset-btn.is-selected,
+.eyecare-popover .eyecare-preset-btn.is-selected {
+  background: var(--green, #22634f);
+  border-color: var(--green, #22634f);
+  color: #fffef5;
+  font-weight: 750;
+}
+
+.eyecare-popover-lock {
+  margin-top: 12px;
+  padding-top: 11px;
+  border-top: 1px dashed #d7e2d2;
+}
+
+.eyecare-popover-lock[hidden] {
+  display: none !important;
+}
+
+.eyecare-lock-label {
+  display: block;
+  margin: 0 0 7px;
+  font-size: 12.5px;
+  font-weight: 750;
+  color: #265341;
+}
+
+.eyecare-lock-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.eyecare-math-prompt {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: #edf4e9;
+  border: 1px solid #d1e0cb;
+  color: #1f4d3b;
+  font-size: 13.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.eyecare-math-input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 6px 10px;
+  border: 1px solid #c9d8c4;
+  border-radius: 9px;
+  background: #fffefb;
+  color: #1f3c32;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.eyecare-math-input:focus-visible {
+  outline: 2px solid #22634f;
+  outline-offset: 1px;
+}
+
+.eyecare-lock-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  margin-top: 8px;
+}
+
+.player-actions .eyecare-popover .eyecare-lock-btn,
+.eyecare-popover .eyecare-lock-btn,
+.eyecare-overlay-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid #cfe0cc;
+  background: #f3f8ef;
+  color: #264d3d;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.player-actions .eyecare-popover .eyecare-lock-btn.is-primary,
+.eyecare-popover .eyecare-lock-btn.is-primary,
+.eyecare-overlay-btn.is-primary {
+  background: var(--green, #22634f);
+  border-color: var(--green, #22634f);
+  color: #fffef5;
+}
+
+.eyecare-lock-feedback {
+  margin: 6px 0 0;
+  min-height: 18px;
+  font-size: 12px;
+  color: #9e472a;
+  font-weight: 650;
+}
+
+.eyecare-lock-feedback:empty {
+  display: none;
+}
+
+/* Sage-Green Soothing Rest Overlay (#eyecare-rest-overlay)
+   Layered at z-index: 9000 inside #player so fullscreen exit controls (z-index: 9999)
+   always stay unobstructed above it. */
+.eyecare-rest-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(48px, calc(env(safe-area-inset-top) + 42px))
+    max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  background: linear-gradient(160deg, #dfeee0 0%, #cfe4d3 50%, #e5efe0 100%);
+  color: #1f4435;
+  overflow-y: auto;
+  touch-action: manipulation;
+}
+
+.eyecare-rest-overlay[hidden] {
+  display: none !important;
+}
+
+.eyecare-rest-card {
+  width: 100%;
+  max-width: 520px;
+  padding: 22px 24px 18px;
+  border-radius: 26px;
+  background: rgba(252, 253, 248, 0.92);
+  border: 1px solid rgba(154, 192, 160, 0.55);
+  box-shadow: 0 18px 42px rgba(29, 73, 52, 0.12);
+  text-align: center;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.eyecare-rest-title {
+  margin: 0 0 12px;
+  font-size: clamp(18px, 2.8vw, 23px);
+  line-height: 1.4;
+  font-weight: 850;
+  color: #1d513d;
+}
+
+.eyecare-breath-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 128px;
+  height: 128px;
+  margin: 6px auto 12px;
+}
+
+.eyecare-breath-halo {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(132, 194, 150, 0.38) 0%, rgba(132, 194, 150, 0.08) 72%, transparent 100%);
+  animation: eyecareBreathe 6s ease-in-out infinite;
+}
+
+.eyecare-breath-circle {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 98px;
+  height: 98px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #cde6d2, #b6dcc0);
+  border: 2px solid #88bf97;
+  box-shadow: 0 6px 18px rgba(42, 104, 72, 0.14);
+  animation: eyecareBreatheInner 6s ease-in-out infinite;
+}
+
+.eyecare-rest-caption {
+  font-size: 11px;
+  font-weight: 700;
+  color: #2d664e;
+  letter-spacing: 0.3px;
+}
+
+.eyecare-rest-timer {
+  margin-top: 2px;
+  font-size: 23px;
+  line-height: 1.15;
+  font-weight: 850;
+  color: #174936;
+  font-variant-numeric: tabular-nums;
+}
+
+.eyecare-tips {
+  margin: 0 0 14px;
+  padding: 9px 14px;
+  border-radius: 14px;
+  background: #ebf4ea;
+  border: 1px solid #d3e5d2;
+  color: #2f5c46;
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.6;
+}
+
+.eyecare-rest-done-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0 0 14px;
+}
+
+.eyecare-rest-done-actions[hidden] {
+  display: none !important;
+}
+
+.eyecare-replay-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 10px 20px;
+  border-radius: 14px;
+  border: 1px solid var(--green, #22634f);
+  background: var(--green, #22634f);
+  color: #fffef5;
+  font-size: 14.5px;
+  font-weight: 800;
+  box-shadow: 0 4px 0 #174b3a;
+  cursor: pointer;
+}
+
+.eyecare-replay-btn:hover {
+  background: #19523f;
+}
+
+.eyecare-home-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 14px;
+  border: 1px solid #c6dac7;
+  background: #f6faf4;
+  color: #235743;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.eyecare-home-link:hover {
+  background: #e7f2e6;
+}
+
+.eyecare-overlay-lock {
+  margin-top: 10px;
+  padding: 11px 13px;
+  border-radius: 16px;
+  background: rgba(235, 243, 234, 0.78);
+  border: 1px dashed #bed3bf;
+  text-align: left;
+}
+
+.eyecare-overlay-lock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.eyecare-overlay-lock-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 750;
+  color: #355e4a;
+}
+
+.eyecare-refresh-math {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #c6d9c6;
+  background: #fafcf8;
+  color: #3e6652;
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.eyecare-overlay-lock-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.eyecare-overlay-lock-controls .eyecare-math-input {
+  width: 96px;
+  flex: 1 1 88px;
+}
+
+@keyframes eyecareBreathe {
+  0%, 100% { transform: scale(0.88); opacity: 0.65; }
+  50% { transform: scale(1.14); opacity: 1; }
+}
+
+@keyframes eyecareBreatheInner {
+  0%, 100% { transform: scale(0.95); }
+  50% { transform: scale(1.05); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eyecare-breath-halo,
+  .eyecare-breath-circle {
+    animation: none !important;
+  }
+}
+
+@media (max-width: 700px) {
+  .player-actions .eyecare-pill,
+  .eyecare-pill {
+    padding-inline: 9px;
+    font-size: 12px;
+  }
+
+  .eyecare-popover {
+    position: fixed;
+    top: calc(56px + env(safe-area-inset-top));
+    right: 12px;
+    left: auto;
+    width: min(296px, calc(100vw - 24px));
+  }
+
+  .eyecare-rest-card {
+    padding: 18px 16px 14px;
+    border-radius: 20px;
+  }
+
+  .eyecare-breath-stage {
+    width: 108px;
+    height: 108px;
+  }
+
+  .eyecare-breath-circle {
+    width: 84px;
+    height: 84px;
+  }
+
+  .eyecare-rest-timer {
+    font-size: 20px;
+  }
+
+  .eyecare-tips {
+    font-size: 12.5px;
+    padding: 8px 10px;
+  }
+}

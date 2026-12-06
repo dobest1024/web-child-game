@@ -1,4 +1,13 @@
 import { games, rememberGame } from './games.js';
+import { createEyeCareController } from './eye-care.js';
+import {
+  recordGameVisit,
+  recordGamePlayTime,
+  completeDailyQuest,
+  getDailyQuests,
+  getTodayKey,
+} from './passport.js';
+import { registerServiceWorker } from './pwa-register.js';
 
 export function isAppleTouchDevice(nav = globalThis.navigator) {
   if (!nav) return false;
@@ -12,8 +21,8 @@ export function isAppleTouchDevice(nav = globalThis.navigator) {
 }
 
 export function createFullscreenController({
-  doc = document,
-  nav = navigator,
+  doc = globalThis.document,
+  nav = globalThis.navigator,
   enterBtn,
   exitBtn,
   getFrame = () => null,
@@ -106,6 +115,7 @@ export function createFullscreenController({
 }
 
 async function initPlayer() {
+  void registerServiceWorker();
   const params = new URLSearchParams(location.search);
   const game = games.find((item) => item.id === params.get('game'));
   const status = document.querySelector('#player-status');
@@ -113,6 +123,11 @@ async function initPlayer() {
   const title = document.querySelector('#game-title');
   const fullscreen = document.querySelector('#fullscreen');
   const exitFullscreenBtn = document.querySelector('#exit-fullscreen');
+
+  createEyeCareController({
+    barActionsEl: document.querySelector('.player-actions'),
+    playerMainEl: player,
+  });
 
   function showError(message) {
     status.hidden = false;
@@ -171,9 +186,35 @@ async function initPlayer() {
     const loadTimeout = setTimeout(() => {
       showError('加载有点久，可以重试或单独打开');
     }, 20000);
+    let playIntervalId = null;
+    let sessionSeconds = 0;
+    globalThis.window?.addEventListener?.('pagehide', () => {
+      if (playIntervalId) {
+        clearInterval(playIntervalId);
+        playIntervalId = null;
+      }
+    });
     frame.addEventListener('load', () => {
       clearTimeout(loadTimeout);
       rememberGame(game.id);
+      recordGameVisit(game.id);
+      if (playIntervalId) clearInterval(playIntervalId);
+      playIntervalId = setInterval(() => {
+        if (document.hidden) return;
+        sessionSeconds += 30;
+        const ledger = recordGamePlayTime(game.id, 30);
+        const totalPlayed = Math.max(
+          sessionSeconds,
+          ledger?.visited?.[game.id]?.playSeconds || 0,
+        );
+        if (totalPlayed >= 90) {
+          const todayKey = getTodayKey();
+          const todaysQuests = getDailyQuests(todayKey, games);
+          if (todaysQuests.some((q) => q.gameId === game.id)) {
+            completeDailyQuest(game.id, todayKey);
+          }
+        }
+      }, 30_000);
       status.hidden = true;
       frame.focus();
     });

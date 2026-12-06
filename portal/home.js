@@ -1,20 +1,35 @@
-import { categories, games, gameLink, recentGames } from './games.js';
+import {
+  categories,
+  games,
+  gameLink,
+  recentGames,
+  matchesAudienceFilter,
+} from './games.js';
 import { illustration } from './art.js';
+import { mountPassportSection } from './passport.js';
+import { mountInstallPromptButton } from './pwa-register.js';
 
 const VIEW_KEY = 'lpi:view';
 const FEATURED_ORDER = [
   'tanke',
+  'math-model-lab',
   'buoyancy-lab',
-  'acid-base-lab',
-  'zoo',
-  'earth',
+  'gomoku-adventure',
+  'melody-maker',
   'shape-counter',
+];
+const AUDIENCE_OPTIONS = [
+  { id: 'all', label: '全部适龄' },
+  { id: 'low', label: '🌱 低年级(1-2)' },
+  { id: 'high', label: '🚀 中高年级(3-6)' },
+  { id: 'twoPlayer', label: '👨‍👩‍👧 亲子双人同屏' },
 ];
 
 const grid = document.querySelector('#game-grid');
 const search = document.querySelector('#search');
 const clearSearchBtn = document.querySelector('#clear-search');
 const tabsBox = document.querySelector('#category-tabs');
+const audienceBox = document.querySelector('#audience-filters');
 const featuredBox = document.querySelector('#featured-shelf');
 const catalogBar = document.querySelector('#catalog-bar');
 const catalogSentinel = document.querySelector('#catalog-sentinel');
@@ -25,6 +40,7 @@ const categoryMap = new Map(categories.map((item) => [item.name, item]));
 const collapsed = new Set();
 
 let category = '全部游戏';
+let audience = 'all';
 let view = loadView();
 
 function loadView() {
@@ -65,6 +81,13 @@ const featuredGames = games
     return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
   });
 
+function matchesQuery(game, query) {
+  if (!query) return true;
+  return `${game.title} ${game.subtitle} ${game.tags} ${game.category} ${game.series || ''} ${game.note || ''} ${game.label || ''}`
+    .toLowerCase()
+    .includes(query);
+}
+
 function renderTabs() {
   const counts = new Map();
   for (const game of games) {
@@ -80,12 +103,54 @@ function renderTabs() {
   tabsBox.innerHTML = allTab + zoneTabs;
 }
 
-function syncTabs() {
+function renderAudienceFilters() {
+  if (!audienceBox) return;
+  audienceBox.innerHTML = AUDIENCE_OPTIONS.map(
+    (opt) =>
+      `<button type="button" class="audience-chip${opt.id === audience ? ' active' : ''}" data-audience="${opt.id}" aria-pressed="${String(opt.id === audience)}"><span>${opt.label}</span><span class="audience-count">${games.filter((g) => matchesAudienceFilter(g, opt.id)).length}</span></button>`,
+  ).join('');
+}
+
+function syncTabs(query = '') {
+  const pool = games.filter(
+    (game) => matchesAudienceFilter(game, audience) && matchesQuery(game, query),
+  );
+  const counts = new Map();
+  for (const game of pool) {
+    counts.set(game.category, (counts.get(game.category) || 0) + 1);
+  }
   const buttons = tabsBox.querySelectorAll('.filter');
   buttons.forEach((button) => {
-    const active = button.dataset.category === category;
+    const tabCat = button.dataset.category;
+    const active = tabCat === category;
     button.classList.toggle('active', active);
     button.setAttribute('aria-pressed', String(active));
+    const countEl = button.querySelector('.tab-count');
+    if (countEl) {
+      countEl.textContent =
+        tabCat === '全部游戏' ? pool.length : counts.get(tabCat) || 0;
+    }
+  });
+}
+
+function syncAudienceFilters(query = '') {
+  if (!audienceBox) return;
+  const pool = games.filter(
+    (game) =>
+      (category === '全部游戏' || game.category === category) &&
+      matchesQuery(game, query),
+  );
+  audienceBox.querySelectorAll('.audience-chip').forEach((button) => {
+    const id = button.dataset.audience;
+    const active = id === audience;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+    const countEl = button.querySelector('.audience-count');
+    if (countEl) {
+      countEl.textContent = pool.filter((game) =>
+        matchesAudienceFilter(game, id),
+      ).length;
+    }
   });
 }
 
@@ -104,18 +169,22 @@ function syncClearButton() {
 
 function cardTemplate(game, index) {
   const newBadge = game.isNew ? '<span class="card-new">上新</span>' : '';
+  const duoBadge = game.twoPlayer ? '<span class="card-duo">双人</span>' : '';
   const bottomTag = game.series
     ? `<em class="series-tag">${game.series}</em>`
     : `<span class="card-note">${game.note}</span>`;
-  return `<a class="game-card" href="${gameLink(game)}" style="--order:${Math.min(index, 7)}" aria-label="开始玩${game.title}"><div class="card-art ${game.color}"><span class="card-label">${game.label}</span>${newBadge}${illustration(game.art)}<span class="card-open" aria-hidden="true">↗</span></div><div class="card-body"><div class="card-title"><h3>${game.title}</h3><span class="category-dot ${game.color}" aria-hidden="true"></span></div><p class="card-desc">${game.subtitle}</p><div class="card-bottom">${bottomTag}<span class="play-word">开始玩 <b>→</b></span></div></div></a>`;
+  return `<a class="game-card" href="${gameLink(game)}" style="--order:${Math.min(index, 7)}" aria-label="开始玩${game.title}"><div class="card-art ${game.color}"><span class="card-label">${game.label}</span>${newBadge}${illustration(game.art)}<span class="card-open" aria-hidden="true">↗</span></div><div class="card-body"><div class="card-title"><h3>${game.title}</h3>${duoBadge}<span class="category-dot ${game.color}" aria-hidden="true"></span></div><p class="card-desc">${game.subtitle}</p><div class="card-bottom">${bottomTag}<span class="play-word">开始玩 <b>→</b></span></div></div></a>`;
 }
 
 function compactTemplate(game) {
   const newBadge = game.isNew ? '<span class="compact-new">上新</span>' : '';
+  const duoBadge = game.twoPlayer
+    ? '<span class="compact-duo">双人</span>'
+    : '';
   const seriesBadge = game.series
     ? `<em class="compact-series">${game.series}</em>`
     : '';
-  return `<a class="compact-card" href="${gameLink(game)}" aria-label="开始玩${game.title}"><span class="compact-icon ${game.color}">${illustration(game.art)}</span><span class="compact-info"><span class="compact-title-row"><strong>${game.title}</strong>${newBadge}${seriesBadge}</span><span class="compact-meta">${game.note || game.label}</span></span><span class="compact-arrow" aria-hidden="true">↗</span></a>`;
+  return `<a class="compact-card" href="${gameLink(game)}" aria-label="开始玩${game.title}"><span class="compact-icon ${game.color}">${illustration(game.art)}</span><span class="compact-info"><span class="compact-title-row"><strong>${game.title}</strong>${newBadge}${duoBadge}${seriesBadge}</span><span class="compact-meta">${game.note || game.label}</span></span><span class="compact-arrow" aria-hidden="true">↗</span></a>`;
 }
 
 function featuredCardTemplate(game) {
@@ -160,13 +229,13 @@ function scrollToCatalogIfStuck() {
 
 function render() {
   const query = search.value.trim().toLowerCase();
-  const isAllUnfiltered = category === '全部游戏' && query === '';
+  const isAllUnfiltered =
+    category === '全部游戏' && audience === 'all' && query === '';
   const visible = sorted.filter(
     (game) =>
       (category === '全部游戏' || game.category === category) &&
-      `${game.title} ${game.subtitle} ${game.tags} ${game.category} ${game.series || ''} ${game.note || ''} ${game.label || ''}`
-        .toLowerCase()
-        .includes(query),
+      matchesAudienceFilter(game, audience) &&
+      matchesQuery(game, query),
   );
 
   renderFeatured(isAllUnfiltered);
@@ -202,7 +271,8 @@ function render() {
   document.querySelector('#result-count').textContent =
     `找到 ${visible.length} 个游戏`;
   document.querySelector('.count-badge').textContent = visible.length;
-  syncTabs();
+  syncTabs(query);
+  syncAudienceFilters(query);
   syncViewButtons();
   syncClearButton();
 }
@@ -221,13 +291,34 @@ function selectCategory(nextCategory, { scroll = true } = {}) {
   if (scroll) scrollToCatalogIfStuck();
 }
 
+function selectAudience(nextAudience, { scroll = true } = {}) {
+  audience = nextAudience;
+  render();
+  const activeChip = audienceBox?.querySelector(
+    `.audience-chip[data-audience="${CSS.escape(audience)}"]`,
+  );
+  activeChip?.scrollIntoView({
+    behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    inline: 'nearest',
+    block: 'nearest',
+  });
+  if (scroll) scrollToCatalogIfStuck();
+}
+
 renderTabs();
+renderAudienceFilters();
 document.querySelector('#total-count').textContent = games.length;
 
 tabsBox.addEventListener('click', (event) => {
   const button = event.target.closest('.filter');
   if (!button) return;
   selectCategory(button.dataset.category);
+});
+
+audienceBox?.addEventListener('click', (event) => {
+  const button = event.target.closest('.audience-chip');
+  if (!button) return;
+  selectAudience(button.dataset.audience);
 });
 
 viewButtons.forEach((button) =>
@@ -270,6 +361,7 @@ clearSearchBtn.addEventListener('click', () => {
 document.querySelector('#reset-search').addEventListener('click', () => {
   search.value = '';
   category = '全部游戏';
+  audience = 'all';
   render();
   search.focus();
 });
@@ -281,9 +373,14 @@ document.querySelector('#random-game').addEventListener('click', () => {
 document
   .querySelector('a[href="#featured-shelf"]')
   ?.addEventListener('click', () => {
-    if (category !== '全部游戏' || search.value.trim() !== '') {
+    if (
+      category !== '全部游戏' ||
+      audience !== 'all' ||
+      search.value.trim() !== ''
+    ) {
       search.value = '';
       category = '全部游戏';
+      audience = 'all';
       render();
     }
   });
@@ -304,6 +401,21 @@ document
     tile.insertAdjacentHTML('afterbegin', illustration(tile.dataset.art)),
   );
 
+const passportController = mountPassportSection(
+  document.querySelector('#passport-mount'),
+  { games, categories, gameLink, illustration },
+);
+mountInstallPromptButton(document.querySelector('#pwa-install-btn'));
+
 renderRecent();
 render();
-window.addEventListener('pageshow', (event) => event.persisted && renderRecent());
+window.addEventListener('pageshow', () => {
+  renderRecent();
+  passportController?.refresh();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    renderRecent();
+    passportController?.refresh();
+  }
+});

@@ -39,7 +39,7 @@ export const categories = [
     name: '音乐与魔方',
     icon: '🎨',
     tone: 'peach',
-    description: '调色魔法与三阶魔方，感受色彩与空间规律之美。',
+    description: '旋律编曲、对称织锦、调色魔法与魔方，感受音乐与空间艺术之美。',
   },
   {
     id: 'zone-board',
@@ -63,6 +63,8 @@ export const games = [
     label: '200 关 · 任意跳关 · AI 语音',
     note: '操作 · 200 关大冒险',
     featured: true,
+    ageBand: 'all',
+    twoPlayer: true,
   },
   {
     id: 'mole-reflex',
@@ -76,6 +78,7 @@ export const games = [
     label: '12 关 · 瞬时反应与抑制',
     note: '反应 · 手眼与抑制控制',
     isNew: true,
+    ageBand: 'all',
   },
   {
     id: 'schulte-sprint',
@@ -89,6 +92,7 @@ export const games = [
     label: '12 关 · 舒尔特视觉扫视',
     note: '专注 · 舒尔特方格速算',
     isNew: true,
+    ageBand: 'all',
   },
   {
     id: 'stroop-dash',
@@ -102,6 +106,7 @@ export const games = [
     label: '12 关 · Stroop 抗干扰',
     note: '专注 · 色彩抗干扰切换',
     isNew: true,
+    ageBand: 'all',
   },
   {
     id: 'sky-catcher',
@@ -115,6 +120,7 @@ export const games = [
     label: '12 关 · 追踪躲避与分拣',
     note: '反应 · 动态追踪与闪避',
     isNew: true,
+    ageBand: 'low',
   },
   {
     id: 'rhythm-kitchen',
@@ -127,6 +133,7 @@ export const games = [
     color: 'orange',
     label: '8 道美味节拍',
     note: '音乐 · 节拍反应',
+    ageBand: 'all',
   },
   {
     id: 'reaction',
@@ -139,6 +146,22 @@ export const games = [
     color: 'pink',
     label: '眼疾手快',
     note: '专注 · 反应训练',
+    ageBand: 'low',
+  },
+  {
+    id: 'math-model-lab',
+    title: '应用题线段图实验室',
+    subtitle: '吹哨抬腿解鸡兔同笼、拖拽植树间隔与锯木头、按秒推进相遇追及与火车过桥线段图！',
+    category: '数学与空间',
+    tags: '应用题 线段图 鸡兔同笼 植树问题 相遇追及 火车过桥 数形结合 数学 奥数 建模 自由实验台',
+    path: '/math-model-lab/',
+    art: 'mathmodellab',
+    color: 'sky',
+    label: '12 关 + 自由建模台',
+    note: '数学 · 鸡兔同笼与线段图',
+    featured: true,
+    isNew: true,
+    ageBand: 'high',
   },
   {
     id: 'shape-counter',
@@ -152,6 +175,7 @@ export const games = [
     label: '100 题 · 平面与立体',
     note: '空间 · 图形叠加与立体计数',
     featured: true,
+    ageBand: 'all',
   },
   {
     id: 'area-builder',
@@ -164,6 +188,7 @@ export const games = [
     color: 'mint',
     label: '16 关 · 面积与周长',
     note: '数学 · 面积与周长探秘',
+    ageBand: 'high',
   },
   {
     id: 'tangram',
@@ -176,6 +201,7 @@ export const games = [
     color: 'yellow',
     label: '12 个七巧图形',
     note: '几何 · 空间想象',
+    ageBand: 'low',
   },
   {
     id: 'fraction-pizza',
@@ -188,6 +214,7 @@ export const games = [
     color: 'orange',
     label: '分数切切乐',
     note: '数学 · 分数启蒙',
+    ageBand: 'high',
   },
   {
     id: 'paper-cut',
@@ -200,6 +227,7 @@ export const games = [
     color: 'pink',
     label: '12 款对称画作',
     note: '几何 · 空间对称',
+    ageBand: 'all',
   },
   {
     id: 'cube-unfold',
@@ -212,6 +240,7 @@ export const games = [
     color: 'blue',
     label: '11 类正方体展开',
     note: '几何 · 空间拓扑',
+    ageBand: 'high',
   },
   {
     id: 'mineral-scale',
@@ -224,6 +253,7 @@ export const games = [
     color: 'yellow',
     label: '12 处金矿谜阵',
     note: '数学 · 天平称量算法',
+    ageBand: 'high',
   },
   {
     id: 'zoo-2048',
@@ -236,6 +266,7 @@ export const games = [
     color: 'orange',
     label: '动物合成进化',
     note: '数感 · 合并策略',
+    ageBand: 'all',
   },
   {
     id: 'balance-scale',
@@ -248,6 +279,7 @@ export const games = [
     color: 'mint',
     label: '20 座等量天平',
     note: '数学 · 等量思维',
+    ageBand: 'low',
   },
   {
     id: 'math-defense',
@@ -260,6 +292,7 @@ export const games = [
     color: 'orange',
     label: '保卫糖果城',
     note: '数学 · 守城闯关',
+    ageBand: 'all',
   },
   {
     id: 'little-shop',
@@ -272,6 +305,7 @@ export const games = [
     color: 'mint',
     label: '森林小店经营',
     note: '数学 · 开店经营',
+    ageBand: 'low',
   },
   {
     id: 'zoo',
@@ -284,7 +318,7 @@ export const games = [
     color: 'yellow',
     label: '动动小脑筋',
     note: '逻辑 · 数独闯关',
-    featured: true,
+    ageBand: 'all',
   },
   {
     id: 'traffic-jam',
@@ -297,6 +331,7 @@ export const games = [
     color: 'blue',
     label: '15 座车库',
     note: '逻辑 · 空间避让',
+    ageBand: 'all',
   },
   {
     id: 'number-slide',
@@ -309,6 +344,7 @@ export const games = [
     color: 'blue',
     label: '数字滑块排序',
     note: '逻辑 · 空间思维',
+    ageBand: 'all',
   },
   {
     id: 'one-stroke',
@@ -321,6 +357,7 @@ export const games = [
     color: 'mint',
     label: '20 个连线图形',
     note: '图论启蒙 · 路线规划',
+    ageBand: 'all',
   },
   {
     id: 'maze-treasure',
@@ -333,6 +370,7 @@ export const games = [
     color: 'orange',
     label: '12 座寻宝迷宫',
     note: '路线 · 空间探索',
+    ageBand: 'low',
   },
   {
     id: 'water-rescue',
@@ -345,6 +383,7 @@ export const games = [
     color: 'blue',
     label: '花园救援',
     note: '路线思考 · 水流解谜',
+    ageBand: 'all',
   },
   {
     id: 'robot-rescue',
@@ -357,6 +396,7 @@ export const games = [
     color: 'blue',
     label: '18 个救援任务',
     note: '编程启蒙 · 救援冒险',
+    ageBand: 'all',
   },
   {
     id: 'little-railway',
@@ -369,6 +409,7 @@ export const games = [
     color: 'mint',
     label: '18 站旅行',
     note: '建造 · 路线规划',
+    ageBand: 'low',
   },
   {
     id: 'island',
@@ -381,6 +422,7 @@ export const games = [
     color: 'mint',
     label: '解谜时间',
     note: '思考 · 逻辑启蒙',
+    ageBand: 'low',
   },
   {
     id: 'sound-wave-lab',
@@ -394,6 +436,7 @@ export const games = [
     label: '12 关 + 自由实验台',
     note: '物理 · 声波示波器与编钟',
     isNew: true,
+    ageBand: 'all',
   },
   {
     id: 'plant-greenhouse',
@@ -407,6 +450,7 @@ export const games = [
     label: '12 关 + 自由实验台',
     note: '生物 · 控制变量与光合作用',
     isNew: true,
+    ageBand: 'all',
   },
   {
     id: 'pendulum-friction-lab',
@@ -420,6 +464,7 @@ export const games = [
     label: '12 关 + 自由实验台',
     note: '物理 · 单摆等时性与摩擦力',
     isNew: true,
+    ageBand: 'high',
   },
   {
     id: 'heat-transfer-lab',
@@ -433,6 +478,7 @@ export const games = [
     label: '12 关 + 自由实验台',
     note: '物理 · 热成像导热与保温杯',
     isNew: true,
+    ageBand: 'high',
   },
   {
     id: 'shadow-eclipse-lab',
@@ -446,6 +492,7 @@ export const games = [
     label: '12 关 + 自由实验台',
     note: '天文 · 日晷月相与日食月食',
     isNew: true,
+    ageBand: 'all',
   },
   {
     id: 'dissolve-filter-lab',
@@ -459,6 +506,7 @@ export const games = [
     label: '12 关 + 自由实验台',
     note: '化学 · 溶解分离与多层净水',
     isNew: true,
+    ageBand: 'all',
   },
   {
     id: 'buoyancy-lab',
@@ -473,6 +521,7 @@ export const games = [
     note: '物理 · 阿基米德浮力与造船',
     featured: true,
     isNew: true,
+    ageBand: 'high',
   },
   {
     id: 'magnet-lab',
@@ -486,6 +535,7 @@ export const games = [
     label: '12 关 + 自由实验台',
     note: '物理 · 磁场线与电磁铁',
     isNew: true,
+    ageBand: 'all',
   },
   {
     id: 'lever-pulley-lab',
@@ -499,6 +549,7 @@ export const games = [
     label: '12 关 + 自由实验台',
     note: '物理 · 杠杆力矩与滑轮组',
     isNew: true,
+    ageBand: 'high',
   },
   {
     id: 'acid-base-lab',
@@ -511,8 +562,8 @@ export const games = [
     color: 'mint',
     label: '12 关 + 自由实验台',
     note: '化学 · pH 变色与二氧化碳',
-    featured: true,
     isNew: true,
+    ageBand: 'high',
   },
   {
     id: 'states-lab',
@@ -525,6 +576,7 @@ export const games = [
     color: 'blue',
     label: '12 关 + 自由实验台',
     note: '科学 · 水的三态与物态变化',
+    ageBand: 'all',
   },
   {
     id: 'earth',
@@ -537,7 +589,7 @@ export const games = [
     color: 'blue',
     label: '探索宇宙',
     note: '发现 · 科学启蒙',
-    featured: true,
+    ageBand: 'low',
   },
   {
     id: 'world-atlas',
@@ -550,6 +602,7 @@ export const games = [
     color: 'sky',
     label: '16 关 · 七大洲四大洋',
     note: '地理 · 七大洲四大洋与航线',
+    ageBand: 'all',
   },
   {
     id: 'circuit-lab',
@@ -563,6 +616,7 @@ export const games = [
     label: '12 关 + 自由实验台',
     note: '物理 · 面包板电路与导电',
     isNew: true,
+    ageBand: 'high',
   },
   {
     id: 'laser-mirror',
@@ -576,6 +630,7 @@ export const games = [
     label: '12 关 + 自由实验台',
     note: '物理 · 反射折射与三原色',
     isNew: true,
+    ageBand: 'high',
   },
   {
     id: 'gear-lab',
@@ -588,6 +643,7 @@ export const games = [
     color: 'yellow',
     label: '12 个机械蓝图',
     note: '物理 · 机械传动',
+    ageBand: 'high',
   },
   {
     id: 'wind-sailor',
@@ -600,6 +656,35 @@ export const games = [
     color: 'mint',
     label: '12 大航海水道',
     note: '物理 · 风力与流体力学',
+    ageBand: 'high',
+  },
+  {
+    id: 'typo-detective',
+    title: '错别字与「的地得」大侦探',
+    subtitle: '化身福尔摩汪探长！用语法透视放大镜破获「的地得」、形近同音错别字与病句悬案，错题自动收入证物箱！',
+    category: '语文英语',
+    tags: '错别字 的地得 病句 修改病句 语文 侦探 语法 同音字 形近字 错题本 纠错 闯关',
+    path: '/typo-detective/',
+    art: 'typodetective',
+    color: 'orange',
+    label: '15 案 60 题 + 错题箱',
+    note: '语文 · 的地得与病句纠错',
+    isNew: true,
+    ageBand: 'all',
+  },
+  {
+    id: 'phonics-train',
+    title: '自然拼读小火车',
+    subtitle: '拼装辅音车头、元音车厢与魔法静音 e！拖动滑音拼读器喷出音素烟圈，转动摩天轮畅听纯正英语发音！',
+    category: '语文英语',
+    tags: '自然拼读 Phonics 英语 单词 发音 字母 拼读 小火车 摩天轮 启蒙 语音 CVC',
+    path: '/phonics-train/',
+    art: 'phonicstrain',
+    color: 'mint',
+    label: '12 站 48 词 · 双语发音',
+    note: '英语 · 自然拼读与摩天轮',
+    isNew: true,
+    ageBand: 'low',
   },
   {
     id: 'punctuation-theater',
@@ -612,6 +697,7 @@ export const games = [
     color: 'pink',
     label: '16 关 · 标点剧场',
     note: '语文 · 中文标点与语境',
+    ageBand: 'all',
   },
   {
     id: 'idiom-quest',
@@ -624,6 +710,7 @@ export const games = [
     color: 'yellow',
     label: '12 关 · 48 个成语',
     note: '语文 · 成语积累',
+    ageBand: 'high',
   },
   {
     id: 'pinyin-adventure',
@@ -636,6 +723,7 @@ export const games = [
     color: 'yellow',
     label: '听音闯关',
     note: '拼音 · 闯关冒险',
+    ageBand: 'low',
   },
   {
     id: 'poetry-adventure',
@@ -648,6 +736,7 @@ export const games = [
     color: 'pink',
     label: '诗词飞花令',
     note: '古诗 · 闯关背诵',
+    ageBand: 'all',
   },
   {
     id: 'word-adventure',
@@ -660,6 +749,7 @@ export const games = [
     color: 'blue',
     label: '三种玩法学单词',
     note: '英语 · 闯关冒险',
+    ageBand: 'all',
   },
   {
     id: 'hanzi-blocks',
@@ -672,6 +762,36 @@ export const games = [
     color: 'yellow',
     label: '偏旁拼字挑战',
     note: '识字 · 拼字闯关',
+    ageBand: 'low',
+  },
+  {
+    id: 'melody-maker',
+    title: '小小作曲家与节拍乐队',
+    subtitle: '指挥小熊钢琴、小兔木琴、小狐吉他与小象架子鼓！点亮 16 拍彩虹简谱与和弦伴奏，用乐谱口令分享原创儿歌！',
+    category: '音乐与魔方',
+    tags: '音乐 作曲 编曲 简谱 节拍 钢琴 木琴 吉他 架子鼓 乐队 旋律 儿歌 节奏 创作',
+    path: '/melody-maker/',
+    art: 'melodymaker',
+    color: 'yellow',
+    label: '12 关 + 自由编曲室',
+    note: '音乐 · 简谱律动与乐队',
+    featured: true,
+    isNew: true,
+    ageBand: 'all',
+  },
+  {
+    id: 'mosaic-weaver',
+    title: '对称织锦与像素画坊',
+    subtitle: '青花胭脂敦煌色盘配镜像与八向万花筒对称轴！飞梭织出几何花砖，一键预览 3×3 壁纸并装裱导出高清画作！',
+    category: '音乐与魔方',
+    tags: '对称 美术 绘画 像素 织锦 万花筒 镜像 几何 平铺 青花 艺术 创意 画坊',
+    path: '/mosaic-weaver/',
+    art: 'mosaicweaver',
+    color: 'pink',
+    label: '12 关 + 万花筒画坊',
+    note: '美育 · 镜像与几何平铺',
+    isNew: true,
+    ageBand: 'all',
   },
   {
     id: 'cube',
@@ -684,6 +804,7 @@ export const games = [
     color: 'mint',
     label: '跟着语音学',
     note: '观察 · 空间想象',
+    ageBand: 'high',
   },
   {
     id: 'potion-shop',
@@ -696,6 +817,7 @@ export const games = [
     color: 'pink',
     label: '调色魔法',
     note: '颜色比例 · 调色解谜',
+    ageBand: 'low',
   },
   {
     id: 'gomoku-adventure',
@@ -708,7 +830,10 @@ export const games = [
     color: 'pink',
     label: '12 关冒险 + 4 魔法技能 + 对战',
     note: '五子棋 · 技能闯关与教学',
+    featured: true,
     isNew: true,
+    ageBand: 'all',
+    twoPlayer: true,
   },
   {
     id: 'xiangqi-master',
@@ -722,6 +847,8 @@ export const games = [
     label: '8 节教学 + 3 档人机/双人',
     note: '象棋 · 杀法教学与对弈',
     isNew: true,
+    ageBand: 'high',
+    twoPlayer: true,
   },
   {
     id: 'weiqi-academy',
@@ -735,6 +862,8 @@ export const games = [
     label: '8 节教学 + 吃子/9路对弈',
     note: '围棋 · 气与死活对弈',
     isNew: true,
+    ageBand: 'high',
+    twoPlayer: true,
   },
   {
     id: 'chess-kingdom',
@@ -748,6 +877,8 @@ export const games = [
     label: '8 节教学 + 3 档人机/双人',
     note: '国象 · 规则教学与将杀',
     isNew: true,
+    ageBand: 'high',
+    twoPlayer: true,
   },
   {
     id: 'jungle-chess',
@@ -761,6 +892,8 @@ export const games = [
     label: '7 节教学 + 3 档人机/亲子',
     note: '斗兽棋 · 食物链与跳河',
     isNew: true,
+    ageBand: 'all',
+    twoPlayer: true,
   },
   {
     id: 'pet-reversi',
@@ -773,18 +906,8 @@ export const games = [
     color: 'mint',
     label: '萌宠策略对弈',
     note: '棋盘 · 空间占位',
-  },
-  {
-    id: 'wuziqi',
-    title: '五子棋小课堂',
-    subtitle: '抢先连成五颗，一起发现棋盘上的好办法。',
-    category: '棋盘对战',
-    tags: '五子棋 棋盘 连线',
-    path: '/mini-game/wuziqi/',
-    art: 'gomoku',
-    color: 'yellow',
-    label: '连成五子',
-    note: '五子棋 · 策略练习',
+    ageBand: 'all',
+    twoPlayer: true,
   },
   {
     id: 'animal-ludo',
@@ -797,8 +920,25 @@ export const games = [
     color: 'pink',
     label: '四人萌宠对战',
     note: '策略 · 休闲棋盘',
+    ageBand: 'low',
+    twoPlayer: true,
   },
 ];
+
+export function matchesAudienceFilter(game, audienceFilter = 'all') {
+  if (!game || typeof game !== 'object') return false;
+  switch (audienceFilter) {
+    case 'low':
+      return game.ageBand === 'low' || game.ageBand === 'all';
+    case 'high':
+      return game.ageBand === 'high' || game.ageBand === 'all';
+    case 'twoPlayer':
+      return Boolean(game.twoPlayer);
+    case 'all':
+    default:
+      return true;
+  }
+}
 
 export const gameLink = (game) =>
   `/play.html?game=${encodeURIComponent(game.id)}`;

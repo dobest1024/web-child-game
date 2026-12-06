@@ -5,7 +5,8 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { createGateway } from '../server/gateway.mjs';
-import { games } from '../portal/games.js';
+import { categories, games, matchesAudienceFilter } from '../portal/games.js';
+import { illustration } from '../portal/art.js';
 
 function rawRequest(port, request) {
   return new Promise((resolve, reject) => {
@@ -30,10 +31,11 @@ test('unified game gateway', async (t) => {
   });
 
   await t.test(
-    'all 60 game entries open, including the built cube game',
+    'all 64 game entries open, including the built cube game',
     async () => {
-      assert.equal(games.length, 60);
+      assert.equal(games.length, 64);
       assert.equal(new Set(games.map((game) => game.id)).size, games.length);
+      assert.equal(games.some((game) => game.id === 'wuziqi'), false);
       for (const game of games) {
         const response = await fetch(`${base}${game.path}`);
         assert.equal(response.status, 200, game.title);
@@ -81,7 +83,7 @@ test('unified game gateway', async (t) => {
       assert.equal((await fetch(`${base}/${game}/`, { method: 'POST' })).status, 405);
     }
   });
-  await t.test('forty-three reaction, science, thinking, learning, board, and puzzle games expose their entry assets', async () => {
+  await t.test('forty-eight reaction, science, thinking, learning, music, board, and puzzle games expose their entry assets', async () => {
     for (const game of [
       'mole-reflex',
       'stroop-dash',
@@ -119,6 +121,11 @@ test('unified game gateway', async (t) => {
       'chess-kingdom',
       'jungle-chess',
       'gomoku-adventure',
+      'melody-maker',
+      'mosaic-weaver',
+      'math-model-lab',
+      'typo-detective',
+      'phonics-train',
       'number-slide',
       'tangram',
       'one-stroke',
@@ -151,13 +158,42 @@ test('unified game gateway', async (t) => {
         assert.match(anchor, /target=["']_top["']/, `${game.title}: ${anchor}`);
     }
   });
-  await t.test('audio credit files are served as plain text', async () => {
-    for (const game of ['word-adventure', 'pinyin-adventure', 'poetry-adventure', 'hanzi-blocks', 'tanke', 'shape-counter', 'area-builder', 'buoyancy-lab', 'magnet-lab', 'lever-pulley-lab', 'acid-base-lab', 'sound-wave-lab', 'plant-greenhouse', 'circuit-lab', 'laser-mirror', 'pendulum-friction-lab', 'heat-transfer-lab', 'shadow-eclipse-lab', 'dissolve-filter-lab', 'states-lab', 'punctuation-theater', 'world-atlas', 'mole-reflex', 'stroop-dash', 'schulte-sprint', 'sky-catcher', 'xiangqi-master', 'weiqi-academy', 'chess-kingdom', 'jungle-chess', 'gomoku-adventure']) {
+  await t.test('audio credit files and phonics word audio are served with expected MIME types', async () => {
+    for (const game of ['word-adventure', 'pinyin-adventure', 'poetry-adventure', 'hanzi-blocks', 'tanke', 'shape-counter', 'area-builder', 'buoyancy-lab', 'magnet-lab', 'lever-pulley-lab', 'acid-base-lab', 'sound-wave-lab', 'plant-greenhouse', 'circuit-lab', 'laser-mirror', 'pendulum-friction-lab', 'heat-transfer-lab', 'shadow-eclipse-lab', 'dissolve-filter-lab', 'states-lab', 'punctuation-theater', 'world-atlas', 'mole-reflex', 'stroop-dash', 'schulte-sprint', 'sky-catcher', 'xiangqi-master', 'weiqi-academy', 'chess-kingdom', 'jungle-chess', 'gomoku-adventure', 'melody-maker', 'mosaic-weaver', 'math-model-lab', 'typo-detective', 'phonics-train']) {
       const response = await fetch(`${base}/${game}/audio/CREDITS.txt`);
       assert.equal(response.status, 200, game);
       assert.match(response.headers.get('content-type'), /^text\/plain/);
     }
+    const catAudio = await fetch(`${base}/phonics-train/audio/words/cat.mp3`);
+    assert.equal(catAudio.status, 200);
+    assert.match(catAudio.headers.get('content-type'), /^audio\/mpeg/);
+    assert.ok(Number(catAudio.headers.get('content-length')) > 1000);
   });
+  await t.test(
+    'PWA service worker, webmanifest, and app icons are served with proper MIME types',
+    async () => {
+      const swRes = await fetch(`${base}/sw.js`);
+      assert.equal(swRes.status, 200);
+      assert.match(swRes.headers.get('content-type'), /^text\/javascript/);
+
+      const manifestRes = await fetch(`${base}/portal/manifest.webmanifest`);
+      assert.equal(manifestRes.status, 200);
+      assert.match(
+        manifestRes.headers.get('content-type'),
+        /^application\/manifest\+json/,
+      );
+
+      for (const iconPath of [
+        '/portal/icon-192.png',
+        '/portal/icon-512.png',
+        '/portal/apple-touch-icon.png',
+      ]) {
+        const iconRes = await fetch(`${base}${iconPath}`);
+        assert.equal(iconRes.status, 200, iconPath);
+        assert.equal(iconRes.headers.get('content-type'), 'image/png', iconPath);
+      }
+    },
+  );
   await t.test(
     'home and player are served; HTML HEAD has no body',
     async () => {
@@ -194,6 +230,11 @@ test('unified game gateway', async (t) => {
         '/chess-kingdom',
         '/jungle-chess',
         '/gomoku-adventure',
+        '/melody-maker',
+        '/mosaic-weaver',
+        '/math-model-lab',
+        '/typo-detective',
+        '/phonics-train',
         '/circuit-lab',
         '/paper-cut',
         '/cube-unfold',
@@ -254,6 +295,65 @@ test('unified game gateway', async (t) => {
       }
       assert.equal((await fetch(`${base}/%E0%A4`)).status, 400);
       assert.equal((await fetch(`${base}/`, { method: 'POST' })).status, 405);
+    },
+  );
+  await t.test(
+    'matchesAudienceFilter and 64-game ageBand / twoPlayer metadata stay consistent',
+    () => {
+      assert.equal(categories.length, 7);
+      const musicZone = categories.find((c) => c.name === '音乐与魔方');
+      assert.ok(musicZone);
+      assert.equal(
+        musicZone.description,
+        '旋律编曲、对称织锦、调色魔法与魔方，感受音乐与空间艺术之美。',
+      );
+
+      const cubeSvg = illustration('cube');
+      for (const game of games) {
+        assert.ok(
+          ['low', 'high', 'all'].includes(game.ageBand),
+          `${game.id} must declare valid ageBand`,
+        );
+        if (game.art !== 'cube') {
+          assert.notEqual(
+            illustration(game.art),
+            cubeSvg,
+            `${game.id} must have dedicated cover illustration (${game.art})`,
+          );
+        }
+      }
+
+      assert.equal(
+        games.filter((g) => matchesAudienceFilter(g, 'all')).length,
+        64,
+      );
+      const lowGames = games.filter((g) => matchesAudienceFilter(g, 'low'));
+      const highGames = games.filter((g) => matchesAudienceFilter(g, 'high'));
+      const twoPlayerGames = games.filter((g) =>
+        matchesAudienceFilter(g, 'twoPlayer'),
+      );
+
+      assert.ok(lowGames.some((g) => g.id === 'phonics-train'));
+      assert.equal(lowGames.some((g) => g.id === 'math-model-lab'), false);
+      assert.ok(highGames.some((g) => g.id === 'math-model-lab'));
+      assert.equal(highGames.some((g) => g.id === 'phonics-train'), false);
+      assert.ok(lowGames.some((g) => g.id === 'typo-detective'));
+      assert.ok(highGames.some((g) => g.id === 'typo-detective'));
+
+      assert.deepEqual(
+        twoPlayerGames.map((g) => g.id).sort(),
+        [
+          'animal-ludo',
+          'chess-kingdom',
+          'gomoku-adventure',
+          'jungle-chess',
+          'pet-reversi',
+          'tanke',
+          'weiqi-academy',
+          'xiangqi-master',
+        ],
+      );
+      assert.equal(matchesAudienceFilter(null, 'all'), false);
     },
   );
 });

@@ -8,6 +8,7 @@ const types = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -58,6 +59,11 @@ const staticGames = new Set([
   'chess-kingdom',
   'jungle-chess',
   'gomoku-adventure',
+  'melody-maker',
+  'mosaic-weaver',
+  'math-model-lab',
+  'typo-detective',
+  'phonics-train',
   'circuit-lab',
   'paper-cut',
   'cube-unfold',
@@ -116,7 +122,12 @@ export function createGateway({ root }) {
       return reply(res, 405, '不支持的请求方式');
     let base, relative;
     const first = route.split('/')[1];
-    if (route === '/' || route === '/index.html' || route === '/play.html') {
+    if (
+      route === '/' ||
+      route === '/index.html' ||
+      route === '/play.html' ||
+      route === '/sw.js'
+    ) {
       base = root;
       relative = route === '/' ? 'index.html' : route.slice(1);
     } else if (first === 'portal') {

@@ -4,13 +4,19 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#f8f8f2" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="小小游乐岛" />
     <meta
       name="description"
       content="小小游乐岛，给好奇小朋友的浏览器游戏乐园。反应、数学、逻辑、科学、语英、音乐魔方与棋盘对战，点开就能玩。"
     />
     <title>小小游乐岛 · 让好奇心自由生长</title>
     <link rel="icon" href="/portal/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/portal/apple-touch-icon.png" />
+    <link rel="manifest" href="/portal/manifest.webmanifest" />
     <link rel="stylesheet" href="/portal/style.css" />
+    <link rel="stylesheet" href="/portal/passport.css" />
     <script type="module" src="/portal/home.js"></script>
   </head>
   <body>
@@ -44,6 +50,14 @@
             <a class="primary-button" href="#games">开始探索 <span>↗</span></a
             ><button type="button" class="random-button" id="random-game">
               <span aria-hidden="true">⚄</span> 随便玩一个
+            </button
+            ><button
+              type="button"
+              class="pwa-install-btn"
+              id="pwa-install-btn"
+              hidden
+            >
+              📲 安装到平板
             </button>
           </div>
           <div class="hero-meta">
@@ -51,7 +65,7 @@
               ><i>☺</i><i>☺</i><i>☺</i></span
             >
             <p>
-              <strong><span id="total-count">60</span> 个小世界，7 大主题分区</strong> · 不用下载，点开就玩
+              <strong><span id="total-count">64</span> 个小世界，7 大主题分区</strong> · 不用下载，点开就玩
             </p>
           </div>
         </div>
@@ -79,11 +93,16 @@
           <div>
             <p class="eyebrow">小岛探索地图 · 7 大主题分区</p>
             <h2 id="games-title">
-              今天，想玩点什么？<span class="count-badge">60</span>
+              今天，想玩点什么？<span class="count-badge">64</span>
             </h2>
           </div>
           <span class="collection-note">每次玩一点，每天进步一点</span>
         </div>
+        <section
+          id="passport-mount"
+          class="passport-host"
+          aria-label="探险护照与每日任务"
+        ></section>
         <div class="recent" id="recent" hidden></div>
         <div class="catalog-sentinel" id="catalog-sentinel" aria-hidden="true"></div>
         <div class="catalog-bar" id="catalog-bar">
@@ -147,6 +166,12 @@
               id="category-tabs"
               role="group"
               aria-label="游戏分类"
+            ></div>
+            <div
+              class="audience-filters"
+              id="audience-filters"
+              role="group"
+              aria-label="适龄与双人筛选"
             ></div>
           </div>
         </div>
