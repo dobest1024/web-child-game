@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>小小作曲家与节拍乐队 - 简谱音序器与儿童编曲工坊</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link" aria-label="返回游戏大厅">‹ 返回大厅</a>
+    <h1 class="game-title">小小作曲家与节拍乐队 🎵🥁</h1>
+    <div class="top-actions">
+      <span id="total-stars" class="star-badge" title="累计通关星星">⭐ 0 / 36</span>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <!-- 3大音乐篇章 + 自由创作录音室 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="音乐篇章与创作室切换"></nav>
+
+    <!-- 当前篇章4关选择 或 自由录音室儿歌模板栏 -->
+    <nav id="sub-strip" class="sub-strip" aria-label="关卡与儿歌模板选择"></nav>
+
+    <section class="workspace">
+      <!-- 左侧主舞台：任务题干 + 动物乐队动画剧场 + 16拍彩虹简谱音序器 -->
+      <div class="stage-column">
+        <div class="mission-banner">
+          <div class="mission-copy">
+            <div class="mission-eyebrow">
+              <span id="mission-badge" class="mission-badge">节拍启蒙</span>
+              <span id="mission-title" class="mission-title">1-1 四拍子强拍心跳</span>
+            </div>
+            <p id="mission-prompt" class="mission-prompt">正在布置森林音乐厅舞台……</p>
+          </div>
+          <div class="mission-tools">
+            <button id="speak-btn" class="pill-btn speak-btn" type="button" aria-label="语音读题">🔊 读题</button>
+          </div>
+        </div>
+
+        <!-- 森林动物乐队舞台画布 + 实时节拍与和弦指示 -->
+        <div class="band-stage-wrap">
+          <canvas id="band-canvas" width="760" height="120" role="img" aria-label="森林动物乐队演奏舞台：小熊钢琴手、小兔木琴师、小狐吉他手、小象鼓手"></canvas>
+          <div class="stage-hud">
+            <span id="beat-readout" class="hud-pill beat-pill">🎵 节拍 1 / 16</span>
+            <span id="chord-readout" class="hud-pill chord-pill">🌈 伴奏和弦：关闭</span>
+            <span id="demo-banner" class="hud-pill demo-pill" hidden>👂 正在播放示范旋律…</span>
+          </div>
+        </div>
+
+        <!-- 8音高 × 16拍简谱彩虹音序器 + 3轨打击乐 -->
+        <div class="sequencer-card" id="sequencer-card">
+          <!-- 4小节拍号表头 -->
+          <div class="seq-header-row" id="seq-header-row" aria-hidden="true"></div>
+
+          <!-- 8行彩虹旋律网格（1̇ do' -> 1 do） -->
+          <div class="pitch-grid" id="pitch-grid" role="group" aria-label="八度彩虹简谱旋律网格（16拍）"></div>
+
+          <div class="drum-divider">
+            <span>🥁 打击乐伴奏轨（底鼓 · 军鼓 · 沙锤）</span>
+          </div>
+
+          <!-- 3行打击乐网格 -->
+          <div class="drum-grid" id="drum-grid" role="group" aria-label="三轨打击乐节奏网格（16拍）"></div>
+        </div>
+
+        <!-- 舞台底部主控按钮栏 -->
+        <div class="transport-bar">
+          <button id="play-btn" class="action-btn play-btn" type="button">▶ 播放乐曲</button>
+          <button id="demo-btn" class="action-btn demo-btn" type="button">👂 听示范旋律</button>
+          <button id="reset-btn" class="action-btn subtle-btn" type="button">🧹 重置待填格</button>
+          <button id="check-btn" class="action-btn verify-btn" type="button">✅ 检验作品</button>
+        </div>
+      </div>
+
+      <!-- 右侧乐队指挥与乐理面板 -->
+      <aside class="inspector-column">
+        <!-- 主奏乐器切换 -->
+        <section class="panel-block">
+          <div class="block-head">
+            <h2 class="block-title">🎻 切换主奏乐器</h2>
+            <span id="active-musician-tag" class="meta-chip">🐻 小熊主奏</span>
+          </div>
+          <div id="instrument-grid" class="instrument-grid" role="group" aria-label="选择主奏乐器"></div>
+        </section>
+
+        <!-- 速度 BPM 与一键温暖和弦伴奏 -->
+        <section class="panel-block">
+          <div class="block-head">
+            <label for="tempo-slider" class="block-title">⏱️ 乐曲速度</label>
+            <span id="tempo-label" class="meta-chip">112 BPM · 轻快中速</span>
+          </div>
+          <div class="tempo-row">
+            <button id="tempo-dec" class="step-btn" type="button" aria-label="放慢速度">-5</button>
+            <input id="tempo-slider" class="tempo-slider" type="range" min="70" max="150" step="2" value="112">
+            <button id="tempo-inc" class="step-btn" type="button" aria-label="加快速度">+5</button>
+          </div>
+
+          <div class="chord-toggle-row">
+            <div class="chord-info">
+              <span class="chord-title">🌈 一键和弦伴奏</span>
+              <span class="chord-prog" id="chord-prog-chips">
+                <em data-bar="0">C</em>
+                <em data-bar="1">G</em>
+                <em data-bar="2">Am</em>
+                <em data-bar="3">F</em>
+              </span>
+            </div>
+            <button id="chord-btn" class="chord-switch-btn" type="button" aria-pressed="false">关闭</button>
+          </div>
+        </section>
+
+        <!-- 彩虹试音琴键（支持鼠标触屏与键盘 1~8 直弹） -->
+        <section class="panel-block">
+          <div class="block-head">
+            <h2 class="block-title">🎹 彩虹试音琴键</h2>
+            <span class="shortcut-hint">按数字键 1–8 弹奏 · 空格播放</span>
+          </div>
+          <div id="audition-piano" class="audition-piano" role="group" aria-label="彩虹八度试音琴键"></div>
+        </section>
+
+        <!-- 关卡模式：乐理知识卡与提示 -->
+        <section id="mission-inspector" class="panel-block">
+          <div class="theory-box">
+            <div id="theory-title" class="theory-title">🥁 四四拍强弱规律</div>
+            <p id="theory-body" class="theory-body">每小节 4 拍，底鼓放在每小节第一拍强拍位置最稳健。</p>
+          </div>
+          <div class="helper-actions">
+            <button id="hint-btn" class="hint-btn" type="button">💡 听听乐理小提示</button>
+          </div>
+        </section>
+
+        <!-- 自由创作录音室专属：随机灵感与乐谱口令分享 -->
+        <section id="studio-inspector" class="panel-block" hidden>
+          <div class="block-head">
+            <h2 class="block-title">✨ 灵感与乐谱口令分享</h2>
+          </div>
+          <div class="studio-actions-row">
+            <button id="inspire-btn" class="inspire-btn" type="button">🎲 随机生成灵感旋律</button>
+            <button id="studio-clear-btn" class="subtle-btn small-btn" type="button">🧹 清空全曲</button>
+          </div>
+          <div class="code-share-box">
+            <label for="song-code-input" class="code-label">🔑 专属乐谱口令（复制发给小伙伴，粘贴即可还原整首编曲）：</label>
+            <input id="song-code-input" class="song-code-input" type="text" spellcheck="false" autocomplete="off" aria-label="乐谱口令文本框">
+            <div class="code-btn-row">
+              <button id="copy-code-btn" class="code-btn primary" type="button">📋 复制乐谱口令</button>
+              <button id="load-code-btn" class="code-btn" type="button">📥 粘贴导入口令</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 实时评估反馈与下一关 -->
+        <div id="feedback-box" class="feedback-box" aria-live="polite">
+          轻点任意彩色音格就能听见它的声音！编好后按「▶ 播放乐曲」试听，满意就点「✅ 检验作品」吧！
+        </div>
+
+        <button id="next-level-btn" class="next-level-btn" type="button" hidden>下一关挑战 ➔</button>
+      </aside>
+    </section>
+  </main>
+
+  <!-- 通关庆典弹窗 -->
+  <div id="win-modal" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-animals" aria-hidden="true">🐻🎹 🐰🔔 🦊🎸 🐘🥁</div>
+      <h2 id="modal-title" class="modal-title">🎉 演出大成功！</h2>
+      <div id="modal-stars" class="modal-stars">⭐⭐⭐</div>
+      <p id="modal-message" class="modal-message">旋律和节拍配合得天衣无缝！</p>
+      <div class="modal-actions">
+        <button id="modal-listen-btn" class="action-btn subtle-btn" type="button">🔁 欣赏作品</button>
+        <button id="modal-next-btn" class="action-btn verify-btn" type="button">下一关 ➔</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>

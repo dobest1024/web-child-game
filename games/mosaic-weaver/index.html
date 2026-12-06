@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>对称织锦与像素画坊 - 几何镜像与万花筒艺术工坊</title>
+  <link rel="icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top-bar">
+    <a href="/" target="_top" class="back-link">‹ 返回大厅</a>
+    <h1 class="game-title">对称织锦与像素画坊 🏺🔮</h1>
+    <div class="top-stats">
+      <span id="total-stars" class="star-badge">⭐ 0 / 36</span>
+      <button id="mute-btn" class="pill-btn" type="button" aria-label="声音开关">🔊 声音</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 3 大闯关篇章 + 自由万花筒画坊入口 -->
+    <nav id="chapter-strip" class="chapter-strip" aria-label="模式与篇章导航"></nav>
+
+    <!-- 闯关关卡直选条 -->
+    <nav id="level-strip" class="level-strip" aria-label="关卡直选"></nav>
+
+    <!-- 自由万花筒画坊顶部织机参数栏 -->
+    <section id="studio-config-bar" class="studio-config-bar" style="display: none;" aria-label="自由画坊织机设置">
+      <div class="config-group">
+        <span class="config-label">织机网格</span>
+        <div id="studio-size-btns" class="seg-row"></div>
+      </div>
+      <div class="config-group">
+        <span class="config-label">魔法对称轴</span>
+        <div id="studio-sym-btns" class="seg-row"></div>
+      </div>
+      <button id="studio-inspire-btn" class="pill-btn inspire-btn" type="button">✨ 随机万花筒灵感</button>
+    </section>
+
+    <section class="workspace">
+      <!-- 左侧：青花织机画布舞台 -->
+      <div class="stage-card">
+        <div class="prompt-bar">
+          <div class="prompt-main">
+            <span id="mascot-badge" class="mascot-badge" aria-hidden="true">🦋</span>
+            <p id="prompt-text" class="prompt-text">用左右镜面魔法笔描出左边翅膀，右边就会同步绽放啦！</p>
+          </div>
+          <div class="prompt-actions">
+            <button id="speak-btn" class="pill-btn" type="button" aria-label="语音朗读提示">🔊 读题</button>
+            <span id="mode-tag" class="mode-tag">🪞 左右镜面 · 8×8</span>
+          </div>
+        </div>
+
+        <div class="loom-frame">
+          <canvas
+            id="mosaic-canvas"
+            width="520"
+            height="520"
+            tabindex="0"
+            role="application"
+            aria-label="对称织锦画布：按住手指或鼠标拖动连续涂色，方向键移动光标，空格涂色，数字键1至6选色，R键旋转三角拼块"
+          ></canvas>
+        </div>
+
+        <div class="axis-bar">
+          <div id="axis-readout" class="axis-readout" aria-live="polite">
+            🪞 金色对称轴已点亮：手指或鼠标滑过格子可实时观察对称位置
+          </div>
+          <button id="blueprint-btn" class="pill-btn small-btn" type="button">👁️ 底图描红：开</button>
+        </div>
+      </div>
+
+      <!-- 右侧：织锦匠人调色与拼块工作台 -->
+      <aside class="workbench-card">
+        <!-- 闯关模式：实时完成度与目标微缩图 -->
+        <div id="challenge-panel" class="challenge-panel">
+          <div class="target-thumb-wrap">
+            <canvas id="target-canvas" width="108" height="108" aria-label="目标纹样参考图"></canvas>
+            <span id="target-caption" class="target-caption">目标纹样</span>
+          </div>
+          <div class="progress-info">
+            <div class="progress-head">
+              <span class="progress-label">织锦完成度</span>
+              <strong id="progress-pct" class="progress-pct">0%</strong>
+            </div>
+            <div class="progress-track">
+              <div id="progress-bar" class="progress-fill"></div>
+            </div>
+            <div class="progress-sub">
+              <span id="progress-detail">已织对 0 / 28 格</span>
+              <span id="wrong-pill" class="wrong-pill clean">✨ 零错格</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 第 12 关专属：行列坐标涂色密码卡 -->
+        <div id="cipher-panel" class="cipher-panel" style="display: none;">
+          <div class="section-head">
+            <span class="section-title">🗺️ 行列坐标色标密码（点行号可高亮）</span>
+          </div>
+          <div id="cipher-list" class="cipher-list"></div>
+        </div>
+
+        <!-- 自由画坊模式专属：平铺预览与装裱保存 -->
+        <div id="studio-panel" class="studio-panel" style="display: none;">
+          <div class="studio-stat-row">
+            <span id="studio-tile-count" class="studio-tile-count">🎨 当前已织 0 枚彩砖</span>
+            <span class="studio-tip-tag">按住拖拽可连续飞梭织锦</span>
+          </div>
+          <div class="studio-cta-grid">
+            <button id="studio-preview-btn" class="studio-btn preview" type="button">🧱 3×3 织锦壁纸预览</button>
+            <button id="studio-export-btn" class="studio-btn export" type="button">📸 装裱作品保存 PNG</button>
+          </div>
+        </div>
+
+        <!-- 东方与自然色盘 -->
+        <div class="panel-block">
+          <div class="section-head">
+            <span class="section-title">🎨 东方与自然色盘</span>
+            <span id="palette-lock-tag" class="section-sub">数字键 1–6 选色</span>
+          </div>
+          <div id="palette-tabs" class="palette-tabs" role="tablist" aria-label="色盘选择"></div>
+          <div id="color-swatches" class="swatches-grid" role="group" aria-label="颜料格"></div>
+        </div>
+
+        <!-- 几何花砖形状与旋转 -->
+        <div class="panel-block">
+          <div class="section-head">
+            <span class="section-title">💠 花砖形状与朝向</span>
+            <span class="section-sub">R 键旋转三角</span>
+          </div>
+          <div id="shape-buttons" class="shape-grid" role="group" aria-label="花砖形状"></div>
+          <div id="tri-rotate-bar" class="tri-rotate-bar" style="display: none;">
+            <span class="tri-label">斜面方向：</span>
+            <div id="tri-orient-btns" class="tri-orient-btns"></div>
+            <button id="rotate-btn" class="pill-btn small-btn" type="button">🔄 旋转</button>
+          </div>
+        </div>
+
+        <!-- 画具工具栏 -->
+        <div class="tool-belt" role="toolbar" aria-label="画坊工具">
+          <button id="tool-brush" class="tool-btn active" type="button">
+            <span class="tool-ico">🖌️</span><span>画笔</span>
+          </button>
+          <button id="tool-picker" class="tool-btn" type="button">
+            <span class="tool-ico">💧</span><span>吸管</span>
+          </button>
+          <button id="tool-eraser" class="tool-btn" type="button">
+            <span class="tool-ico">🧽</span><span>橡皮</span>
+          </button>
+          <button id="undo-btn" class="tool-btn" type="button">
+            <span class="tool-ico">↩️</span><span>撤销</span>
+          </button>
+          <button id="clear-btn" class="tool-btn" type="button">
+            <span class="tool-ico">🗑️</span><span>清空</span>
+          </button>
+        </div>
+
+        <!-- 闯关检验与辅助操作 -->
+        <div id="challenge-actions" class="challenge-actions">
+          <button id="check-btn" class="check-btn" type="button">✅ 检验织锦</button>
+          <div class="helper-row">
+            <button id="hint-btn" class="helper-btn hint" type="button">💡 提示</button>
+            <button id="error-btn" class="helper-btn error-check" type="button">🔍 查错格</button>
+            <button id="level-wallpaper-btn" class="helper-btn tile-view" type="button">🧱 3×3 预览</button>
+          </div>
+        </div>
+
+        <div id="feedback-box" class="feedback-box" aria-live="polite">
+          选好颜料与花砖，在画布上点击或按住拖动，开启奇妙对称织锦之旅吧！
+        </div>
+
+        <div id="next-bar" class="next-bar" style="display: none;">
+          <span id="earned-stars" class="earned-stars">⭐⭐⭐</span>
+          <button id="next-btn" class="next-btn" type="button">下一关</button>
+        </div>
+
+        <div class="shortcut-tip">
+          键鼠与触屏：按住拖动连涂 · 方向键移动 · 空格落笔 · 1-6 选色 · R 旋转 · Z 撤销
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <!-- 3×3 织锦壁纸平铺预览 & 装裱画框保存弹窗 -->
+  <div id="preview-modal" class="modal-backdrop" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="modal-title" class="modal-title">🧱 3×3 织锦壁纸平铺预览</h2>
+        <button id="modal-close-btn" class="pill-btn" type="button" aria-label="关闭预览">✕ 关闭</button>
+      </div>
+      <p id="modal-desc" class="modal-desc">把你设计的单块对称花砖无缝重复平铺 9 次，瞬间化作东方锦缎瓷砖壁纸！</p>
+      <div class="modal-canvas-wrap">
+        <canvas id="modal-canvas" width="540" height="540"></canvas>
+      </div>
+      <div class="modal-foot">
+        <button id="modal-seam-btn" class="pill-btn" type="button">✨ 分隔金线：开</button>
+        <button id="modal-download-btn" class="studio-btn export" type="button">💾 下载高清 PNG</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>
